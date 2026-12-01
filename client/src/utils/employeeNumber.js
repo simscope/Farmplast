@@ -7,6 +7,9 @@ export function employeeNumberForSave(form) {
       throw Error(`Employee Number for ${form.plant_location || 'NJ'} must be between ${minimum} and ${maximum}.`)
     }
   }
+  // An untouched suggestion is only a preview. Let the insert trigger reserve
+  // the current free number while holding its allocation lock.
+  if (!form.id && !form.transferRequest && !form.employee_number_edited) return null
   return number
 }
 
