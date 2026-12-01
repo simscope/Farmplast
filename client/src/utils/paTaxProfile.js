@@ -1,0 +1,167 @@
+export const PA_TAX_YEAR = 2026
+export const PA_PAY_PERIODS_PER_YEAR = { weekly: 52, biweekly: 26, semimonthly: 24, monthly: 12 }
+
+function numericInput(value, fallback = '') {
+  if (value === null || value === undefined) return fallback
+  if (typeof value !== 'number' && typeof value !== 'string') return String(value)
+  if (typeof value === 'string' && value.trim() === '') return ''
+  const number = Number(value)
+  return Number.isFinite(number) ? number : String(value).trim()
+}
+
+export function isPennsylvaniaEmployee(employee) {
+  return String(employee?.plant_location || '').trim().toUpperCase() === 'PA'
+}
+
+// Keep incomplete fields blank: saving a profile is separate from approving a
+// payroll calculation, and an unknown local rate is not a zero tax rate.
+export function normalizePaTaxSettings(value) {
+  const settings = value && typeof value === 'object' && !Array.isArray(value) ? value : {}
+  return {
+    resident: settings.resident === true,
+    resident_psd: String(settings.resident_psd ?? '').trim(),
+    resident_eit_rate: numericInput(settings.resident_eit_rate),
+    work_psd: String(settings.work_psd ?? '').trim(),
+    work_eit_rate: numericInput(settings.work_eit_rate),
+    lst_annual: numericInput(settings.lst_annual),
+    lst_exemption: String(settings.lst_exemption ?? 'none'),
+    lst_exemption_year: numericInput(settings.lst_exemption_year),
+    lst_low_income_threshold: numericInput(settings.lst_low_income_threshold, 12000),
+    lst_nonexempt_annual: numericInput(settings.lst_nonexempt_annual, 0),
+    lst_prior_withheld: numericInput(settings.lst_prior_withheld),
+    lst_prior_local_wages: numericInput(settings.lst_prior_local_wages),
+    lst_prior_exempt_periods: numericInput(settings.lst_prior_exempt_periods, 0),
+    opening_year: numericInput(settings.opening_year, PA_TAX_YEAR),
+    pay_frequency: String(settings.pay_frequency ?? 'weekly'),
+  }
+}
+
+function finite(value, minimum = 0, maximum = Infinity) {
+  return typeof value === 'number' && Number.isFinite(value) && value >= minimum && value <= maximum
+}
+
+function money(value) {
+  return finite(value) && Math.abs(value * 100 - Math.round(value * 100)) < 0.000001
+}
+
+export function paPaymentDate(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return ''
+  const date = new Date(`${value}T12:00:00Z`)
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value ? value : ''
+}
+
+// priorPayments is the employee's earlier, non-voided payments selected by the
+// existing YTD loader. Opening amounts cover pre-rollout withholding only.
+export function getPaLstHistory(value, { paymentDate, priorPayments = [] } = {}) {
+  const settings = normalizePaTaxSettings(value)
+  const date = paPaymentDate(paymentDate)
+  const year = date ? Number(date.slice(0, 4)) : null
+  const snapshots = priorPayments.map(payment => payment?.tax_snapshot).filter(snapshot =>
+    snapshot?.version === 1 && snapshot.jurisdiction === 'PA' &&
+    snapshot.taxMeta?.year === year && paPaymentDate(snapshot.paymentDate) && snapshot.paymentDate <= date
+  )
+  const openingSnapshots = snapshots.filter(snapshot =>
+    snapshot.taxMeta?.lst?.openingYear === year && money(snapshot.taxMeta.lst.openingPriorWithheld)
+  ).sort((a, b) => b.paymentDate.localeCompare(a.paymentDate))
+  const explicitOpening = settings.opening_year === year && money(settings.lst_prior_withheld)
+  const openingPriorWithheld = explicitOpening ? settings.lst_prior_withheld
+    : openingSnapshots[0]?.taxMeta.lst.openingPriorWithheld ?? null
+  const wageSnapshots = snapshots.filter(snapshot =>
+    snapshot.taxMeta?.lst?.openingYear === year && money(snapshot.taxMeta.lst.openingPriorLocalWages)
+  ).sort((a, b) => b.paymentDate.localeCompare(a.paymentDate))
+  const openingPriorLocalWages = settings.opening_year === year && money(settings.lst_prior_local_wages)
+    ? settings.lst_prior_local_wages : wageSnapshots[0]?.taxMeta.lst.openingPriorLocalWages ?? null
+  let snapshotWithheld = 0
+  let snapshotLocalWages = 0
+  let exemptPeriods = 0
+  let exemptAmount = 0
+  let catchUpPeriods = 0
+  let catchUpAmount = 0
+  const errors = []
+  for (const snapshot of snapshots) {
+    const lst = snapshot.taxMeta?.lst
+    const tax = snapshot.employeeTaxes?.find(item => item.key === 'paLocalServicesTax')
+    if (!lst || !money(tax?.amount) || !money(lst.exemptAmountThisPayment) ||
+        !money(lst.catchUpAmount) || !Number.isSafeInteger(lst.exemptPeriodsThisPayment) ||
+        !Number.isSafeInteger(lst.catchUpPeriods) || lst.exemptPeriodsThisPayment < 0 || lst.catchUpPeriods < 0) {
+      errors.push('A prior PA payment has incomplete LST history. Review its recorded withholding before continuing.')
+      continue
+    }
+    if (snapshot.taxMeta.workPsd && snapshot.taxMeta.workPsd !== settings.work_psd) {
+      errors.push('The PA work PSD changed during this tax year. Review local withholding before continuing.')
+    }
+    if (snapshot.taxMeta.workPsd === settings.work_psd && money(snapshot.grossPay)) snapshotLocalWages += snapshot.grossPay
+    snapshotWithheld += tax.amount
+    exemptPeriods += lst.exemptPeriodsThisPayment
+    exemptAmount += lst.exemptAmountThisPayment
+    catchUpPeriods += lst.catchUpPeriods
+    catchUpAmount += lst.catchUpAmount
+  }
+  return {
+    year, snapshots, hasKnownHistory: openingSnapshots.length > 0,
+    openingPriorWithheld, snapshotWithheld, openingPriorLocalWages, snapshotLocalWages, exemptPeriods, exemptAmount,
+    catchUpPeriods, catchUpAmount, errors,
+  }
+}
+
+export function getPaTaxSettingsErrors(value, context = {}) {
+  const settings = normalizePaTaxSettings(value)
+  const date = paPaymentDate(context.paymentDate)
+  const year = date ? Number(date.slice(0, 4)) : null
+  const history = getPaLstHistory(settings, context)
+  const errors = [...history.errors]
+  if (!date) errors.push('Choose a valid payment date for PA payroll.')
+  else if (year !== PA_TAX_YEAR) errors.push(`PA payroll is configured for ${PA_TAX_YEAR}; confirm the tax rules for ${year} before printing.`)
+  if (settings.resident !== true) errors.push('Confirm PA residency. Nonresident and reciprocal-state payroll requires separate setup.')
+  for (const [label, key] of [['Residence', 'resident_psd'], ['Worksite', 'work_psd']]) {
+    if (!/^\d{6}$/.test(settings[key]) || settings[key] === '000000' || settings[key] === '880000') {
+      errors.push(`${label} PSD must be the verified six-digit Pennsylvania code.`)
+    } else if (settings[key].startsWith('51')) {
+      errors.push('Philadelphia wage tax requires a separate calculation; this PA setup supports Act 32 EIT only.')
+    }
+  }
+  for (const [label, key] of [['Resident EIT', 'resident_eit_rate'], ['Worksite nonresident EIT', 'work_eit_rate']]) {
+    if (!finite(settings[key], 0, 100)) errors.push(`Enter the verified ${label} rate as a percentage, including 0 when applicable.`)
+  }
+  if (!money(settings.lst_annual)) errors.push('Enter the verified annual LST amount, including 0 when applicable.')
+  if (!Object.hasOwn(PA_PAY_PERIODS_PER_YEAR, settings.pay_frequency)) errors.push('Choose a supported PA pay frequency.')
+  if (!['none', 'low_income', 'other_employer', 'military'].includes(settings.lst_exemption)) errors.push('Choose a valid LST exemption type.')
+  if (settings.lst_exemption !== 'none' && settings.lst_exemption_year !== year) errors.push('An LST exemption must be documented for the payment tax year.')
+  if (!money(settings.lst_nonexempt_annual) || (money(settings.lst_annual) && settings.lst_nonexempt_annual > settings.lst_annual)) {
+    errors.push('The nonexempt LST portion must be between 0 and the combined annual LST.')
+  }
+  if (settings.lst_exemption === 'low_income' && (!money(settings.lst_low_income_threshold) || settings.lst_low_income_threshold <= 0)) {
+    errors.push('Enter the verified LST low-income exemption threshold.')
+  }
+  if (!Number.isSafeInteger(settings.lst_prior_exempt_periods) || settings.lst_prior_exempt_periods < 0) {
+    errors.push('Prior exempt payroll periods must be a nonnegative whole number.')
+  }
+  if (settings.opening_year !== year) errors.push('Confirm the opening LST amounts for the payment tax year.')
+  if (settings.lst_prior_withheld !== '' && !money(settings.lst_prior_withheld)) errors.push('Opening LST withholding must be a nonnegative dollar amount.')
+  if (history.openingPriorWithheld === null) errors.push('Enter LST already withheld before PA payroll setup, including an explicit 0 if none.')
+  if (settings.lst_prior_local_wages !== '' && !money(settings.lst_prior_local_wages)) errors.push('Opening worksite wages must be a nonnegative dollar amount.')
+  if (settings.lst_exemption === 'low_income' && history.openingPriorLocalWages === null) {
+    errors.push('Enter wages at this worksite before PA payroll setup to verify the low-income LST exemption, including an explicit 0 if none.')
+  }
+  return [...new Set(errors)]
+}
+
+export function createPaTaxSnapshot(details, paymentDate) {
+  if (details?.taxMeta?.jurisdiction !== 'PA') return null
+  if (details.taxMeta.isReady !== true) throw Error('Complete and verify the PA tax setup before saving a payroll snapshot.')
+  const date = paPaymentDate(paymentDate)
+  if (!date || date !== details.taxMeta.paymentDate) throw Error('The PA tax calculation must match the selected payment date.')
+  const snapshot = { version: 1, jurisdiction: 'PA', paymentDate: date }
+  for (const key of ['grossPay', 'totalEmployeeTaxes', 'netPay', 'reimbursements', 'mainHours', 'overtimeHours', 'regularRate', 'overtimeRate', 'mainLabor', 'overtimeLabor']) {
+    if (!Number.isFinite(details[key])) throw Error(`The PA payroll snapshot is missing ${key}.`)
+    snapshot[key] = details[key]
+  }
+  snapshot.deductions = Object.fromEntries(['rent', 'electric', 'water', 'clean', 'transport', 'total'].map(key => [key, details.deductions[key]]))
+  snapshot.employeeTaxes = details.employeeTaxes
+  snapshot.taxMeta = details.taxMeta
+  const workFields = ['work_date', 'time_in', 'time_out', 'lunch_hours', 'downtime_hours', 'reg_hours', 'labor_amount', 'shift_letter']
+  snapshot.workRows = (details.rows || []).map(row => Object.fromEntries(
+    workFields.filter(key => Object.hasOwn(row, key)).map(key => [key, row[key]])
+  ))
+  return JSON.parse(JSON.stringify(snapshot))
+}

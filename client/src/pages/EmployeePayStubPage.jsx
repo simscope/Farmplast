@@ -13,7 +13,7 @@ import { supabase } from '../lib/supabase'
 import {
   calculatePaystubDetails,
   getDefaultPaystubPeriod,
-} from '../lib/payrollTaxMath'
+} from '../utils/payrollTaxSnapshot'
 import {
   getPayrollYtdTotals,
   getPaystubYtdEarnings,
@@ -179,6 +179,8 @@ export default function EmployeePayStubPage() {
     reimbursements: 0,
     netPay: 0,
     recordedPayment: null,
+    paymentDate: '',
+    priorPayments: [],
   })
   const [earningsHistory, setEarningsHistory] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -267,6 +269,8 @@ export default function EmployeePayStubPage() {
           reimbursements: 0,
           netPay: ytd.priorYtdNetPay,
           recordedPayment: ytd.referencePayment,
+          paymentDate: ytd.paymentDate,
+          priorPayments: ytd.priorPayments,
         })
         setEarningsHistory({ ytd, checks })
       } catch (err) {
@@ -298,11 +302,16 @@ export default function EmployeePayStubPage() {
         priorYtdReimbursements: priorYtdTotals.reimbursements,
         priorYtdNetPay: priorYtdTotals.netPay,
         recordedPayment: priorYtdTotals.recordedPayment,
+        paymentDate: priorYtdTotals.paymentDate,
+        priorPayments: priorYtdTotals.priorPayments,
       }),
     [deductions, employee, logs, periodEnd, periodStart, priorYtdGross, priorYtdTotals, taxProfile]
   )
 
   const employeeName = getEmployeeName(employee)
+  const isPennsylvania = paystub.taxMeta?.jurisdiction === 'PA'
+  const paSetupRequired = isPennsylvania && paystub.taxMeta.isReady !== true
+  const historicalBreakdownUnavailable = isPennsylvania && paystub.taxMeta.historicalBreakdownUnavailable
   const ytdEarnings = earningsHistory
     ? getPaystubYtdEarnings(earningsHistory.ytd, earningsHistory.checks, paystub)
     : null
@@ -371,14 +380,25 @@ export default function EmployeePayStubPage() {
             </div>
             <button
               type="button"
-              onClick={() => window.print()}
-              className="inline-flex items-center gap-2 rounded-md border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800 transition hover:bg-emerald-100"
+              onClick={() => { if (!paSetupRequired) window.print() }}
+              disabled={paSetupRequired}
+              className="inline-flex items-center gap-2 rounded-md border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800 transition hover:bg-emerald-100 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Printer size={16} />
               Print
             </button>
           </div>
         </div>
+
+        {!loading && !error && paSetupRequired && (
+          <div role="alert" className="mb-5 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+            <p className="font-semibold">PA tax setup required — draft paystub</p>
+            <p className="mt-1">Taxes and net pay are a preview until the Pennsylvania setup is complete. Printing is unavailable.</p>
+            <ul className="mt-2 list-disc pl-5">
+              {(paystub.taxMeta.errors || []).map((message, index) => <li key={index}>{message}</li>)}
+            </ul>
+          </div>
+        )}
 
         {loading ? (
           <div className={`${shell} p-8 text-center text-slate-500`}>Loading paystub...</div>
@@ -394,10 +414,10 @@ export default function EmployeePayStubPage() {
                   <div>
                     <div className="mb-3 inline-flex items-center gap-2 rounded-full bg-emerald-50 px-3 py-1 text-xs font-semibold text-emerald-700">
                       <ReceiptText size={14} />
-                      2026 payroll tax calculation
+                      {paystub.taxMeta.year} {paystub.taxMeta.recorded ? 'recorded payroll payment' : 'payroll tax calculation'}
                     </div>
                     <h1 className="text-3xl font-semibold tracking-normal text-slate-950">
-                      Paystub details
+                      {paSetupRequired ? 'Draft paystub details' : 'Paystub details'}
                     </h1>
                     <p className="mt-2 text-sm text-slate-600">{employeeName}</p>
                   </div>
@@ -407,6 +427,7 @@ export default function EmployeePayStubPage() {
                     <div className="mt-1">
                       {formatDate(periodStart)} - {formatDate(periodEnd)}
                     </div>
+                    {isPennsylvania && <div className="mt-1">Payment date: {formatDate(paystub.taxMeta.paymentDate)}</div>}
                   </div>
                 </div>
               </div>
@@ -423,6 +444,15 @@ export default function EmployeePayStubPage() {
                 ytdAmount={ytdEarnings?.gross}
                 defaultOpen
               >
+                {historicalBreakdownUnavailable ? (
+                  <>
+                    <DetailRow label="Gross earnings as originally paid" value={paystub.grossPay} ytdValue={ytdEarnings?.gross} />
+                    <p className="border-t border-slate-100 pt-2.5 text-xs text-slate-600">
+                      The original payment records gross earnings, but no verified regular/overtime breakdown. Current time records have not been used to recreate that breakdown.
+                    </p>
+                  </>
+                ) : (
+                  <>
                 <div className="grid grid-cols-[1fr_90px_80px_105px_105px] gap-4 py-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
                   <span>Description</span>
                   <span className="text-right">Rate</span>
@@ -448,6 +478,8 @@ export default function EmployeePayStubPage() {
                   <p className="border-t border-slate-100 pt-2.5 text-xs text-slate-600">
                     Year-to-date regular and overtime earnings are unavailable without a verified breakdown.
                   </p>
+                )}
+                  </>
                 )}
               </PaystubSection>
 
@@ -497,7 +529,7 @@ export default function EmployeePayStubPage() {
               </PaystubSection>
 
               <PaystubSection
-                title="Net pay"
+                title={paSetupRequired ? 'Net pay (preview)' : 'Net pay'}
                 amount={paystub.netPay}
                 ytdAmount={paystub.ytdNetPay}
                 defaultOpen
@@ -544,7 +576,7 @@ export default function EmployeePayStubPage() {
                     ytdValue={paystub.deductions.ytdTotal}
                   />
                   <div className="grid grid-cols-[1fr_105px_105px] gap-4 py-4 text-base">
-                    <span className="font-semibold text-slate-950">Net Pay</span>
+                    <span className="font-semibold text-slate-950">{paSetupRequired ? 'Net Pay (preview)' : 'Net Pay'}</span>
                     <span className="text-right font-bold tabular-nums text-emerald-700">
                       {money(paystub.netPay)}
                     </span>
@@ -559,9 +591,27 @@ export default function EmployeePayStubPage() {
                 <div className="text-sm font-semibold text-slate-950">Tax setup</div>
                 <div className="mt-3 space-y-2 text-xs leading-5 text-slate-600">
                   <div>Tax year: {paystub.taxMeta.year}</div>
-                  <div>Pay frequency: {paystub.taxMeta.payPeriod}</div>
-                  <div>Federal W-4: {paystub.taxMeta.federalFilingStatus}, no credits or extra withholding unless employee fields exist</div>
-                  <div>NJ-W4: Rate {paystub.taxMeta.njRateCode}, {paystub.taxMeta.njAllowances} allowances</div>
+                  {historicalBreakdownUnavailable ? (
+                    <div>The original gross, employee tax total, deductions, and net pay are preserved. The tax breakdown and tax settings were not recorded for this historical payment.</div>
+                  ) : (
+                    <>
+                      <div>Pay frequency: {paystub.taxMeta.payPeriod}</div>
+                      <div>Federal W-4: {paystub.taxMeta.federalFilingStatus}, no credits or extra withholding unless employee fields exist</div>
+                      {isPennsylvania ? (
+                        <>
+                          <div>Pennsylvania income tax: {paystub.taxMeta.paIncomeTaxRate ?? '—'}%</div>
+                          <div>PA employee unemployment contribution: {paystub.taxMeta.paUcRate ?? '—'}%</div>
+                          <div>Residence PSD: {paystub.taxMeta.residentPsd || 'Not entered'}</div>
+                          <div>Work location PSD: {paystub.taxMeta.workPsd || 'Not entered'}</div>
+                          <div>Local earned income tax: {paystub.taxMeta.localEitRate ?? '—'}%</div>
+                          <div>LST for this payment: {money(paystub.taxMeta.lst?.withheldThisPayment)}</div>
+                          {paystub.taxMeta.recorded && <div>Uses the tax calculation saved with the original payment.</div>}
+                        </>
+                      ) : (
+                        <div>NJ-W4: Rate {paystub.taxMeta.njRateCode}, {paystub.taxMeta.njAllowances} allowances</div>
+                      )}
+                    </>
+                  )}
                   <div>YTD gross before this check: {money(paystub.taxMeta.ytdGrossBefore)}</div>
                   {paystub.taxMeta.isTaxExempt ? (
                     <div className="rounded-md bg-amber-50 px-3 py-2 text-amber-800">

@@ -549,6 +549,9 @@ function CheckStockPrint({
 }
 
 function WeeklyTimeReport({ totals, periodStart }) {
+  if (totals?.taxMeta?.historicalTimeRecordsUnavailable) {
+    return <p style={{ fontSize: '9px' }}>Original time details were not saved with this payment.</p>
+  }
   const weeklyRows = buildWeeklyRows(totals, periodStart)
   const showLunch = weeklyRows.some((row) => Number(row.lunch_hours || 0) > 0)
   const showDowntime = weeklyRows.some((row) => Number(row.downtime_hours || 0) > 0)
@@ -685,6 +688,7 @@ function PayrollStubCopy({
   payDate,
   checkAmount,
 }) {
+  const formatStubMoney = totals?.taxMeta?.jurisdiction === 'PA' ? stubMoneyCents : stubMoney
   const payeeName = getPayeeName(employee, fullName)
   const displayTotals = {
     ...(totals || {}),
@@ -783,23 +787,23 @@ function PayrollStubCopy({
 
           <tbody>
             <tr>
-              <td style={td}>Regular Pay</td>
-              <td style={td}>{Number(displayTotals?.mainHours || 0).toFixed(2)}</td>
-              <td style={td}>{stubMoney(displayTotals?.mainLabor)}</td>
+              <td style={td}>{displayTotals?.taxMeta?.historicalBreakdownUnavailable ? 'Recorded Earnings' : 'Regular Pay'}</td>
+              <td style={td}>{displayTotals?.taxMeta?.historicalBreakdownUnavailable ? '—' : Number(displayTotals?.mainHours || 0).toFixed(2)}</td>
+              <td style={td}>{formatStubMoney(displayTotals?.mainLabor)}</td>
             </tr>
 
             {Number(displayTotals?.overtimeHours || 0) > 0 || Number(displayTotals?.overtimeLabor || 0) > 0 ? (
               <tr>
                 <td style={td}>Overtime Pay</td>
                 <td style={td}>{Number(displayTotals?.overtimeHours || 0).toFixed(2)}</td>
-                <td style={td}>{stubMoney(displayTotals?.overtimeLabor)}</td>
+                <td style={td}>{formatStubMoney(displayTotals?.overtimeLabor)}</td>
               </tr>
             ) : null}
 
             <tr>
               <td style={tdBold}>Gross Pay</td>
               <td style={tdBold}></td>
-              <td style={tdBold}>{stubMoney(displayTotals?.totalLabor)}</td>
+              <td style={tdBold}>{formatStubMoney(displayTotals?.totalLabor)}</td>
             </tr>
           </tbody>
         </table>
@@ -817,22 +821,22 @@ function PayrollStubCopy({
             {deductionRows.map((row) => (
               <tr key={row.label}>
                 <td style={td}>{row.label}</td>
-                <td style={td}>{stubMoney(row.value)}</td>
+                <td style={td}>{formatStubMoney(row.value)}</td>
                 <td style={td}>
                   {row.ytdValue === undefined
                     ? ''
                     : row.label === 'Employee Tax'
                       ? stubMoneyCents(row.ytdValue)
-                      : stubMoney(row.ytdValue)}
+                      : formatStubMoney(row.ytdValue)}
                 </td>
               </tr>
             ))}
 
             <tr>
               <td style={tdBold}>Net Pay</td>
-              <td style={tdBold}>{stubMoney(displayTotals?.netPay)}</td>
+              <td style={tdBold}>{formatStubMoney(displayTotals?.netPay)}</td>
               <td style={tdBold}>
-                {displayTotals?.ytdNetPay === undefined ? '' : stubMoney(displayTotals.ytdNetPay)}
+                {displayTotals?.ytdNetPay === undefined ? '' : formatStubMoney(displayTotals.ytdNetPay)}
               </td>
             </tr>
           </tbody>

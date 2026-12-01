@@ -48,7 +48,7 @@ import {
   getPayrollYtdTotals,
   loadPayrollPaymentHistory,
 } from '../utils/payrollYtd'
-import { calculatePaystubDetails } from '../lib/payrollTaxMath'
+import { calculatePaystubDetails, paPayrollCheckFields } from '../utils/payrollTaxSnapshot'
 import {
   createFarmplastBackup,
   downloadJson,
@@ -258,6 +258,8 @@ function getLogDate(log) {
   return toLocalDateString(date)
 }
 
+import { normalizePaTaxSettings, isPennsylvaniaEmployee } from '../utils/paTaxProfile'
+
 const defaultTaxProfile = {
   federal_filing_status: 'single',
   federal_w4_step3: '0',
@@ -268,6 +270,7 @@ const defaultTaxProfile = {
   nj_allowances: '0',
   nj_additional_withholding: '0',
   nj_exempt: false,
+  pa_tax_settings: null,
 }
 
 function normalizeTaxProfile(profile = {}) {
@@ -281,6 +284,7 @@ function normalizeTaxProfile(profile = {}) {
     nj_allowances: String(profile.nj_allowances ?? '0'),
     nj_additional_withholding: String(profile.nj_additional_withholding ?? '0'),
     nj_exempt: profile.nj_exempt === true,
+    pa_tax_settings: normalizePaTaxSettings(profile.pa_tax_settings),
   }
 }
 
@@ -296,6 +300,7 @@ function buildTaxProfilePayload(form, employeeId) {
     nj_allowances: Number(form.nj_allowances || 0),
     nj_additional_withholding: Number(form.nj_additional_withholding || 0),
     nj_exempt: form.nj_exempt === true,
+    ...(isPennsylvaniaEmployee(form) ? { pa_tax_settings: normalizePaTaxSettings(form.pa_tax_settings) } : {}),
   }
 }
 
@@ -920,6 +925,7 @@ export default function DashboardPage() {
           })
 
         if (taxProfileError) {
+          if (isPennsylvaniaEmployee(form)) throw new Error(`Employee card saved, but PA tax settings were not saved: ${taxProfileError.message}. Press Save again to retry.`)
           console.warn('employee_tax_profiles save skipped:', taxProfileError)
         }
       }
@@ -1088,6 +1094,9 @@ export default function DashboardPage() {
   }
 
   function getEmployeePayroll(employee, week, logsByEmployeeAndDate, deductionsRows, priorPayments, paymentDate) {
+    const roundPayrollMoney = isPennsylvaniaEmployee(employee)
+      ? (value) => Math.round((Number(value || 0) + Number.EPSILON) * 100) / 100
+      : roundDollars
     const normalizedRows = week.days.flatMap((day) => {
       const dayText = toLocalDateString(day)
       const dayLogs = logsByEmployeeAndDate.get(`${employee.id}__${dayText}`) || []
@@ -1099,19 +1108,22 @@ export default function DashboardPage() {
     const calculatedRows = payrollTotals.rows || normalizedRows
     const employeeDeductions = findEmployeeDeductions(employee, deductionsRows)
 
-    const rentNum = roundDollars(sumDeductions(employeeDeductions, ['rent']))
-    const electricNum = roundDollars(sumDeductions(employeeDeductions, ['electric', 'electricity']))
-    const waterNum = roundDollars(sumDeductions(employeeDeductions, ['water']))
-    const cleanNum = roundDollars(sumDeductions(employeeDeductions, ['clean', 'cleaning']))
-    const transportNum = roundDollars(sumDeductions(employeeDeductions, ['transport', 'transportation']))
-    const manualDeductions = roundDollars(rentNum + electricNum + waterNum + cleanNum + transportNum)
-    const ytd = getPayrollYtdTotals(priorPayments, {
+    const rentNum = roundPayrollMoney(sumDeductions(employeeDeductions, ['rent']))
+    const electricNum = roundPayrollMoney(sumDeductions(employeeDeductions, ['electric', 'electricity']))
+    const waterNum = roundPayrollMoney(sumDeductions(employeeDeductions, ['water']))
+    const cleanNum = roundPayrollMoney(sumDeductions(employeeDeductions, ['clean', 'cleaning']))
+    const transportNum = roundPayrollMoney(sumDeductions(employeeDeductions, ['transport', 'transportation']))
+    const manualDeductions = roundPayrollMoney(rentNum + electricNum + waterNum + cleanNum + transportNum)
+    let ytd = getPayrollYtdTotals(priorPayments, {
       employeeId: employee.id,
       periodStart: week.startText,
       periodEnd: week.endText,
       paymentDate,
     })
 
+    if ((isPennsylvaniaEmployee(employee) || ytd.referencePayment?.tax_snapshot?.jurisdiction === 'PA') && ytd.referencePayment) {
+      ytd = getPayrollYtdTotals(priorPayments, { employeeId: employee.id, periodStart: week.startText, periodEnd: week.endText })
+    }
     const taxTotals = calculatePaystubDetails({
       employee,
       taxProfile: employee.tax_profile,
@@ -1126,14 +1138,15 @@ export default function DashboardPage() {
       periodStart: week.startText,
       periodEnd: week.endText,
       ...ytd,
+      recordedPayment: isPennsylvaniaEmployee(employee) || ytd.referencePayment?.tax_snapshot?.jurisdiction === 'PA' ? ytd.referencePayment : null,
     })
-    const employeeTaxNum = roundDollars(taxTotals.totalEmployeeTaxes || 0)
-    const mainTaxNum = roundDollars(
+    const employeeTaxNum = roundPayrollMoney(taxTotals.totalEmployeeTaxes || 0)
+    const mainTaxNum = roundPayrollMoney(
       (taxTotals.employeeTaxes || []).find((tax) => tax.key === 'federalIncomeTax')?.amount || 0
     )
-    const overtimeTaxNum = roundDollars(employeeTaxNum - mainTaxNum)
-    const totalDeductions = roundDollars(employeeTaxNum + manualDeductions)
-    const netPay = roundDollars(Number(taxTotals.netPay || 0))
+    const overtimeTaxNum = roundPayrollMoney(employeeTaxNum - mainTaxNum)
+    const totalDeductions = roundPayrollMoney(employeeTaxNum + manualDeductions)
+    const netPay = roundPayrollMoney(Number(taxTotals.netPay || 0))
     const printedYtd = calculatePrintedCheckYtd(
       ytd.priorYtdEmployeeTaxes,
       employeeTaxNum,
@@ -1196,6 +1209,7 @@ export default function DashboardPage() {
       totalDeductions,
       netPay,
       ytdNetPay: printedYtd.ytdNetPay,
+      ...paPayrollCheckFields(taxTotals),
     }
 
     return {
@@ -1209,11 +1223,11 @@ export default function DashboardPage() {
       totalRegularHours: Number(payrollTotals.totalReg || 0),
       regularHours: Number(payrollTotals.mainHours || 0),
       overtimeHours: Number(payrollTotals.overtimeHours || 0),
-      regularLabor: roundDollars(payrollTotals.mainLabor || 0),
-      overtimeLabor: roundDollars(payrollTotals.overtimeLabor || 0),
+      regularLabor: roundPayrollMoney(payrollTotals.mainLabor || 0),
+      overtimeLabor: roundPayrollMoney(payrollTotals.overtimeLabor || 0),
       mainTax: mainTaxNum,
       overtimeTax: overtimeTaxNum,
-      grossPay: roundDollars(payrollTotals.totalLabor || 0),
+      grossPay: roundPayrollMoney(payrollTotals.totalLabor || 0),
       deductions: {
         tax: employeeTaxNum,
         rent: rentNum,
@@ -1225,6 +1239,7 @@ export default function DashboardPage() {
       otherDeductions: manualDeductions,
       totalDeductions,
       netPay,
+      ...(taxTotals.taxMeta?.jurisdiction === 'PA' ? { grossPay: checkTotals.totalLabor, netPay: checkTotals.netPay, paymentDate: taxTotals.taxMeta.paymentDate || ytd.paymentDate } : {}),
     }
   }
 
@@ -1394,7 +1409,7 @@ export default function DashboardPage() {
         employee.employer_form === 'Other' &&
         (companyId || companyName)
 
-      if (!isCompanyEmployee) {
+      if (!isCompanyEmployee || item.totals?.taxMeta?.jurisdiction === 'PA') {
         output.push(item)
         continue
       }

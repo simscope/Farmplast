@@ -1,5 +1,6 @@
 import { getPayrollPaymentDate, getPayrollPaymentTimestamp } from './payrollYtd.js'
-import { saveEmployeePayment } from './paymentHistory.js'
+import { saveEmployeePayment, assertNewPaPaymentPeriod } from './paymentHistory.js'
+import { assertPaPayrollReady, findRecordedPaCheck } from './payrollTaxSnapshot.js'
 
 export function getPrintRowKey(item) {
   return String(item?.employee?.id || item?.fullName || 'employee')
@@ -47,9 +48,29 @@ export function createPayrollPrintConfirmation(saveRows) {
 export async function savePrintedPayrollRows(supabase, week, printRows) {
   const nowIso = new Date().toISOString()
 
+  // Validate the entire batch before issuing any check. A missing PA setup
+  // must not leave an otherwise-valid mixed batch partly paid.
+  const savedChecks = new Map()
+  for (const item of printRows) {
+    const sources = item.grouped_company ? item.grouped_items : [item]
+    for (const source of sources) {
+      const totals = source.checkTotals || source.totals || mapPayrollRowToCheckTotals(source)
+      assertPaPayrollReady(totals)
+      if (totals.taxMeta?.recorded) {
+        savedChecks.set(source.employee.id, await findRecordedPaCheck(supabase, source.employee.id, week.startText, week.endText, totals))
+      } else {
+        await assertNewPaPaymentPeriod(supabase, source.employee.id, week.startText, week.endText, totals)
+      }
+    }
+  }
+
   for (const item of printRows) {
     const employee = item.employee
     const totals = item.checkTotals || item.totals || mapPayrollRowToCheckTotals(item)
+    if (totals.taxMeta?.recorded) {
+      item.print_check_number = savedChecks.get(employee.id).check_number
+      continue
+    }
 
     const sourceItems = item.grouped_company ? item.grouped_items : [item]
     const paymentDate = sourceItems[0]?.paymentDate || getPayrollPaymentDate(nowIso)
@@ -88,6 +109,14 @@ export async function savePrintedPayrollRows(supabase, week, printRows) {
 
     const nextCheckNumber = createdCheck.check_number
 
+    if (totals.taxSnapshot) {
+      const { data: savedDraft, error: snapshotError } = await supabase.from('payroll_checks')
+        .update({ tax_snapshot: totals.taxSnapshot })
+        .eq('id', createdCheck.id).eq('status', 'draft').select('id').maybeSingle()
+      if (snapshotError) throw snapshotError
+      if (!savedDraft) throw new Error('The PA draft could not save its tax calculation. Refresh before printing.')
+    }
+
     const { error: printedError } = await supabase.rpc(
       'mark_payroll_check_printed',
       {
@@ -121,6 +150,7 @@ export async function savePrintedPayrollRows(supabase, week, printRows) {
         transport: Number(sourceTotals.transportNum || 0),
         net_pay: Number(sourceTotals.netPay || 0),
         paid_at: paidAt,
+        ...(sourceTotals.taxSnapshot ? { tax_snapshot: sourceTotals.taxSnapshot } : {}),
       }
 
       await saveEmployeePayment(supabase, paymentPayload)

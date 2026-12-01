@@ -89,10 +89,7 @@ test('YTD uses actual recorded withholding, not unrounded tax estimates', () => 
 })
 
 test('an already paid period uses recorded tax and net for YTD without changing current estimates', async () => {
-  const mathPath = new URL('../src/utils/payrollMath.js', import.meta.url)
-  const taxSource = (await readFile(new URL('../src/lib/payrollTaxMath.js', import.meta.url), 'utf8'))
-    .replace("from '../utils/payrollMath'", `from '${mathPath.href}'`)
-  const { calculatePaystubDetails } = await import('data:text/javascript;base64,' + Buffer.from(taxSource).toString('base64'))
+  const { calculatePaystubDetails } = await import('../src/lib/payrollTaxMath.js')
   const input = {
     employee: { pay_type: 'hourly', hourly_rate: 16, employer_form: 'W2' },
     logs: [{ work_date: '2026-10-26', time_in: '08:00', time_out: '16:00', lunch_hours: 0 }],
@@ -122,3 +119,4 @@ test('dashboard print path uses complete history and prints exact tax cents', as
   assert.match(dashboard, /ytdNetPay: printedYtd\.ytdNetPay/)
   assert.match(check, /row\.label === 'Employee Tax'[\s\S]*?stubMoneyCents\(row\.ytdValue\)/)
 })
+
