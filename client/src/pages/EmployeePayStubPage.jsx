@@ -602,6 +602,10 @@ export default function EmployeePayStubPage() {
                           <div>Pennsylvania income tax: {paystub.taxMeta.paIncomeTaxRate ?? '—'}%</div>
                           <div>PA employee unemployment contribution: {paystub.taxMeta.paUcRate ?? '—'}%</div>
                           <div>Residence PSD: {paystub.taxMeta.residentPsd || 'Not entered'}</div>
+                          {paystub.taxMeta.localRatePreset === 'muncy_2026' && <div>Local tax settings: Muncy — 2026</div>}
+                          {paystub.taxMeta.residencePsdPending && (
+                            <div className="rounded-md bg-amber-50 px-3 py-2 text-amber-800">Residence PSD not recorded; confirm before local tax filing.</div>
+                          )}
                           <div>Work location PSD: {paystub.taxMeta.workPsd || 'Not entered'}</div>
                           <div>Local earned income tax: {paystub.taxMeta.localEitRate ?? '—'}%</div>
                           <div>LST for this payment: {money(paystub.taxMeta.lst?.withheldThisPayment)}</div>
