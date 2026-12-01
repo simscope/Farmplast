@@ -1,4 +1,8 @@
-import { normalizePaTaxSettings } from '../utils/paTaxProfile'
+import {
+  getMuncyTaxSettings,
+  MUNCY_2026_PSD_CODES,
+  normalizePaTaxSettings,
+} from '../utils/paTaxProfile'
 
 const inputClass =
   'w-full rounded-lg border border-slate-700 bg-[#08101c] px-3 py-2 text-sm text-white outline-none transition focus:border-cyan-500'
@@ -23,13 +27,22 @@ function TaxInput({ name, label, value, onChange, help, ...inputProps }) {
 
 export default function PennsylvaniaTaxSettings({ form, setForm }) {
   const settings = normalizePaTaxSettings(form.pa_tax_settings)
-  const update = (key, value) => setForm(previous => ({
-    ...previous,
-    pa_tax_settings: {
+  const usingMuncySettings = settings.local_rate_preset === 'muncy_2026'
+  const update = (key, value) => setForm(previous => {
+    const nextSettings = {
       ...normalizePaTaxSettings(previous.pa_tax_settings),
       [key]: value,
-    },
-  }))
+    }
+    if (nextSettings.local_rate_preset === 'muncy_2026') {
+      const next = normalizePaTaxSettings(nextSettings)
+      const matchesMuncy = next.resident === true &&
+        (!next.resident_psd || MUNCY_2026_PSD_CODES.includes(next.resident_psd)) &&
+        next.resident_eit_rate === 1.75 && next.work_psd === '410601' &&
+        next.work_eit_rate === 0.5 && next.lst_annual === 52
+      if (!matchesMuncy) nextSettings.local_rate_preset = ''
+    }
+    return { ...previous, pa_tax_settings: nextSettings }
+  })
   const exemptionLabels = {
     none: 'No exemption',
     low_income: 'Low-income exemption',
@@ -50,6 +63,26 @@ export default function PennsylvaniaTaxSettings({ form, setForm }) {
         >Pennsylvania local tax lookup</a>.
         {' '}You can save this setup with fields still blank.
       </p>
+
+      <div className="mt-3 rounded-lg border border-slate-700 bg-slate-900/30 p-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={() => setForm(previous => ({
+              ...previous,
+              pa_tax_settings: getMuncyTaxSettings(previous.pa_tax_settings),
+            }))}
+            className="rounded-lg border border-cyan-700 bg-cyan-950/40 px-3 py-2 text-xs font-semibold text-cyan-200 transition hover:border-cyan-400 disabled:opacity-50"
+          >
+            Use Muncy — 2026 settings
+          </button>
+          {usingMuncySettings && <span className="text-xs font-semibold text-emerald-300">Muncy 2026 settings selected</span>}
+        </div>
+        <p className="mt-2 text-[11px] text-slate-400">Apply for confirmed residents of Muncy Borough, Muncy Creek Township or Muncy Township working at 100 Sherman St.</p>
+        {usingMuncySettings && !settings.resident_psd && (
+          <p role="status" className="mt-2 text-xs text-amber-200">Residence PSD not recorded; confirm before local tax filing.</p>
+        )}
+      </div>
 
       <label htmlFor="pa-tax-resident" className="mt-3 flex items-start gap-2 text-sm text-slate-300">
         <input

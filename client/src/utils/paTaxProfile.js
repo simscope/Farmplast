@@ -1,5 +1,6 @@
 export const PA_TAX_YEAR = 2026
 export const PA_PAY_PERIODS_PER_YEAR = { weekly: 52, biweekly: 26, semimonthly: 24, monthly: 12 }
+export const MUNCY_2026_PSD_CODES = Object.freeze(['410601', '410602', '410603'])
 
 function numericInput(value, fallback = '') {
   if (value === null || value === undefined) return fallback
@@ -18,6 +19,7 @@ export function isPennsylvaniaEmployee(employee) {
 export function normalizePaTaxSettings(value) {
   const settings = value && typeof value === 'object' && !Array.isArray(value) ? value : {}
   return {
+    local_rate_preset: String(settings.local_rate_preset ?? '').trim(),
     resident: settings.resident === true,
     resident_psd: String(settings.resident_psd ?? '').trim(),
     resident_eit_rate: numericInput(settings.resident_eit_rate),
@@ -33,6 +35,27 @@ export function normalizePaTaxSettings(value) {
     lst_prior_exempt_periods: numericInput(settings.lst_prior_exempt_periods, 0),
     opening_year: numericInput(settings.opening_year, PA_TAX_YEAR),
     pay_frequency: String(settings.pay_frequency ?? 'weekly'),
+  }
+}
+
+// These three Muncy municipalities share a 2026 resident EIT rate. Selecting
+// that rate does not establish which municipality contains a home address.
+// Existing LST balances and certificates must survive applying the preset;
+// unknown prior withholding remains blank until the payroll operator confirms it.
+// Keep an existing opening year with its balances so applying 2026 rates never
+// certifies withholding from another year as a 2026 opening amount.
+export function getMuncyTaxSettings(existing = {}) {
+  const settings = normalizePaTaxSettings(existing)
+  return {
+    ...settings,
+    local_rate_preset: 'muncy_2026',
+    resident: true,
+    resident_psd: MUNCY_2026_PSD_CODES.includes(settings.resident_psd) ? settings.resident_psd : '',
+    resident_eit_rate: 1.75,
+    work_psd: '410601',
+    work_eit_rate: 0.5,
+    lst_annual: 52,
+    pay_frequency: 'weekly',
   }
 }
 
@@ -110,10 +133,22 @@ export function getPaTaxSettingsErrors(value, context = {}) {
   const year = date ? Number(date.slice(0, 4)) : null
   const history = getPaLstHistory(settings, context)
   const errors = [...history.errors]
+  const isMuncyPreset = settings.local_rate_preset === 'muncy_2026'
+  const hasMuncyRates = settings.resident === true && year === PA_TAX_YEAR &&
+    settings.resident_eit_rate === 1.75 && settings.work_psd === '410601' &&
+    settings.work_eit_rate === 0.5 && settings.lst_annual === 52
   if (!date) errors.push('Choose a valid payment date for PA payroll.')
   else if (year !== PA_TAX_YEAR) errors.push(`PA payroll is configured for ${PA_TAX_YEAR}; confirm the tax rules for ${year} before printing.`)
   if (settings.resident !== true) errors.push('Confirm PA residency. Nonresident and reciprocal-state payroll requires separate setup.')
+  if (settings.local_rate_preset && !isMuncyPreset) errors.push('Choose a supported PA local rate preset or use manual local tax settings.')
+  if (isMuncyPreset && !hasMuncyRates) {
+    errors.push('The Muncy 2026 preset requires PA residency, resident EIT 1.75%, work PSD 410601, worksite EIT 0.5% and annual LST $52. Use manual settings for a different locality or rate.')
+  }
+  if (isMuncyPreset && settings.resident_psd && !MUNCY_2026_PSD_CODES.includes(settings.resident_psd)) {
+    errors.push('The residence PSD is outside the Muncy preset. Use manual local tax settings for this residence.')
+  }
   for (const [label, key] of [['Residence', 'resident_psd'], ['Worksite', 'work_psd']]) {
+    if (key === 'resident_psd' && settings[key] === '' && isMuncyPreset && hasMuncyRates) continue
     if (!/^\d{6}$/.test(settings[key]) || settings[key] === '000000' || settings[key] === '880000') {
       errors.push(`${label} PSD must be the verified six-digit Pennsylvania code.`)
     } else if (settings[key].startsWith('51')) {

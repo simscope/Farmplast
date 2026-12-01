@@ -388,6 +388,7 @@ function calculatePennsylvaniaTaxes({ grossPay, settings, paymentDate, priorPaym
     }
   }
   lst = moneyRound(lst)
+  const residencePsdPending = settings.resident_psd === ''
   return {
     taxes: [
       { key: 'paStateIncomeTax', label: 'PA State Income Tax', amount: moneyRound(taxableWages * 0.0307), taxableWages },
@@ -398,6 +399,8 @@ function calculatePennsylvaniaTaxes({ grossPay, settings, paymentDate, priorPaym
     meta: {
       jurisdiction: 'PA', isReady: errors.length === 0, errors,
       paymentDate: date, year, payPeriod, periodsPerYear,
+      localRatePreset: settings.local_rate_preset,
+      residencePsdPending, filingReady: errors.length === 0 && !residencePsdPending,
       residentPsd: settings.resident_psd, workPsd: settings.work_psd,
       residentEitRate: residentRate, workEitRate: workRate, localEitRate: eitRate,
       paIncomeTaxRate: 3.07, paUcRate: 0.07,
