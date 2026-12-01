@@ -122,7 +122,7 @@ export async function loadPayrollPaymentHistory(supabase, { employeeIds } = {}) 
   const pageSize = 500
   for (let offset = 0; ; offset += pageSize) {
     let query = supabase.from('employee_payments')
-      .select('id,employee_id,period_start,period_end,total_labor,employee_tax,rent,electric,water,clean,transport,net_pay,paid_at,created_at')
+      .select('id,employee_id,period_start,period_end,total_labor,employee_tax,rent,electric,water,clean,transport,net_pay,paid_at,created_at,tax_snapshot')
       .order('id', { ascending: true })
       .range(offset, offset + pageSize - 1)
     if (ids) query = query.in('employee_id', ids)

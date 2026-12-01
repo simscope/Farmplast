@@ -3,6 +3,8 @@ import { X, Upload, Loader2, Trash2, FileText, Printer } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import EmployeeNumberSuggestion from './EmployeeNumberSuggestion'
 import EmployeePlantTransferHint from './EmployeePlantTransferHint'
+import PennsylvaniaTaxSettings from './PennsylvaniaTaxSettings'
+import { normalizePaTaxSettings } from '../utils/paTaxProfile'
 import {
   EMPLOYEE_PHOTO_BUCKET,
   compressEmployeePhoto,
@@ -150,6 +152,8 @@ export default function EmployeeModal({
   }, [companies, companySearch])
 
   if (!open) return null
+
+  const isPennsylvania = normalizePlantLocation(form.plant_location) === 'PA'
 
   async function loadCompanies() {
     try {
@@ -308,16 +312,42 @@ export default function EmployeeModal({
       ['Excluded from payroll report', form.exclude_from_payroll_report ? 'Yes' : 'No'],
     ].filter(([, value]) => value !== undefined && value !== null && value !== '')
 
+    const paTaxSettings = normalizePaTaxSettings(form.pa_tax_settings)
+    const paPrintValue = (value, suffix = '') =>
+      value === '' || value === null || value === undefined ? 'Not entered' : `${value}${suffix}`
+    const stateTaxRows = isPennsylvania ? [
+      ['Pennsylvania residency', paTaxSettings.resident === true ? 'Confirmed' : 'Not confirmed'],
+      ['Residence PSD code', paPrintValue(paTaxSettings.resident_psd)],
+      ['Resident earned income tax rate', paPrintValue(paTaxSettings.resident_eit_rate, '%')],
+      ['Work location PSD code', paPrintValue(paTaxSettings.work_psd)],
+      ['Work location nonresident EIT rate', paPrintValue(paTaxSettings.work_eit_rate, '%')],
+      ['Annual local services tax ($)', paPrintValue(paTaxSettings.lst_annual)],
+      ['PA setup payroll year', paPrintValue(paTaxSettings.opening_year)],
+      ['LST withheld before PA setup ($)', paPrintValue(paTaxSettings.lst_prior_withheld)],
+      ['LST exemption', ({ none: 'No exemption', low_income: 'Low-income exemption', other_employer: 'LST paid through another employer', military: 'Military exemption' })[paTaxSettings.lst_exemption] || 'Not entered'],
+      ['Pay frequency', ({ weekly: 'Weekly', biweekly: 'Every two weeks', semimonthly: 'Twice a month', monthly: 'Monthly' })[paTaxSettings.pay_frequency] || 'Not entered'],
+      ...(paTaxSettings.lst_exemption !== 'none' ? [
+        ['Exemption certificate year', paPrintValue(paTaxSettings.lst_exemption_year)],
+      ] : []),
+      ...(paTaxSettings.lst_exemption === 'low_income' ? [
+        ['Worksite wages before PA setup ($)', paPrintValue(paTaxSettings.lst_prior_local_wages)],
+        ['Annual low-income threshold ($)', paPrintValue(paTaxSettings.lst_low_income_threshold)],
+        ['Annual LST portion still due ($)', paPrintValue(paTaxSettings.lst_nonexempt_annual)],
+        ['Earlier exempt pay periods', paPrintValue(paTaxSettings.lst_prior_exempt_periods)],
+      ] : []),
+    ] : [
+      ['NJ-W4 rate', form.nj_withholding_rate || 'A'],
+      ['NJ allowances', form.nj_allowances ?? '0'],
+      ['NJ additional withholding', form.nj_additional_withholding ?? '0'],
+      ['NJ exempt', form.nj_exempt ? 'Yes' : 'No'],
+    ]
     const w4Rows = [
       ['Federal filing status', form.federal_filing_status || 'single'],
       ['W-4 Step 3 credits', form.federal_w4_step3 ?? '0'],
       ['W-4 Step 4(a) other income', form.federal_w4_step4a ?? '0'],
       ['W-4 Step 4(b) deductions', form.federal_w4_step4b ?? '0'],
       ['W-4 Step 4(c) extra withholding', form.federal_w4_step4c ?? '0'],
-      ['NJ-W4 rate', form.nj_withholding_rate || 'A'],
-      ['NJ allowances', form.nj_allowances ?? '0'],
-      ['NJ additional withholding', form.nj_additional_withholding ?? '0'],
-      ['NJ exempt', form.nj_exempt ? 'Yes' : 'No'],
+      ...stateTaxRows,
     ]
 
     const zktRows = [
@@ -398,7 +428,7 @@ export default function EmployeeModal({
 
     <div class="grid">
       <div>
-        <h2>W-4 / NJ-W4</h2>
+        <h2>${isPennsylvania ? 'Federal W-4 / Pennsylvania' : 'W-4 / NJ-W4'}</h2>
         <table>${renderRows(w4Rows)}</table>
       </div>
 
@@ -875,9 +905,11 @@ export default function EmployeeModal({
                   <div className="mt-2 border-t border-slate-800 pt-3">
                     <div className="flex items-center justify-between gap-3">
                       <div>
-                        <h3 className="text-sm font-bold text-emerald-300">W-4 / NJ-W4 tax setup</h3>
+                        <h3 className="text-sm font-bold text-emerald-300">{isPennsylvania ? 'Federal W-4 / Pennsylvania tax setup' : 'W-4 / NJ-W4 tax setup'}</h3>
                         <p className="mt-1 text-[11px] text-slate-500">
-                          Defaults are Single, no credits, no extra withholding, NJ Rate A, 0 allowances.
+                          {isPennsylvania
+                            ? 'Federal W-4 defaults are Single, no credits, and no extra withholding. Enter Pennsylvania local tax details below.'
+                            : 'Defaults are Single, no credits, no extra withholding, NJ Rate A, 0 allowances.'}
                         </p>
                       </div>
                     </div>
@@ -954,6 +986,12 @@ export default function EmployeeModal({
                         />
                       </div>
 
+                      {isPennsylvania ? (
+                        <div className="md:col-span-2">
+                          <PennsylvaniaTaxSettings form={form} setForm={setForm} />
+                        </div>
+                      ) : (
+                        <>
                       <div>
                         <label className="mb-1 block text-xs text-slate-300">NJ-W4 rate</label>
                         <select
@@ -1007,6 +1045,8 @@ export default function EmployeeModal({
                         />
                         NJ exempt from state income tax withholding
                       </label>
+                        </>
+                      )}
                     </div>
                   </div>
                 </div>

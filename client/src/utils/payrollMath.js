@@ -231,6 +231,7 @@ export function calculatePayrollTotals(input = [], employeeArg = {}) {
     ? getWeeksInSelectedPeriod(periodStart, periodEnd)
     : 1
 
+  const roundPayrollMoney = String(employee?.plant_location || '').toUpperCase() === 'PA' ? round2 : roundDollar
   const hourlyRate = Number(employee?.hourly_rate || 0)
 
   let mainHours = 0
@@ -262,17 +263,17 @@ export function calculatePayrollTotals(input = [], employeeArg = {}) {
 
     mainHours = round2(mainHours)
     overtimeHours = round2(overtimeHours)
-    mainLabor = roundDollar(mainHours * hourlyRate)
+    mainLabor = roundPayrollMoney(mainHours * hourlyRate)
     overtimeLabor = overtimeEnabled
-      ? roundDollar(overtimeHours * hourlyRate * 1.5)
+      ? roundPayrollMoney(overtimeHours * hourlyRate * 1.5)
       : 0
-    totalLabor = roundDollar(mainLabor + overtimeLabor)
+    totalLabor = roundPayrollMoney(mainLabor + overtimeLabor)
   }
 
   if (employee?.pay_type === 'monthly') {
     mainHours = 0
     overtimeHours = 0
-    mainLabor = roundDollar((Number(employee?.monthly_salary || 0) / 4) * weeksCount)
+    mainLabor = roundPayrollMoney((Number(employee?.monthly_salary || 0) / 4) * weeksCount)
     overtimeLabor = 0
     totalLabor = mainLabor
   }
@@ -280,7 +281,7 @@ export function calculatePayrollTotals(input = [], employeeArg = {}) {
   if (employee?.pay_type === 'one_time') {
     mainHours = 0
     overtimeHours = 0
-    mainLabor = roundDollar(Number(employee?.monthly_salary || 0))
+    mainLabor = roundPayrollMoney(Number(employee?.monthly_salary || 0))
     overtimeLabor = 0
     totalLabor = mainLabor
   }
@@ -289,18 +290,18 @@ export function calculatePayrollTotals(input = [], employeeArg = {}) {
   const overtimeTax = 0
   const employeeTaxNum = 0
 
-  const rentNum = roundDollar(rent)
-  const electricNum = roundDollar(electric)
-  const waterNum = roundDollar(water)
-  const cleanNum = roundDollar(clean)
-  const transportNum = roundDollar(transport)
+  const rentNum = roundPayrollMoney(rent)
+  const electricNum = roundPayrollMoney(electric)
+  const waterNum = roundPayrollMoney(water)
+  const cleanNum = roundPayrollMoney(clean)
+  const transportNum = roundPayrollMoney(transport)
 
-  const employeeDeductions = roundDollar(
+  const employeeDeductions = roundPayrollMoney(
     rentNum + electricNum + waterNum + cleanNum + transportNum
   )
 
-  const totalDeductions = roundDollar(employeeTaxNum + employeeDeductions)
-  const netPay = roundDollar(totalLabor - totalDeductions)
+  const totalDeductions = roundPayrollMoney(employeeTaxNum + employeeDeductions)
+  const netPay = roundPayrollMoney(totalLabor - totalDeductions)
 
   return {
     rows: normalizedRows,

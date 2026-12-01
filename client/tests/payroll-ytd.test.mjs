@@ -249,11 +249,7 @@ test('missing and invalid paid_at never borrow a payment year from created_at or
 })
 
 test('new-year YTD input resets Social Security and additional Medicare under the existing tax rules', async () => {
-  const taxPath = new URL('../src/lib/payrollTaxMath.js', import.meta.url)
-  const mathPath = new URL('../src/utils/payrollMath.js', import.meta.url)
-  const taxSource = (await readFile(taxPath, 'utf8'))
-    .replace("from '../utils/payrollMath'", `from '${mathPath.href}'`)
-  const { calculatePaystubDetails } = await import('data:text/javascript;base64,' + Buffer.from(taxSource).toString('base64'))
+  const { calculatePaystubDetails } = await import('../src/lib/payrollTaxMath.js')
   const oldYear = payment('old-year', {
     period_start: '2026-12-14', period_end: '2026-12-20',
     paid_at: '2026-12-31T17:00:00.000Z', total_labor: 200000,
@@ -316,3 +312,4 @@ test('history loader fails rather than silently calculating a partial YTD', asyn
   await assert.rejects(loadPayrollPaymentHistory(client, { employeeIds: [employeeId] }),
     (error) => error.message === 'history unavailable')
 })
+

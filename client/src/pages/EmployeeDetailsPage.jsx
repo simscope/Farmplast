@@ -51,6 +51,7 @@ import {
 import {
   normalizePaymentHistory,
   saveEmployeePayment,
+  assertNewPaPaymentPeriod,
 } from '../utils/paymentHistory'
 import {
   getPayrollPaymentDate,
@@ -58,8 +59,9 @@ import {
   getPayrollYtdTotals,
   loadPayrollPaymentHistory,
 } from '../utils/payrollYtd'
-import { calculatePaystubDetails } from '../lib/payrollTaxMath'
+import { calculatePaystubDetails, paPayrollCheckFields, assertPaPayrollReady, assertPaCheckAmount, findRecordedPaCheck, samePayrollSnapshot } from '../utils/payrollTaxSnapshot'
 import PayrollCheck from '../components/payroll/PayrollCheck'
+import PennsylvaniaTaxSettings from '../components/PennsylvaniaTaxSettings'
 import '../components/payroll/PayrollCheck.css'
 
 const pageCard =
@@ -82,9 +84,9 @@ function toLocalDateString(date) {
   return `${year}-${month}-${day}`
 }
 
-function money(value) {
-  const num = Math.round(Number(value || 0))
-  return `$${num.toLocaleString('en-US', { maximumFractionDigits: 0 })}`
+function formatMoney(value, preserveCents = false) {
+  const num = preserveCents ? Number(value || 0) : Math.round(Number(value || 0))
+  return `$${num.toLocaleString('en-US', { minimumFractionDigits: preserveCents ? 2 : 0, maximumFractionDigits: preserveCents ? 2 : 0 })}`
 }
 
 function formatDate(value) {
@@ -248,6 +250,8 @@ function sumDeductionRows(rows = []) {
   )
 }
 
+import { normalizePaTaxSettings, isPennsylvaniaEmployee } from '../utils/paTaxProfile'
+
 const defaultTaxProfile = {
   federal_filing_status: 'single',
   federal_w4_step3: '0',
@@ -258,6 +262,7 @@ const defaultTaxProfile = {
   nj_allowances: '0',
   nj_additional_withholding: '0',
   nj_exempt: false,
+  pa_tax_settings: null,
 }
 
 function normalizeTaxProfile(profile = {}) {
@@ -271,6 +276,7 @@ function normalizeTaxProfile(profile = {}) {
     nj_allowances: String(profile.nj_allowances ?? '0'),
     nj_additional_withholding: String(profile.nj_additional_withholding ?? '0'),
     nj_exempt: profile.nj_exempt === true,
+    pa_tax_settings: normalizePaTaxSettings(profile.pa_tax_settings),
   }
 }
 
@@ -286,6 +292,7 @@ function buildTaxProfilePayload(form, employeeId) {
     nj_allowances: Number(form.nj_allowances || 0),
     nj_additional_withholding: Number(form.nj_additional_withholding || 0),
     nj_exempt: form.nj_exempt === true,
+    ...(isPennsylvaniaEmployee(form) ? { pa_tax_settings: normalizePaTaxSettings(form.pa_tax_settings) } : {}),
   }
 }
 
@@ -441,7 +448,7 @@ function PrintPreviewModal({
                 step="0.01"
                 min="0"
                 value={checkAmount ?? ''}
-                disabled={printing || confirmationPending || checkStatus !== 'draft'}
+                disabled={printing || confirmationPending || checkStatus !== 'draft' || totals?.taxMeta?.jurisdiction === 'PA'}
                 onChange={(event) => onCheckAmountChange(event.target.value)}
                 className="mt-1 w-[130px] rounded-lg border border-slate-700 bg-[#0b1220] px-3 py-2 text-sm text-white outline-none transition focus:border-cyan-500"
               />
@@ -449,7 +456,7 @@ function PrintPreviewModal({
 
             <button
               onClick={onPrintAndSave}
-              disabled={printing}
+              disabled={printing || totals?.taxMeta?.isReady === false}
               className="inline-flex items-center gap-2 rounded-lg bg-cyan-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-cyan-500 disabled:opacity-60"
             >
               <Printer size={16} />
@@ -467,6 +474,7 @@ function PrintPreviewModal({
           </div>
         </div>
 
+        {totals?.taxMeta?.isReady === false && <p role="alert" className="border-b border-amber-500/30 bg-amber-500/10 px-5 py-3 text-sm text-amber-200">PA payroll setup required: {(totals.taxMeta.errors || []).join(' ')}</p>}
         {error && <p role="alert" className="border-b border-red-500/30 bg-red-500/10 px-5 py-3 text-sm text-red-200">{error}</p>}
 
         <div className="flex-1 overflow-auto bg-white p-0">
@@ -514,6 +522,7 @@ function ActiveEmployeeDetailsPage() {
   const defaultPayrollPeriod = getPayrollWeekRange('last')
 
   const [employee, setEmployee] = useState(null)
+  const money = value => formatMoney(value, isPennsylvaniaEmployee(employee) || totals.taxMeta?.jurisdiction === 'PA')
   const [terminationOpen, setTerminationOpen] = useState(false)
   const archiveReadOnly = employee?.active !== true
   const [taxProfile, setTaxProfile] = useState(null)
@@ -524,6 +533,7 @@ function ActiveEmployeeDetailsPage() {
   const [printCheckId, setPrintCheckId] = useState(null)
   const [printCheckNumber, setPrintCheckNumber] = useState(null)
   const [printCheckStatus, setPrintCheckStatus] = useState(null)
+  const [confirmedPaPrintTotals, setConfirmedPaPrintTotals] = useState(null)
   const [printPayDate, setPrintPayDate] = useState(() => getPayrollPaymentDate(new Date()))
   const [printCheckAmount, setPrintCheckAmount] = useState('')
   const [printAmountEdited, setPrintAmountEdited] = useState(false)
@@ -1340,6 +1350,7 @@ function ActiveEmployeeDetailsPage() {
   }, [logs, periodStart, periodEnd])
 
   const totals = useMemo(() => {
+    const roundPayrollMoney = isPennsylvaniaEmployee(employee) ? round2 : roundDollar
     const sorted = [...filteredLogs].sort((a, b) =>
       String(a.work_date || '').localeCompare(String(b.work_date || ''))
     )
@@ -1352,13 +1363,13 @@ function ActiveEmployeeDetailsPage() {
 
     const weeksCount = getWeeksInSelectedPeriod(periodStart, periodEnd)
 
-    const rentNum = roundDollar(rent)
-    const electricNum = roundDollar(electric)
-    const waterNum = roundDollar(water)
-    const cleanNum = roundDollar(clean)
-    const transportNum = roundDollar(transport)
+    const rentNum = roundPayrollMoney(rent)
+    const electricNum = roundPayrollMoney(electric)
+    const waterNum = roundPayrollMoney(water)
+    const cleanNum = roundPayrollMoney(clean)
+    const transportNum = roundPayrollMoney(transport)
 
-    const employeeDeductions = roundDollar(
+    const employeeDeductions = roundPayrollMoney(
       rentNum + electricNum + waterNum + cleanNum + transportNum
     )
 
@@ -1369,6 +1380,8 @@ function ActiveEmployeeDetailsPage() {
       priorYtdDeductionBreakdown,
       priorYtdNetPay,
       referencePayment,
+      paymentDate,
+      priorPayments,
     } = getPayrollYtdTotals(payments, {
       employeeId: id,
       periodStart,
@@ -1394,6 +1407,8 @@ function ActiveEmployeeDetailsPage() {
       priorYtdDeductions,
       priorYtdDeductionBreakdown,
       priorYtdNetPay,
+      paymentDate,
+      priorPayments,
       recordedPayment: printModalOpen && printCheckStatus === 'draft' ? null : referencePayment,
     })
 
@@ -1401,11 +1416,11 @@ function ActiveEmployeeDetailsPage() {
     const mainTax = 0
     const overtimeTax = 0
 
-    const totalDeductions = roundDollar(
+    const totalDeductions = roundPayrollMoney(
       employeeTaxNum + employeeDeductions
     )
 
-    const netPay = roundDollar(Number(payrollTaxTotals.netPay || 0))
+    const netPay = roundPayrollMoney(Number(payrollTaxTotals.netPay || 0))
 
     return {
       filteredForView: recalculated.sort((a, b) =>
@@ -1434,6 +1449,7 @@ function ActiveEmployeeDetailsPage() {
       employeeDeductions,
       totalDeductions,
       netPay,
+      ...paPayrollCheckFields(payrollTaxTotals),
     }
   }, [filteredLogs, employee, taxProfile, rent, electric, water, clean, transport, periodStart, periodEnd, payments, id, printModalOpen, printPayDate, printCheckStatus])
 
@@ -1477,10 +1493,27 @@ function ActiveEmployeeDetailsPage() {
       setPrintCheckId(null)
       setPrintCheckNumber(null)
       setPrintCheckStatus(null)
+      setConfirmedPaPrintTotals(null)
       setPrintConfirmationPending(false)
       setPrintAmountEdited(false)
       setPrintPayDate(getPayrollPaymentDate(new Date()))
       setPrintCheckAmount(String(Number(totals.netPay || 0).toFixed(2)))
+
+      assertPaPayrollReady(totals)
+      if (totals.taxMeta?.recorded) {
+        const savedCheck = await findRecordedPaCheck(supabase, id, periodStart, periodEnd, totals)
+        flushSync(() => {
+          setPrintCheckId(savedCheck.id)
+          setPrintCheckNumber(savedCheck.check_number)
+          setPrintCheckStatus('printed')
+          setConfirmedPaPrintTotals(totals)
+          setPrintPayDate(totals.taxMeta.paymentDate)
+          setPrintCheckAmount(String(Number(totals.netPay).toFixed(2)))
+          setPrintModalOpen(true)
+        })
+        setSuccess(`Reprinting saved check #${savedCheck.check_number}.`)
+        return
+      }
 
       const netPay = Number(totals.netPay || 0)
 
@@ -1488,6 +1521,8 @@ function ActiveEmployeeDetailsPage() {
         setError('Net pay must be greater than 0')
         return
       }
+
+      await assertNewPaPaymentPeriod(supabase, id, periodStart, periodEnd, totals)
 
       const { data: createdCheck, error: checkError } = await supabase.rpc(
         'create_payroll_check',
@@ -1571,6 +1606,7 @@ function ActiveEmployeeDetailsPage() {
       setPrintCheckNumber(null)
       setPrintCheckStatus(null)
       setPrintCheckAmount('')
+      setConfirmedPaPrintTotals(null)
     }
   }
 
@@ -1603,6 +1639,8 @@ function ActiveEmployeeDetailsPage() {
         if (!Number.isFinite(printedAmount) || printedAmount < 0) {
           throw new Error('Enter a valid check amount')
         }
+        assertPaCheckAmount(totals, printedAmount)
+        await assertNewPaPaymentPeriod(supabase, id, periodStart, periodEnd, totals)
 
         // The payment date can be changed after the draft was created. Refresh
         // that draft with the preview's date-based YTD before confirming it.
@@ -1619,6 +1657,7 @@ function ActiveEmployeeDetailsPage() {
           clean: Number(totals.cleanNum || 0),
           transport: Number(totals.transportNum || 0),
           net_pay: printedAmount,
+          ...(totals.taxSnapshot ? { tax_snapshot: totals.taxSnapshot } : {}),
         }
         const { data: updatedDraft, error: updateDraftError } = await supabase
           .from('payroll_checks')
@@ -1645,6 +1684,7 @@ function ActiveEmployeeDetailsPage() {
           transport: Number(totals.transportNum || 0),
           net_pay: printedAmount,
           paid_at: paidAt,
+          ...(totals.taxSnapshot ? { tax_snapshot: totals.taxSnapshot } : {}),
         }
 
         // Freeze the attempt BEFORE calling the confirmation RPC: its database
@@ -1655,6 +1695,7 @@ function ActiveEmployeeDetailsPage() {
           paymentDate,
           payload: Object.freeze(payload),
           draftValues: Object.freeze(draftValues),
+          paPrintTotals: totals.taxMeta?.jurisdiction === 'PA' ? JSON.parse(JSON.stringify(totals)) : null,
           confirmed: false,
         }
         pendingPrintedPayment.current = confirmation
@@ -1666,7 +1707,7 @@ function ActiveEmployeeDetailsPage() {
       if (retryingUncertainConfirmation) {
         const { data: existingCheck, error: existingCheckError } = await supabase
           .from('payroll_checks')
-          .select('id,employee_id,pay_period_start,pay_period_end,status,voided_at,regular_hours,overtime_hours,regular_labor,overtime_labor,gross_pay,employee_tax,rent,electric,water,clean,transport,net_pay')
+          .select('id,employee_id,pay_period_start,pay_period_end,status,voided_at,regular_hours,overtime_hours,regular_labor,overtime_labor,gross_pay,employee_tax,rent,electric,water,clean,transport,net_pay,tax_snapshot')
           .eq('id', confirmation.checkId)
           .eq('employee_id', confirmation.payload.employee_id)
           .maybeSingle()
@@ -1684,8 +1725,9 @@ function ActiveEmployeeDetailsPage() {
           existingCheck.pay_period_end === confirmation.payload.period_end &&
           Object.entries(confirmation.draftValues).every(([key, value]) =>
             Object.hasOwn(existingCheck, key) &&
-            Number.isFinite(Number(existingCheck[key])) &&
-            Math.abs(Number(existingCheck[key]) - value) < 0.000001
+            (key === 'tax_snapshot' ? samePayrollSnapshot(existingCheck[key], value) :
+              Number.isFinite(Number(existingCheck[key])) &&
+              Math.abs(Number(existingCheck[key]) - value) < 0.000001)
           )
         if (!matchesAttempt || !['draft', 'printed'].includes(existingCheck.status)) {
           const reviewError = new Error('Check values or status changed after confirmation was attempted. Verify this check before continuing.')
@@ -1711,6 +1753,7 @@ function ActiveEmployeeDetailsPage() {
       flushSync(() => {
         setPrintConfirmationPending(false)
         setPrintCheckStatus('printed')
+        setConfirmedPaPrintTotals(confirmation.paPrintTotals)
         setPrintPayDate(confirmation.paymentDate)
         setPrintCheckAmount(String(Number(confirmation.payload.net_pay || 0).toFixed(2)))
       })
@@ -1739,11 +1782,15 @@ function ActiveEmployeeDetailsPage() {
   }
 
   const displayLogs = useMemo(() => {
-    if (!periodStart) return totals.filteredForView || []
+    // Work-log editing keeps live row IDs; printed checks use the saved snapshot.
+    const editableRows = totals.taxMeta?.recorded
+      ? filteredLogs.map(row => normalizePayrollRow(row, employee))
+      : totals.filteredForView || []
+    if (!periodStart) return editableRows
 
     const map = {}
 
-    ;(totals.filteredForView || []).forEach((row) => {
+    ;editableRows.forEach((row) => {
       if (row.work_date) map[row.work_date] = row
     })
 
@@ -1754,7 +1801,7 @@ function ActiveEmployeeDetailsPage() {
       : new Date(start)
 
     if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) {
-      return totals.filteredForView || []
+      return editableRows
     }
 
     let current = new Date(start)
@@ -1785,7 +1832,7 @@ function ActiveEmployeeDetailsPage() {
     return result.sort((a, b) =>
       String(b.work_date || '').localeCompare(String(a.work_date || ''))
     )
-  }, [totals.filteredForView, periodStart, periodEnd, employee])
+  }, [totals.filteredForView, totals.taxMeta?.recorded, filteredLogs, periodStart, periodEnd, employee])
 
   if (employee && archiveReadOnly && (flagsLoading || !flags.former_employees_archive_readonly)) return <p className="p-6 text-white">{flagsLoading ? 'Checking archive availability…' : 'Former Employees archive is disabled.'}</p>
   return (
@@ -2276,7 +2323,7 @@ function ActiveEmployeeDetailsPage() {
                   <div>
                     <h2 className="text-xl font-bold text-white">Work log</h2>
                     <p className="text-sm text-slate-400">
-                      Max 12h/day, rounded to nearest 15 min. Lunch and downtime are deducted. Employee tax is calculated from the employee W-4 / NJ-W4 profile.
+                      Max 12h/day, rounded to nearest 15 min. Lunch and downtime are deducted. Employee tax is calculated from the employee W-4 and {isPennsylvaniaEmployee(employee) ? 'PA tax setup' : 'NJ-W4 profile'}.
                     </p>
                   </div>
                 </div>
@@ -2573,6 +2620,18 @@ function ActiveEmployeeDetailsPage() {
                 </div>
               ) : null}
 
+              {totals.taxMeta?.isReady === false && (
+                <div role="alert" className="mt-4 rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-200">
+                  <strong>PA payroll preview — tax setup required.</strong>
+                  <p className="mt-1">{(totals.taxMeta.errors || []).join(' ')}</p>
+                  <p className="mt-1">Open Edit employee → W4 to complete Pennsylvania settings before issuing a check.</p>
+                </div>
+              )}
+              {totals.taxMeta?.recorded && (
+                <p className="mt-3 text-xs text-slate-400">
+                  Amounts are from the saved payment. {totals.taxMeta.historicalBreakdownUnavailable ? 'The original tax breakdown was not recorded.' : 'The original PA tax calculation is preserved.'}
+                </p>
+              )}
               <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
                 <div className="rounded-xl border border-slate-800 bg-[#0b1220] p-3">
                   <div className="text-xs text-slate-400">Employee payroll taxes</div>
@@ -2580,7 +2639,7 @@ function ActiveEmployeeDetailsPage() {
                     {money(totals.employeeTaxNum)}
                   </div>
                   <div className="mt-1 text-[11px] text-slate-500">
-                    Federal, FICA, and NJ employee withholding
+                    {isPennsylvaniaEmployee(employee) ? 'Federal, FICA, PA income tax, UC, local EIT and LST' : 'Federal, FICA, and NJ employee withholding'}
                   </div>
                 </div>
 
@@ -2878,9 +2937,9 @@ function ActiveEmployeeDetailsPage() {
                   {editEmployeeW4Open ? (
                     <div className="mt-3 rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-3">
                       <div>
-                        <h3 className="text-sm font-bold text-emerald-300">W-4 / NJ-W4 tax setup</h3>
+                        <h3 className="text-sm font-bold text-emerald-300">{isPennsylvaniaEmployee(editEmployeeForm) ? 'W-4 / Pennsylvania tax setup' : 'W-4 / NJ-W4 tax setup'}</h3>
                         <p className="mt-1 text-[11px] text-slate-500">
-                          Defaults are Single, no credits, no extra withholding, NJ Rate A, 0 allowances.
+                          {isPennsylvaniaEmployee(editEmployeeForm) ? 'Confirm residency and enter the local tax rates for this employee.' : 'Defaults are Single, no credits, no extra withholding, NJ Rate A, 0 allowances.'}
                         </p>
                       </div>
 
@@ -2951,6 +3010,11 @@ function ActiveEmployeeDetailsPage() {
                           />
                         </div>
 
+                        {isPennsylvaniaEmployee(editEmployeeForm) ? (
+                          <fieldset disabled={savingEmployee} className="md:col-span-2 lg:col-span-3">
+                            <PennsylvaniaTaxSettings form={editEmployeeForm} setForm={setEditEmployeeForm} />
+                          </fieldset>
+                        ) : (<>
                         <div>
                           <label className="mb-1 block text-xs text-slate-300">NJ-W4 rate</label>
                           <select
@@ -3000,6 +3064,7 @@ function ActiveEmployeeDetailsPage() {
                           />
                           NJ exempt from state income tax withholding
                         </label>
+                        </>)}
                       </div>
                     </div>
                   ) : null}
@@ -3095,7 +3160,7 @@ function ActiveEmployeeDetailsPage() {
           printing={paying}
           employee={employee}
           fullName={fullName}
-          totals={totals}
+          totals={confirmedPaPrintTotals || totals}
           periodStart={periodStart}
           periodEnd={periodEnd}
           checkNumber={printCheckNumber}

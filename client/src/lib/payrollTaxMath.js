@@ -3,7 +3,15 @@ import {
   getWeeksInSelectedPeriod,
   normalizePayrollRow,
   round2,
-} from '../utils/payrollMath'
+} from '../utils/payrollMath.js'
+import {
+  getPaLstHistory,
+  getPaTaxSettingsErrors,
+  isPennsylvaniaEmployee,
+  normalizePaTaxSettings,
+  PA_PAY_PERIODS_PER_YEAR,
+  paPaymentDate,
+} from '../utils/paTaxProfile.js'
 
 const PAY_PERIODS_PER_YEAR = {
   weekly: 52,
@@ -328,6 +336,87 @@ function calculateNewJerseyIncomeTax({
   return moneyRound(annualWithholding / periodsPerYear + additional)
 }
 
+function calculatePennsylvaniaTaxes({ grossPay, settings, paymentDate, priorPayments, payPeriod }) {
+  const date = paPaymentDate(paymentDate)
+  const year = date ? Number(date.slice(0, 4)) : null
+  const errors = getPaTaxSettingsErrors(settings, { paymentDate, priorPayments })
+  if (grossPay < 0) errors.push('PA payroll requires nonnegative wages; corrections need a separate review.')
+  const history = getPaLstHistory(settings, { paymentDate, priorPayments })
+  const validNumber = value => typeof value === 'number' && Number.isFinite(value) && value >= 0
+  const residentRate = validNumber(settings.resident_eit_rate) && settings.resident_eit_rate <= 100 ? settings.resident_eit_rate : null
+  const workRate = validNumber(settings.work_eit_rate) && settings.work_eit_rate <= 100 ? settings.work_eit_rate : null
+  const eitRate = residentRate !== null && workRate !== null ? Math.max(residentRate, workRate) : null
+  const taxableWages = Math.max(0, grossPay)
+  const annual = validNumber(settings.lst_annual) ? settings.lst_annual : 0
+  const nonexemptAnnual = Math.min(annual, validNumber(settings.lst_nonexempt_annual) ? settings.lst_nonexempt_annual : 0)
+  const periodsPerYear = PA_PAY_PERIODS_PER_YEAR[payPeriod] || 52
+  // DCED requires rounding DOWN each installment, not normal money rounding.
+  const installment = annual > 10 ? Math.floor((annual * 100 + 0.0000001) / periodsPerYear) / 100 : annual
+  const nonexemptInstallment = annual > 10 ? Math.floor((nonexemptAnnual * 100 + 0.0000001) / periodsPerYear) / 100 : nonexemptAnnual
+  const openingPriorWithheld = history.openingPriorWithheld ?? 0
+  const openingExemptPeriods = Number.isSafeInteger(settings.lst_prior_exempt_periods) && settings.lst_prior_exempt_periods >= 0
+    ? settings.lst_prior_exempt_periods : 0
+  const withheldBefore = moneyRound(openingPriorWithheld + history.snapshotWithheld)
+  const remaining = Math.max(0, moneyRound(annual - withheldBefore))
+  const openingExemptAmount = (annual > 10 ? openingExemptPeriods : Math.min(1, openingExemptPeriods)) * Math.max(0, installment - nonexemptInstallment)
+  const outstandingExemptAmount = Math.max(0, moneyRound(openingExemptAmount + history.exemptAmount - history.catchUpAmount))
+  const outstandingExemptPeriods = Math.max(0, openingExemptPeriods + history.exemptPeriods - history.catchUpPeriods)
+  const certificateCurrent = settings.lst_exemption_year === year
+  const exemption = certificateCurrent ? settings.lst_exemption : 'none'
+  const threshold = validNumber(settings.lst_low_income_threshold) ? settings.lst_low_income_threshold : 12000
+  const localWagesBefore = moneyRound((history.openingPriorLocalWages ?? 0) + history.snapshotLocalWages)
+  const localWagesAfter = moneyRound(localWagesBefore + taxableWages)
+  const lowIncomeExempt = exemption === 'low_income' && localWagesAfter <= threshold
+  const fullyExempt = exemption === 'other_employer' || exemption === 'military'
+  let lst = 0
+  let exemptAmountThisPayment = 0
+  let exemptPeriodsThisPayment = 0
+  let catchUpAmount = 0
+  let catchUpPeriods = 0
+  if (taxableWages > 0 && !fullyExempt) {
+    if (lowIncomeExempt) {
+      lst = Math.min(remaining, nonexemptInstallment, Math.max(0, moneyRound(nonexemptAnnual - withheldBefore)))
+      exemptAmountThisPayment = annual > 10
+        ? Math.max(0, moneyRound(Math.min(installment, remaining) - lst))
+        : Math.max(0, moneyRound(remaining - lst - outstandingExemptAmount))
+      exemptPeriodsThisPayment = exemptAmountThisPayment > 0 ? 1 : 0
+    } else {
+      const currentInstallment = annual <= 10 && outstandingExemptAmount > 0 ? 0 : Math.min(installment, remaining)
+      lst = Math.min(remaining, moneyRound(currentInstallment + outstandingExemptAmount))
+      catchUpAmount = Math.max(0, moneyRound(lst - currentInstallment))
+      catchUpPeriods = catchUpAmount >= outstandingExemptAmount ? outstandingExemptPeriods : 0
+    }
+  }
+  lst = moneyRound(lst)
+  return {
+    taxes: [
+      { key: 'paStateIncomeTax', label: 'PA State Income Tax', amount: moneyRound(taxableWages * 0.0307), taxableWages },
+      { key: 'paUnemploymentInsurance', label: 'PA Unemployment Compensation', amount: moneyRound(taxableWages * 0.0007), taxableWages },
+      { key: 'paLocalEarnedIncomeTax', label: 'PA Local Earned Income Tax', amount: moneyRound(taxableWages * (eitRate ?? 0) / 100), taxableWages },
+      { key: 'paLocalServicesTax', label: 'PA Local Services Tax', amount: lst },
+    ],
+    meta: {
+      jurisdiction: 'PA', isReady: errors.length === 0, errors,
+      paymentDate: date, year, payPeriod, periodsPerYear,
+      residentPsd: settings.resident_psd, workPsd: settings.work_psd,
+      residentEitRate: residentRate, workEitRate: workRate, localEitRate: eitRate,
+      paIncomeTaxRate: 3.07, paUcRate: 0.07,
+      lst: {
+        annual, installment, nonexemptAnnual, exemption: settings.lst_exemption,
+        exemptionYear: settings.lst_exemption_year,
+        exemptionApplied: fullyExempt || lowIncomeExempt,
+        lowIncomeThreshold: threshold, openingYear: settings.opening_year,
+        openingPriorWithheld, openingPriorExemptPeriods: openingExemptPeriods,
+        openingPriorLocalWages: history.openingPriorLocalWages,
+        localWagesBefore, localWagesThisPayment: taxableWages, localWagesAfter,
+        withheldBefore, withheldThisPayment: lst, withheldAfter: moneyRound(withheldBefore + lst),
+        exemptPeriodsThisPayment, exemptAmountThisPayment,
+        catchUpPeriods, catchUpAmount, outstandingExemptAmountBefore: outstandingExemptAmount,
+      },
+    },
+  }
+}
+
 export function getDefaultPaystubPeriod(baseDate = new Date()) {
   const today = new Date(baseDate)
   today.setHours(0, 0, 0, 0)
@@ -366,6 +455,8 @@ export function calculatePaystubDetails({
   priorYtdReimbursements = 0,
   priorYtdNetPay = 0,
   recordedPayment = null,
+  paymentDate,
+  priorPayments = [],
 } = {}) {
   const employeeWithTaxProfile = {
     ...(employee || {}),
@@ -387,6 +478,8 @@ export function calculatePaystubDetails({
   const weeksCount = getWeeksInSelectedPeriod(periodStart, periodEnd)
   const employerForm = String(employeeWithTaxProfile?.employer_form || '').trim().toUpperCase()
   const isTaxExempt = employerForm === 'OTHER' || employerForm === '1099'
+  const isPaPayroll = isPennsylvaniaEmployee(employee) && !isTaxExempt
+  const paSettings = isPaPayroll ? normalizePaTaxSettings(employeeWithTaxProfile.pa_tax_settings) : null
 
   let grossPay = numberOrZero(payrollTotals.totalLabor)
 
@@ -402,7 +495,8 @@ export function calculatePaystubDetails({
     employeeWithTaxProfile?.pay_type === 'hourly' ? moneyRound(payrollTotals.mainLabor) : grossPay
   const overtimeLabor =
     employeeWithTaxProfile?.pay_type === 'hourly' ? moneyRound(payrollTotals.overtimeLabor) : 0
-  const payPeriod = inferPayPeriod(periodStart, periodEnd)
+  const payPeriod = isPaPayroll && Object.hasOwn(PA_PAY_PERIODS_PER_YEAR, paSettings.pay_frequency)
+    ? paSettings.pay_frequency : inferPayPeriod(periodStart, periodEnd)
   const ytdGrossBefore = moneyRound(priorYtdGross)
   const ytdGrossAfter = moneyRound(ytdGrossBefore + grossPay)
 
@@ -492,6 +586,11 @@ export function calculatePaystubDetails({
     },
   ]
 
+  const paTaxes = isPaPayroll ? calculatePennsylvaniaTaxes({
+    grossPay, settings: paSettings, paymentDate, priorPayments, payPeriod,
+  }) : null
+  if (paTaxes) employeeTaxes.splice(3, employeeTaxes.length - 3, ...paTaxes.taxes)
+
   const totalEmployeeTaxes = moneyRound(
     employeeTaxes.reduce((sum, tax) => sum + tax.amount, 0)
   )
@@ -546,7 +645,13 @@ export function calculatePaystubDetails({
     ytdReimbursements,
     netPay,
     ytdNetPay,
-    taxMeta: {
+    taxMeta: paTaxes ? {
+      ...paTaxes.meta,
+      federalFilingStatus: getFederalFilingStatus(employeeWithTaxProfile),
+      ytdGrossBefore,
+      ytdGrossAfter,
+      isTaxExempt,
+    } : {
       year: 2026,
       payPeriod,
       periodsPerYear: PAY_PERIODS_PER_YEAR[payPeriod] || 52,

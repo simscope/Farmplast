@@ -5,7 +5,8 @@ import {
   calculatePayrollTotals,
   normalizePayrollRow,
 } from '../utils/payrollMath'
-import { calculatePaystubDetails } from '../lib/payrollTaxMath'
+import { calculatePaystubDetails, paPayrollCheckFields } from '../utils/payrollTaxSnapshot'
+import { isPennsylvaniaEmployee } from '../utils/paTaxProfile'
 import { getPayrollYtdTotals, loadPayrollPaymentHistory } from '../utils/payrollYtd'
 import { PAYROLL_REPORT_LOCATIONS, selectPayrollReportEmployees } from '../utils/payrollReportScope'
 
@@ -131,8 +132,10 @@ function getNumber(value) {
   return Number.isFinite(number) ? number : 0
 }
 
-function formatMoney(value) {
-  return `$${roundDollars(value).toLocaleString('en-US')}`
+function formatMoney(value, preserveCents = false) {
+  return preserveCents
+    ? getNumber(value).toLocaleString('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 })
+    : `$${roundDollars(value).toLocaleString('en-US')}`
 }
 
 function getFullName(employee) {
@@ -171,17 +174,23 @@ function buildDayCell(row) {
 }
 
 function getNetPay(totals) {
-  return roundDollars(totals.netPay ?? Number(totals.totalLabor || 0) - Number(totals.employeeTaxNum || 0))
+  const amount = totals.netPay ?? Number(totals.totalLabor || 0) - Number(totals.employeeTaxNum || 0)
+  return totals.taxMeta?.jurisdiction === 'PA' ? Math.round(getNumber(amount) * 100) / 100 : roundDollars(amount)
 }
 
 function buildPayrollReportHtml(week, payrollRows, options = {}) {
   const isExcludedReport = options.excludedOnly === true
+  const isPennsylvaniaReport = options.plantLocation === 'PA' || payrollRows.some(item => item.totals.taxMeta?.jurisdiction === 'PA')
+  const reportMoney = value => formatMoney(value, isPennsylvaniaReport)
+  const pendingPaRows = payrollRows.filter(item => item.totals.taxMeta?.jurisdiction === 'PA' && item.totals.taxMeta.isReady !== true)
+  const isDraft = pendingPaRows.length > 0
+  const hasHistoricalBreakdownUnavailable = payrollRows.some(item => item.totals.taxMeta?.historicalBreakdownUnavailable)
   const locationLabel = PAYROLL_REPORT_LOCATIONS.find(
     (location) => location.code === options.plantLocation
   )?.label
   const locationSuffix = locationLabel ? ` — ${locationLabel}` : ''
-  const reportBrand = `${isExcludedReport ? 'Excluded Payroll Report' : 'Payroll Report'}${locationSuffix}`
-  const reportTitle = `${isExcludedReport ? 'Excluded Weekly Payroll' : 'Weekly Payroll'}${locationSuffix}`
+  const reportBrand = `${isDraft ? 'Draft — ' : ''}${isExcludedReport ? 'Excluded Payroll Report' : 'Payroll Report'}${locationSuffix}`
+  const reportTitle = `${isDraft ? 'Draft — ' : ''}${isExcludedReport ? 'Excluded Weekly Payroll' : 'Weekly Payroll'}${locationSuffix}`
 
   const grandHours = payrollRows.reduce(
     (sum, item) => sum + Number(item.totals.totalReg || 0),
@@ -257,6 +266,8 @@ function buildPayrollReportHtml(week, payrollRows, options = {}) {
       const employee = item.employee
       const reportNumber = index + 1
       const netPay = getNetPay(item.totals)
+      const paSetupRequired = item.totals.taxMeta?.jurisdiction === 'PA' && item.totals.taxMeta.isReady !== true
+      const historicalBreakdownUnavailable = item.totals.taxMeta?.historicalBreakdownUnavailable === true
 
       const dayCells = week.days
         .map((day) => {
@@ -275,20 +286,22 @@ function buildPayrollReportHtml(week, payrollRows, options = {}) {
           )} · ${escapeHtml(getPayLabel(employee))} · ${escapeHtml(
             getOvertimeLabel(employee)
           )}</div>
+          ${paSetupRequired ? '<div class="setup-required">PA tax setup required</div>' : ''}
+          ${historicalBreakdownUnavailable ? '<div class="muted">Recorded payment; detailed breakdown unavailable</div>' : ''}
         </td>
         ${dayCells}
-        <td class="num">${formatHours(item.totals.totalReg)}</td>
-        <td class="num strong">${formatHours(item.totals.overtimeHours)}</td>
-        <td class="num">${formatMoney(item.totals.mainLabor)}</td>
-        <td class="num">${formatMoney(item.totals.overtimeLabor)}</td>
-        <td class="num strong">${formatMoney(item.totals.totalLabor)}</td>
-        <td class="num">${formatMoney(item.totals.mainTax)}</td>
-        <td class="num">${formatMoney(item.totals.overtimeTax)}</td>
-        <td class="num strong tax-cell">${formatMoney(
+        <td class="num">${historicalBreakdownUnavailable ? '—' : formatHours(item.totals.totalReg)}</td>
+        <td class="num strong">${historicalBreakdownUnavailable ? '—' : formatHours(item.totals.overtimeHours)}</td>
+        <td class="num">${historicalBreakdownUnavailable ? '—' : reportMoney(item.totals.mainLabor)}</td>
+        <td class="num">${historicalBreakdownUnavailable ? '—' : reportMoney(item.totals.overtimeLabor)}</td>
+        <td class="num strong">${reportMoney(item.totals.totalLabor)}</td>
+        <td class="num">${historicalBreakdownUnavailable ? '—' : reportMoney(item.totals.mainTax)}</td>
+        <td class="num">${historicalBreakdownUnavailable ? '—' : reportMoney(item.totals.overtimeTax)}</td>
+        <td class="num strong tax-cell">${reportMoney(
           item.totals.employeeTaxNum
         )}</td>
-        <td class="num">${formatMoney(item.totals.employeeDeductions)}</td>
-        <td class="num strong net-cell">${formatMoney(netPay)}</td>
+        <td class="num">${reportMoney(item.totals.employeeDeductions)}</td>
+        <td class="num strong net-cell">${paSetupRequired ? 'Preview ' : ''}${reportMoney(netPay)}</td>
       </tr>`
     })
     .join('')
@@ -422,6 +435,8 @@ function buildPayrollReportHtml(week, payrollRows, options = {}) {
     .num { text-align: right; white-space: nowrap; }
     .strong { font-weight: 900; }
     .tax-cell { background: #fff7ed; color: #9a3412; }
+    .setup-required { margin-top: 3px; color: #92400e; font-weight: 700; }
+    .draft-note { margin: 8px 0; padding: 8px; border: 1px solid #f59e0b; background: #fffbeb; color: #78350f; font-weight: 700; }
     .net-cell { background: #dcfce7; color: #166534; }
     .footer-note {
       margin-top: 6px;
@@ -456,7 +471,7 @@ function buildPayrollReportHtml(week, payrollRows, options = {}) {
         <div class="period">Week: ${escapeHtml(
           week.startText
         )} - ${escapeHtml(week.endText)}</div>
-        <div class="rules">Uses the same shared payroll calculation as employee payroll card. REG = Time Out - Time In - Lunch - DT. Net Pay = Gross - Employee Tax.</div>
+        <div class="rules">${isPennsylvaniaReport ? 'Pennsylvania payroll. Paid amounts use the recorded payment. New net pay = gross − employee taxes − deductions.' : 'Uses the same shared payroll calculation as employee payroll card. REG = Time Out - Time In - Lunch - DT. Net Pay = Gross - Employee Tax.'}</div>
       </div>
       <div>
         <div class="invoice-box">
@@ -467,16 +482,16 @@ function buildPayrollReportHtml(week, payrollRows, options = {}) {
             payrollRows.length
           }</span></div>
           <div class="invoice-box-row"><span class="invoice-box-label">Worked this week</span><span class="invoice-box-value">${workedThisWeek}</span></div>
-          <div class="invoice-box-row"><span class="invoice-box-label">Gross</span><span class="invoice-box-value">${formatMoney(
+          <div class="invoice-box-row"><span class="invoice-box-label">Gross</span><span class="invoice-box-value">${reportMoney(
             grandGross
           )}</span></div>
-          <div class="invoice-box-row"><span class="invoice-box-label">Tax</span><span class="invoice-box-value">${formatMoney(
+          <div class="invoice-box-row"><span class="invoice-box-label">Tax</span><span class="invoice-box-value">${reportMoney(
             grandTax
           )}</span></div>
-          <div class="invoice-box-row"><span class="invoice-box-label">Deductions</span><span class="invoice-box-value">${formatMoney(
+          <div class="invoice-box-row"><span class="invoice-box-label">Deductions</span><span class="invoice-box-value">${reportMoney(
             grandDeductions
           )}</span></div>
-          <div class="invoice-box-row"><span class="invoice-box-label">Net Pay</span><span class="invoice-box-value">${formatMoney(
+          <div class="invoice-box-row"><span class="invoice-box-label">Net Pay</span><span class="invoice-box-value">${reportMoney(
             grandNetPay
           )}</span></div>
         </div>
@@ -484,30 +499,32 @@ function buildPayrollReportHtml(week, payrollRows, options = {}) {
       </div>
     </div>
 
+    ${isDraft ? `<div class="draft-note">DRAFT — PA tax setup required for ${pendingPaRows.length} employee(s). Tax and net-pay figures are previews until setup is complete.</div>` : ''}
+    ${hasHistoricalBreakdownUnavailable ? '<div class="footer-note">Historical gross, total tax, deductions, and net pay are preserved as originally paid. “—” means the detailed earnings or tax breakdown was not recorded.</div>' : ''}
     <div class="summary">
       <div class="summary-card"><span>Workers total</span><b>${
         payrollRows.length
       }</b></div>
       <div class="summary-card"><span>Worked this week</span><b>${workedThisWeek}</b></div>
-      <div class="summary-card"><span>Total hours</span><b>${formatHours(
+      <div class="summary-card"><span>Total hours</span><b>${hasHistoricalBreakdownUnavailable ? '—' : formatHours(
         grandHours
       )}</b></div>
-      <div class="summary-card"><span>OT hours</span><b>${formatHours(
+      <div class="summary-card"><span>OT hours</span><b>${hasHistoricalBreakdownUnavailable ? '—' : formatHours(
         grandOvertimeHours
       )}</b></div>
-      <div class="summary-card"><span>Main labor</span><b>${formatMoney(
+      <div class="summary-card"><span>Main labor</span><b>${hasHistoricalBreakdownUnavailable ? '—' : reportMoney(
         grandRegularLabor
       )}</b></div>
-      <div class="summary-card"><span>OT labor</span><b>${formatMoney(
+      <div class="summary-card"><span>OT labor</span><b>${hasHistoricalBreakdownUnavailable ? '—' : reportMoney(
         grandOvertimeLabor
       )}</b></div>
-      <div class="summary-card"><span>Employee tax</span><b>${formatMoney(
+      <div class="summary-card"><span>Employee tax</span><b>${reportMoney(
         grandTax
       )}</b></div>
-      <div class="summary-card"><span>Deductions</span><b>${formatMoney(
+      <div class="summary-card"><span>Deductions</span><b>${reportMoney(
         grandDeductions
       )}</b></div>
-      <div class="summary-card"><span>Net Pay</span><b>${formatMoney(
+      <div class="summary-card"><span>Net Pay</span><b>${reportMoney(
         grandNetPay
       )}</b></div>
     </div>
@@ -661,6 +678,7 @@ export default function PayrollReport({ employees = [] }) {
         periodStart: week.startText,
         periodEnd: week.endText,
         ...priorYtdTotals,
+        recordedPayment: isPennsylvaniaEmployee(employee) || priorYtdTotals.referencePayment?.tax_snapshot?.jurisdiction === 'PA' ? priorYtdTotals.referencePayment : undefined,
       })
       const reportTotals = {
         ...totals,
@@ -685,6 +703,7 @@ export default function PayrollReport({ employees = [] }) {
           Number(taxTotals.deductions?.total || 0),
         netPay: taxTotals.netPay,
         employeeTaxes: taxTotals.employeeTaxes || [],
+        ...paPayrollCheckFields(taxTotals),
       }
 
       const rowsByDate = {}
