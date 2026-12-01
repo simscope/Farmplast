@@ -461,14 +461,16 @@ export default function EmployeeModal({
             <button
               onClick={onClose}
               type="button"
-              className="rounded-lg border border-slate-700 bg-slate-900 p-2 text-slate-300 transition hover:border-red-500 hover:text-white"
+              disabled={saving}
+              className="rounded-lg border border-slate-700 bg-slate-900 p-2 text-slate-300 transition hover:border-red-500 hover:text-white disabled:cursor-not-allowed disabled:opacity-60"
             >
               <X size={18} />
             </button>
           </div>
         </div>
 
-        <form onSubmit={onSave} className="space-y-4 px-4 py-4 pb-10">
+        <form onSubmit={onSave} className="px-4 py-4 pb-10">
+          <fieldset disabled={saving} className="contents space-y-4">
           {error && <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-300">{error}</p>}
           <div className="grid gap-4 lg:grid-cols-[180px_1fr]">
             <div className="rounded-xl border border-slate-800 bg-[#0b1220] p-3">
@@ -1102,6 +1104,7 @@ export default function EmployeeModal({
               {saving ? 'Saving...' : isEditing ? 'Save changes' : 'Add employee'}
             </button>
           </div>
+          </fieldset>
         </form>
       </div>
     </div>

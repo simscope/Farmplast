@@ -19,7 +19,7 @@ export default function EmployeeNumberSuggestion({plant,setForm}){
   },[attempt,plant,setForm])
   return <div className="mt-1 text-xs text-slate-300">
     {error?<p role="alert">Could not load an unused Employee Number: {error}</p>:
-      <p role="status">{number===null?'Checking available number…':`Suggested Employee Number: ${number}. Your selected number is checked and reserved when saved.`}</p>}
+      <p role="status">{number===null?'Checking available number…':`Suggested Employee Number: ${number}. The next free number is assigned when you save. If you enter a number yourself, that number will be used.`}</p>}
     {error&&<button type="button" onClick={()=>{setError('');setAttempt(value=>value+1)}} className="mt-1 text-cyan-300 underline">Retry employee number</button>}
   </div>
 }

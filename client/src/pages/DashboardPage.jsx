@@ -22,6 +22,7 @@ import { useAuth } from '../context/useAuth'
 import useEmployeeFeatureFlags from '../hooks/useEmployeeFeatureFlags'
 import useEmployeePlantTransfer from '../hooks/useEmployeePlantTransfer'
 import { employeeNumberForSave } from '../utils/employeeNumber'
+import { createEmployeeRequest, saveNewEmployee } from '../utils/createEmployee'
 import {
   employeeAssignmentForEdit,
   employeeTransferNotice,
@@ -305,6 +306,7 @@ export default function DashboardPage() {
   const emptyForm = {
     id: null,
     employee_number: '',
+    employee_number_edited: false,
     first_name: '',
     last_name: '',
     phone: '',
@@ -341,6 +343,8 @@ export default function DashboardPage() {
   const employeeLoadRef = useRef(null)
   const employeeDataLoadedRef = useRef(false)
   const [saving, setSaving] = useState(false)
+  const employeeSaveInFlightRef = useRef(false)
+  const employeeCreateRequestRef = useRef(null)
   const [error, setError] = useState('')
   const [zkLoading, setZkLoading] = useState(false)
   const [zkStatus, setZkStatus] = useState('')
@@ -772,6 +776,8 @@ export default function DashboardPage() {
   }
 
   function openAddModal() {
+    if (employeeSaveInFlightRef.current) return
+    employeeCreateRequestRef.current = createEmployeeRequest()
     setError('')
     setEmployeeCreationNotice('')
     setForm(emptyForm)
@@ -779,6 +785,7 @@ export default function DashboardPage() {
   }
 
   function openEditModal(employee) {
+    if (employeeSaveInFlightRef.current) return
     setError('')
     const originalAssignment = employeeAssignmentForEdit(employee, normalizePlantLocation(employee.plant_location))
     setForm({
@@ -814,13 +821,15 @@ export default function DashboardPage() {
     setModalOpen(true)
   }
 
-  function closeModal() {
+  function closeModal(saved = false) {
+    if (employeeSaveInFlightRef.current && saved !== true) return
     setModalOpen(false)
     setForm(emptyForm)
   }
 
   async function handleSave(e) {
     e.preventDefault()
+    if (employeeSaveInFlightRef.current) return
 
     if (form.id && (form.employee_number === '' || Number.isNaN(Number(form.employee_number)))) {
       setError('Employee number is required')
@@ -837,14 +846,16 @@ export default function DashboardPage() {
       return
     }
 
+    employeeSaveInFlightRef.current = true
     try {
       setSaving(true)
       setError('')
 
       const fullName = `${form.first_name || ''} ${form.last_name || ''}`.trim()
+      const employeeNumber = employeeNumberForSave(form)
 
       const payload = {
-        employee_number: employeeNumberForSave(form),
+        employee_number: employeeNumber,
         first_name: form.first_name.trim(),
         last_name: form.last_name.trim() || null,
         phone: form.phone.trim() || null,
@@ -877,7 +888,8 @@ export default function DashboardPage() {
         photo_url: form.photo_url || null,
 
         zkt_enabled: Boolean(form.zkt_enabled),
-        zkt_user_id: form.zkt_user_id !== '' ? Number(form.zkt_user_id) : Number(form.employee_number),
+        zkt_user_id: !form.id ? employeeNumber :
+          form.zkt_user_id !== '' ? Number(form.zkt_user_id) : Number(form.employee_number),
         zkt_name: form.zkt_name.trim() || fullName.slice(0, 24),
         zkt_password: form.zkt_password.trim() || null,
         zkt_card_number:
@@ -894,13 +906,9 @@ export default function DashboardPage() {
         const saved = await saveEmployeeEdit(supabase, form, payload)
         if (transfer.active) transferredEmployee = saved
       } else {
-        const { data, error } = await supabase
-          .from('employees')
-          .insert(payload)
-          .select('id,employee_number,zkt_enabled,zkt_sync_status,zkt_sync_error')
-          .single()
-        if (error) throw error
-        savedEmployeeId = data?.id
+        employeeCreateRequestRef.current ??= createEmployeeRequest()
+        const data = await saveNewEmployee(supabase, employeeCreateRequestRef.current, payload)
+        savedEmployeeId = data.id
         createdEmployee = data
       }
 
@@ -927,13 +935,14 @@ export default function DashboardPage() {
           : 'ZKT synchronization was not requested.'}`)
       }
       if (transferredEmployee) setEmployeeCreationNotice(employeeTransferNotice(transferredEmployee))
-      closeModal()
+      closeModal(true)
       await loadEmployees()
       if(deliveryNotice)setSacsStatus(deliveryNotice)
     } catch (err) {
       console.error('handleSave error:', err)
       setError(err.message || 'Failed to save employee')
     } finally {
+      employeeSaveInFlightRef.current = false
       setSaving(false)
     }
   }
