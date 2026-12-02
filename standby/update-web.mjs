@@ -20,6 +20,7 @@ async function prepare() {
  if((await run('git',['status','--porcelain','--untracked-files=no'],{cwd:source})).trim())throw Error('Commit changes before preparing a release')
  const state=await fenced(),build=await readJson(path.join(ROOT,'runtime/public-build.json'))
  if(build.url!=='https://msi.tail4626fb.ts.net:9444')throw Error('Unexpected local build destination')
+ const localEnv={...process.env,VITE_PAYROLL_STANDBY:'1',VITE_SUPABASE_URL:build.url+'/supabase',VITE_SUPABASE_ANON_KEY:build.anonKey}
  const release=path.join(ROOT,'releases','web-'+commit.slice(0,12)+'-'+crypto.randomUUID())
  await fs.mkdir(release)
  const npm=async(args,cwd,env)=>{
@@ -29,11 +30,11 @@ async function prepare() {
  await npm(['ci','--no-audit','--no-fund'],path.join(source,'client'))
  await npm(['ci','--no-audit','--no-fund'],path.join(source,'standby'))
  await npm(['ci','--no-audit','--no-fund'],path.join(source,'telemetry'))
- await fs.writeFile(path.join(release,'client-tests.log'),await npm(['test'],path.join(source,'client')))
+ await fs.writeFile(path.join(release,'client-tests.log'),await npm(['test'],path.join(source,'client'),localEnv))
  const testFiles=(await fs.readdir(path.join(source,'standby'))).filter(f=>f.endsWith('.test.mjs')).map(f=>'standby/'+f)
  testFiles.push('backup/monthly-payroll.test.mjs','standby/integrations/sacs-sync/handler.test.mjs')
  await fs.writeFile(path.join(release,'reserve-tests.log'),await run(process.execPath,['--test',...testFiles],{cwd:source}))
- await npm(['run','build'],path.join(source,'client'),{...process.env,VITE_PAYROLL_STANDBY:'1',VITE_SUPABASE_URL:build.url+'/supabase',VITE_SUPABASE_ANON_KEY:build.anonKey})
+ await npm(['run','build'],path.join(source,'client'),localEnv)
  const web=path.join(release,'web'),app=path.join(release,'app')
  await copy(path.join(source,'client/dist'),web);await fs.mkdir(app)
  const files=(await run('git',['ls-files','client/server','standby/api-handler.mjs'],{cwd:source})).trim().split(/\r?\n/)
