@@ -1,0 +1,3 @@
+# Migration guards hash PostgreSQL function definitions. Keep SQL bodies
+# identical on Windows and Linux, including the committed test fixtures.
+*.sql text eol=lf

@@ -3,7 +3,7 @@ import path from 'node:path'
 import {ROOT,readJson,writeJson,sql,assertCluster} from './runtime-utils.mjs'
 await assertCluster()
 const config=await readJson(path.join(ROOT,'config.json')),state=await readJson(path.join(ROOT,'runtime/status.json'))
-if(config.mode!=='standby'||state.mode!=='standby'||!state.ready||!state.storageReady)throw Error('Expected a healthy read-only reserve')
+if(config.mode!=='standby'||state.mode!=='standby'||!state.ready||!state.storageReady||state.compatibilityStatus!=='verified')throw Error('Expected a healthy read-only reserve')
 const ageMinutes=(Date.now()-Date.parse(state.snapshotAt))/60000
 const hasFence=(await sql(state.generation,"select to_regclass('farmplast_zkt_private.msi_cutover_fence') is not null;")).trim()==='t'
 const sourceFenced=hasFence&&(await sql(state.generation,'select frozen from farmplast_zkt_private.msi_cutover_fence where id;')).trim()==='t'

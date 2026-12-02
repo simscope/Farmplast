@@ -13,7 +13,7 @@ export function run(exe,args,{input,env=process.env,noOutput=false,cwd}={}){
   let output='',error=''
   child.stdout?.on('data',data=>{output+=data.toString('utf8')})
   child.stderr?.on('data',data=>{error+=data.toString('utf8')})
-  child.on('error',no);child.on('close',code=>{if(code===0)yes(output);else{const failure=Error(path.basename(exe)+' failed (exit '+code+')');failure.diagnostic=error;no(failure)}})
+  child.on('error',no);child.on('close',code=>{if(code===0)yes(output);else{const failure=Error(path.basename(exe)+' failed (exit '+code+')');failure.diagnostic=error;Object.defineProperty(failure,'stdout',{value:output});no(failure)}})
   if(input!==undefined)child.stdin.end(input)
  })
 }
