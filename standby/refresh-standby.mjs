@@ -34,8 +34,10 @@ try{
   if(mode!=='standby')throw Error('Existing database is not fenced read-only')
   const schemaFingerprint=fingerprint(JSON.parse((await sql(previousStatus.generation,schemaSql)).trim()))
   const compatibility=await checkCompatibility({state:previousStatus,webRoot:path.join(ROOT,'runtime/web'),appRoot:path.join(ROOT,'app'),schemaFingerprint})
-  await writeJson(path.join(ROOT,'runtime/status.json'),{...previousStatus,...compatibility,serviceReady:true,ready:compatibility.compatibilityStatus==='verified'})
-  console.log(JSON.stringify({compatibilityStatus:compatibility.compatibilityStatus,status:newerSnapshot?'kept_newer_snapshot':'already_current',snapshotAt:previousStatus.snapshotAt,tables:previousStatus.tables,photos:previousStatus.photos}));return
+  const checkedState={...previousStatus,...compatibility,serviceReady:true,ready:compatibility.compatibilityStatus==='verified'}
+  await writeJson(path.join(ROOT,'runtime/status.json'),checkedState)
+  await writeJson(path.join(ROOT,'private/current-generation.json'),checkedState)
+  console.log(JSON.stringify({...compatibility,ready:compatibility.compatibilityStatus==='verified',serviceReady:true,status:newerSnapshot?'kept_newer_snapshot':'already_current',snapshotAt:previousStatus.snapshotAt,tables:previousStatus.tables,photos:previousStatus.photos}));return
  }
  await assertCluster()
  work=path.join(ROOT,'work','refresh-'+crypto.randomUUID());await fs.mkdir(work)
@@ -136,7 +138,7 @@ try{
  await writeJson(path.join(ROOT,'runtime','status.json'),state)
  await writeJson(path.join(ROOT,'private','current-generation.json'),state)
  await cleanupWork(work);work=null
- console.log(JSON.stringify({status:'updated',snapshotAt:state.snapshotAt,tables:state.tables,photos:state.photos,databaseWriteGuard:true,generation}))
+ console.log(JSON.stringify({...compatibility,ready:state.ready,serviceReady:true,status:'updated',snapshotAt:state.snapshotAt,tables:state.tables,photos:state.photos,databaseWriteGuard:true,generation}))
 }catch(error){
  let rollbackHealthy=true
  if(work){await writeJson(path.join(work,'failure.json'),{error:error.message,failedAt:new Date().toISOString()});if(error.diagnostic)await fs.writeFile(path.join(work,'diagnostic-private.log'),error.diagnostic)}

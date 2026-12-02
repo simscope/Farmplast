@@ -20,6 +20,9 @@ async function prepare() {
  if((await run('git',['status','--porcelain','--untracked-files=no'],{cwd:source})).trim())throw Error('Commit changes before preparing a release')
  const state=await fenced(),build=await readJson(path.join(ROOT,'runtime/public-build.json'))
  if(build.url!=='https://msi.tail4626fb.ts.net:9444')throw Error('Unexpected local build destination')
+ const baseline=await readJson(path.join(source,'standby/schema-baseline.json'))
+ const beforeSchema=fingerprint(JSON.parse((await sql(state.generation,schemaSql)).trim()))
+ if(beforeSchema!==baseline.schemaFingerprint)throw Error('Standby differs from the reviewed source schema baseline; refresh/audit before building')
  const localEnv={...process.env,VITE_PAYROLL_STANDBY:'1',VITE_SUPABASE_URL:build.url+'/supabase',VITE_SUPABASE_ANON_KEY:build.anonKey}
  const release=path.join(ROOT,'releases','web-'+commit.slice(0,12)+'-'+crypto.randomUUID())
  await fs.mkdir(release)
@@ -44,6 +47,7 @@ async function prepare() {
  await import(pathToFileURL(path.join(app,'standby/api-handler.mjs')).href)
  for(const [file] of await fileInventory(web))if(/\.(js|html)$/.test(file)&&/https?:\/\/[a-z0-9-]+\.supabase\.co/i.test(await fs.readFile(path.join(web,file),'utf8')))throw Error('Cloud Supabase URL in reserve build')
  const schemaFingerprint=fingerprint(JSON.parse((await sql(state.generation,schemaSql)).trim()))
+ if(schemaFingerprint!==baseline.schemaFingerprint)throw Error('Schema changed while testing the release')
  await writeJson(path.join(web,'build-manifest.json'),{appCommitSha:commit,appBuiltAt:new Date().toISOString(),schemaFingerprint,testsPassed:true,webFiles:await fileInventory(web),appFiles:await fileInventory(app)})
  console.log(JSON.stringify({prepared:release,commit,schemaFingerprint}))
 }
@@ -65,6 +69,9 @@ async function apply() {
   await fs.rename(path.join(ROOT,'runtime/web'),path.join(ROOT,'runtime','web-before-'+path.basename(rollback)))
   await fs.rename(path.join(ROOT,'app'),path.join(ROOT,'app-before-'+path.basename(rollback)))
   await copy(path.join(release,'web'),path.join(ROOT,'runtime/web'));await copy(path.join(release,'app'),path.join(ROOT,'app'))
+  // ROOT grants LOCAL SERVICE traversal only. A newly created app directory
+  // must retain the existing gateway's read access, including child modules.
+  await run('icacls.exe',[path.join(ROOT,'app'),'/grant','*S-1-5-19:(OI)(CI)RX','/T','/Q'])
   await writeJson(path.join(ROOT,'runtime/status.json'),{...state,...checked,serviceReady:true,ready:true,rollbackDirectory:rollback})
   await writeJson(path.join(ROOT,'private/current-generation.json'),{...state,...checked,serviceReady:true,ready:true,rollbackDirectory:rollback})
   console.log(JSON.stringify({installed:checked.appCommitSha,rollbackDirectory:rollback,restartGatewayRequired:true}))
@@ -75,6 +82,7 @@ async function apply() {
     try{await fs.rename(path.join(ROOT,target),path.join(ROOT,target+'-failed-'+crypto.randomUUID()))}catch(e){if(e.code!=='ENOENT')throw e}
     await copy(path.join(rollback,saved),path.join(ROOT,target))
    }
+   await run('icacls.exe',[path.join(ROOT,'app'),'/grant','*S-1-5-19:(OI)(CI)RX','/T','/Q'])
    await fs.copyFile(path.join(rollback,'status.json'),path.join(ROOT,'runtime/status.json'))
   }
   throw error
