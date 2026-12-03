@@ -11,10 +11,10 @@ $taskName = 'Farmplast-Web'
 if (Get-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue) { throw 'An existing Farmplast-Web task requires an explicit reviewed update.' }
 $listener = Get-NetTCPConnection -State Listen -LocalPort 18650 -ErrorAction SilentlyContinue
 if ($listener) { throw 'Application port is already in use.' }
-Copy-Item -LiteralPath (Join-Path $release 'operations\msi\Run-HostedFarmplast.ps1') -Destination (Join-Path $webRoot 'scripts\Run-HostedFarmplast.ps1')
+Copy-Item -LiteralPath (Join-Path $release 'operations\msi\Run-HostedFarmplast.mjs') -Destination (Join-Path $webRoot 'scripts\Run-HostedFarmplast.mjs')
 $selection = @{path=$release; sourceCommit='2070ac55814c4fbc688f7fcbfe6b415a466847ff'; selectedAt=[DateTime]::UtcNow.ToString('o')}
 [IO.File]::WriteAllText((Join-Path $webRoot 'runtime\active.json'), ($selection | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
-$action = New-ScheduledTaskAction -Execute 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe' -Argument ('-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + (Join-Path $webRoot 'scripts\Run-HostedFarmplast.ps1') + '"') -WorkingDirectory $webRoot
+$action = New-ScheduledTaskAction -Execute 'C:\Program Files\nodejs\node.exe' -Argument ('--max-old-space-size=256 "' + (Join-Path $webRoot 'scripts\Run-HostedFarmplast.mjs') + '"') -WorkingDirectory $webRoot
 $trigger = New-ScheduledTaskTrigger -AtStartup
 $trigger.Delay = 'PT30S'
 $principal = New-ScheduledTaskPrincipal -UserId 'NT AUTHORITY\LOCAL SERVICE' -LogonType ServiceAccount -RunLevel Limited

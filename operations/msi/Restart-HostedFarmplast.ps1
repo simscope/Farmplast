@@ -4,8 +4,7 @@ $ProgressPreference = 'SilentlyContinue'
 $webRoot = 'E:\SimScopeData\Farmplast\Web'
 $taskName = 'Farmplast-Web'
 $nodeExe = 'C:\Program Files\nodejs\node.exe'
-$powerShellExe = 'C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'
-$launcher = Join-Path $webRoot 'scripts\Run-HostedFarmplast.ps1'
+$bootstrap = Join-Path $webRoot 'scripts\Run-HostedFarmplast.mjs'
 if ($env:COMPUTERNAME -ine 'MSI') { throw 'This helper is restricted to MSI.' }
 
 if (-not ('FarmplastWeb.CommandLine' -as [type])) {
@@ -56,11 +55,12 @@ function Get-Selection {
 }
 
 function Assert-Task {
+    Assert-PlainPath $bootstrap
     $task = Get-ScheduledTask -TaskName $taskName -TaskPath '\'
     $taskUser = [string]$task.Principal.UserId
     $taskSid = if ($taskUser -match '^S-1-') { $taskUser } else { ([Security.Principal.NTAccount]::new($taskUser)).Translate([Security.Principal.SecurityIdentifier]).Value }
-    $expectedArguments = '-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $launcher + '"'
-    if (@($task.Actions).Count -ne 1 -or $task.Actions.Execute -ine $powerShellExe -or
+    $expectedArguments = '--max-old-space-size=256 "' + $bootstrap + '"'
+    if (@($task.Actions).Count -ne 1 -or $task.Actions.Execute -ine $nodeExe -or
         $task.Actions.Arguments -ine $expectedArguments -or $task.Actions.WorkingDirectory -ine $webRoot -or
         $taskSid -ne 'S-1-5-19' -or
         [string]$task.Principal.LogonType -ne 'ServiceAccount' -or [string]$task.Principal.RunLevel -ne 'Limited') {
@@ -75,15 +75,7 @@ function Assert-Listener($Selection) {
     if (-not $process -or $process.ExecutablePath -ine $nodeExe -or -not $process.CommandLine) { throw 'Unexpected web listener process.' }
     $arguments = [FarmplastWeb.CommandLine]::Split($process.CommandLine)
     if ($arguments.Count -ne 3 -or $arguments[0] -ine $nodeExe -or $arguments[1] -cne '--max-old-space-size=256' -or
-        $arguments[2] -ine $Selection.server) { throw 'Web listener does not match the selected release.' }
-    $parent = Get-CimInstance Win32_Process -Filter ('ProcessId=' + [int]$process.ParentProcessId)
-    if (-not $parent -or $parent.ExecutablePath -ine $powerShellExe -or -not $parent.CommandLine) { throw 'Unexpected web launcher process.' }
-    $parentArguments = [FarmplastWeb.CommandLine]::Split($parent.CommandLine)
-    $expected = @($powerShellExe,'-NoLogo','-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',$launcher)
-    if ($parentArguments.Count -ne $expected.Count) { throw 'Unexpected web launcher arguments.' }
-    for ($index=0; $index -lt $expected.Count; $index++) {
-        if ($parentArguments[$index] -ine $expected[$index]) { throw 'Unexpected web launcher arguments.' }
-    }
+        $arguments[2] -ine $bootstrap) { throw 'Web listener does not match the direct Node task bootstrap.' }
     [int]$process.ProcessId
 }
 
