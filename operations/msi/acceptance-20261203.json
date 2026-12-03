@@ -1,0 +1,57 @@
+{
+  "status": "awaiting_existing_user_browser_acceptance_and_existing_pa_pin",
+  "date": "2026-12-03",
+  "timezone": "America/New_York",
+  "url": "https://msi.tail4626fb.ts.net:9447/",
+  "access": "tailnet_only",
+  "publicFunnelEnabled": false,
+  "applicationSourceCommit": "2070ac55814c4fbc688f7fcbfe6b415a466847ff",
+  "hostingServerSha256": "7631AF6F5FF8045686238AD6E82042870BD55DC94522D43FB7EBD242EAF0E9F7",
+  "launcherSha256": "891D01954D152A86A37951188F418EA577745152B738390B2B0B04E691E1FFA4",
+  "installedRelease": "E:\\SimScopeData\\Farmplast\\Web\\releases\\2070ac5-20261203",
+  "task": {
+    "name": "Farmplast-Web",
+    "state": "Running",
+    "principal": "LOCAL SERVICE",
+    "trigger": "MSFT_TaskBootTrigger",
+    "restartCount": 999,
+    "restartInterval": "PT1M",
+    "executionTimeLimit": "PT0S"
+  },
+  "listener": "127.0.0.1:18650",
+  "cloudProject": "eeobivvwjzakbweluwtm",
+  "databaseCutoverPerformed": false,
+  "databaseMigrationsApplied": false,
+  "applicationFilesChanged": false,
+  "buildPassed": true,
+  "adapterHttpTests": {"passed": 29, "failed": 0},
+  "originalClientTestRun": {"total": 363, "passed": 346, "failed": 17},
+  "clientFailureGroupsRetested": {
+    "canonicalLfSqlDiagnosticCopy": {"passed": 14, "failed": 0},
+    "ssrWithTestEnvironment": {"passed": 5, "failed": 0},
+    "njTelemetryWithLockedDependency": {"passed": 4, "failed": 0}
+  },
+  "liveHttpAcceptance": {"passed": 17, "failed": 0},
+  "cloudAuthSettingsHttp": 200,
+  "cloudServiceCredentialReadOnlyCheckHttp": 200,
+  "privateConfigAclVerified": true,
+  "staticBuildServerSecretAudit": {"checkedSecretNames": 6, "passed": true},
+  "browser": {"homeOpened": true, "loginFormOpened": true, "existingUserLoginVerified": false},
+  "standby": {
+    "url": "https://msi.tail4626fb.ts.net:9444/",
+    "mode": "standby",
+    "ready": true,
+    "snapshotAt": "2026-12-02T02:27:33.542Z",
+    "lastRefreshError": null,
+    "modifiedByHostingInstallation": false
+  },
+  "weeklyBackup": {"lastTaskResult": 0, "modifiedByHostingInstallation": false},
+  "telemetry": {"existingGatewayPreserved": true, "freshNjAssetsObserved": 0, "njAssetsChecked": 5, "deviceOrFirmwareChangesPerformed": false},
+  "remaining": [
+    "Existing user must sign in on the new origin for authenticated browser acceptance.",
+    "Existing PA_CLIMATE_TARGET_PIN requires secure owner entry; PIN-protected PA actions remain denied.",
+    "NJ device ingress still depends on old Vercel URLs; no fresh samples were observed.",
+    "SACS_EMPLOYEE_HISTORY_URL was not configured in the previous production; live availability could not be verified with the connected SACS permissions.",
+    "The separate SACS Vercel website remains an external dependency."
+  ]
+}
