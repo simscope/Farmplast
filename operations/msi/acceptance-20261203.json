@@ -1,5 +1,5 @@
 {
-  "status": "awaiting_existing_user_browser_acceptance_and_existing_pa_pin",
+  "status": "payroll_browser_accepted_pa_pin_and_device_ingress_pending",
   "date": "2026-12-03",
   "timezone": "America/New_York",
   "url": "https://msi.tail4626fb.ts.net:9447/",
@@ -40,8 +40,9 @@
   "cloudAuthSettingsHttp": 200,
   "cloudServiceCredentialReadOnlyCheckHttp": 200,
   "privateConfigAclVerified": true,
+  "njOperatorListMatchesPreviousProduction": true,
   "staticBuildServerSecretAudit": {"checkedSecretNames": 6, "passed": true},
-  "browser": {"homeOpened": true, "loginFormOpened": true, "existingUserLoginVerified": false},
+  "browser": {"homeOpened": true, "loginFormOpened": true, "existingUserLoginVerified": true, "dashboardLoaded": true, "employeeCardOpened": true, "paymentHistoryLoaded": true, "paystubDetailsLoaded": true, "sessionPersistedAfterReload": true, "njMonitoringLoaded": true, "paClimateZonesLoaded": true, "payrollWritesPerformedByAcceptance": false, "equipmentCommandsPerformedByAcceptance": false},
   "standby": {
     "url": "https://msi.tail4626fb.ts.net:9444/",
     "mode": "standby",
@@ -53,7 +54,6 @@
   "weeklyBackup": {"lastTaskResult": 0, "modifiedByHostingInstallation": false},
   "telemetry": {"existingGatewayPreserved": true, "freshNjAssetsObserved": 0, "njAssetsChecked": 5, "deviceOrFirmwareChangesPerformed": false},
   "remaining": [
-    "Existing user must sign in on the new origin for authenticated browser acceptance.",
     "Existing PA_CLIMATE_TARGET_PIN requires secure owner entry; PIN-protected PA actions remain denied.",
     "NJ device ingress still depends on old Vercel URLs; no fresh samples were observed.",
     "SACS_EMPLOYEE_HISTORY_URL was not configured in the previous production; live availability could not be verified with the connected SACS permissions.",
