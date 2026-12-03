@@ -1,0 +1,31 @@
+{
+  "status": "gateway_ready_client_pac_setup_pending",
+  "date": "2026-12-03",
+  "computer": "NJ-5591-TL",
+  "root": "C:\\ProgramData\\Farmplast\\LanGateway",
+  "landingUrl": "http://192.168.22.69:8878/",
+  "pacUrl": "http://192.168.22.69:8878/farmplast.pac",
+  "appUrl": "https://msi.tail4626fb.ts.net:9447/",
+  "gatewaySourceSha256": "804B3EF4BE4B0B21A9C33CBF08B6FC78A042E62CD4528E8DC5053A1B7D1C60A8",
+  "runtime": {
+    "version": "v26.14.0",
+    "sha256": "14C768F33959DD5678C37BE4D8C31784F6821DEDD3B7FE49831858D6D1345623",
+    "officialChecksumVerified": true,
+    "authenticodeStatus": "Valid",
+    "publisher": "OpenJS Foundation"
+  },
+  "task": {"name": "Farmplast-NJ-Lan-Gateway", "state": "Running", "principal": "LOCAL SERVICE", "directNodeProcess": true, "startupTrigger": true, "retryInterval": "PT1M"},
+  "firewall": {"rule": "Farmplast-NJ-Lan-Gateway-8878", "enabled": true, "interface": "Wi-Fi", "localSubnet": "192.168.22.0/24", "remoteSubnet": "192.168.22.0/24", "tcpPort": 8878, "programRestricted": true},
+  "tlsTerminatedByGateway": false,
+  "fixedConnectAuthority": "msi.tail4626fb.ts.net:9447",
+  "fixedUpstream": "100.96.132.122:9447",
+  "tests": {"passed": 17, "failed": 0},
+  "liveChecks": {"gatewayHealth": "ok", "pacHttp": 200, "pacEvaluated": true, "farmplastOnlyPac": true, "otherSitesDirect": true, "otherMsiPortsDirect": true, "connectHttp": 200, "farmplastHttp": 200, "tlsVerifyResult": 0, "anonymousProtectedApiHttp": 401, "unrelatedConnectHttp": 403},
+  "codeAclVerified": true,
+  "logBound": {"files": 3, "bytesPerFile": 1048576, "eventsPerMinute": 60},
+  "existingZktPortProxy8791Preserved": true,
+  "routerDnsDhcpChanged": false,
+  "clientProxyPreferencesChangedRemotely": false,
+  "clientLanReachabilityConfirmedByUser": false,
+  "remaining": ["Apply the existing PAC URL once in the other device's proxy setup script setting, preserving any existing corporate PAC.", "Verify the real client can open the NJ landing page and Farmplast.", "The existing DHCP lease should later be reserved on the router for a stable LAN address."]
+}
