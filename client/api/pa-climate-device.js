@@ -13,6 +13,14 @@ export default async function handler(req,res){
   try{
     let body;
     if(req.method!=='GET'){const chunks=[];let size=0;const max=route==='workstation/releases'?1310720:8192;for await(const chunk of req){size+=chunk.length;if(size>max)return res.status(413).json({error:'Body too large'});chunks.push(chunk);}body=Buffer.concat(chunks);}
+    // Release the older Zone 3 firmware's exchange TLS connection before OTA.
+    if(req.method==='POST'&&route==='v1/exchange'){
+      try{
+        if(JSON.parse(body.toString('utf8')).device_id==='PA-CLIM-209BA98CD258'){
+          res.setHeader('Connection','close');
+        }
+      }catch{ /* Upstream retains ownership of JSON validation. */ }
+    }
     const request=new Request(url,{method:req.method,headers,body,duplex:'half'});
     const out=await transportFetch({secret:process.env.PA_CLIMATE_TRANSPORT_KEY},request);
     res.setHeader('X-Farmplast-Climate-Transport','msi-https');
