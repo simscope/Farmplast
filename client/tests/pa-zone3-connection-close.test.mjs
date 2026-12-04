@@ -5,7 +5,7 @@ import handler from '../api/pa-climate-device.js'
 test('Zone 3 exchange requests close their connection while preserving response bytes',async t=>{
   const originalFetch=globalThis.fetch
   const originalSecret=process.env.PA_CLIMATE_TRANSPORT_KEY
-  process.env.PA_CLIMATE_TRANSPORT_KEY='x'.repeat(64)
+  process.env.PA_CLIMATE_TRANSPORT_KEY='a'.repeat(64)
   t.after(()=>{
     globalThis.fetch=originalFetch
     if(originalSecret===undefined)delete process.env.PA_CLIMATE_TRANSPORT_KEY
@@ -34,3 +34,4 @@ test('Zone 3 exchange requests close their connection while preserving response 
   assert.equal((await run('PA-CLIM-209BA98CD370')).headers.connection,undefined)
   assert.equal((await run('PA-CLIM-209BA98CD258','workstation/devices')).headers.connection,undefined)
 })
+
