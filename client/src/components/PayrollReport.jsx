@@ -9,6 +9,7 @@ import { calculatePaystubDetails, paPayrollCheckFields } from '../utils/payrollT
 import { isPennsylvaniaEmployee } from '../utils/paTaxProfile'
 import { getPayrollYtdTotals, loadPayrollPaymentHistory } from '../utils/payrollYtd'
 import { PAYROLL_REPORT_LOCATIONS, selectPayrollReportEmployees } from '../utils/payrollReportScope'
+import { payrollReportTimeFields } from '../utils/payrollReportTime'
 
 const cardClass =
   'rounded-xl border border-slate-800 bg-[#0b1220] shadow-sm'
@@ -287,11 +288,11 @@ function buildPayrollReportHtml(week, payrollRows, options = {}) {
             getOvertimeLabel(employee)
           )}</div>
           ${paSetupRequired ? '<div class="setup-required">PA tax setup required</div>' : ''}
-          ${historicalBreakdownUnavailable ? '<div class="muted">Recorded payment; detailed breakdown unavailable</div>' : ''}
+          ${historicalBreakdownUnavailable ? '<div class="muted">Recorded payment; earnings/tax breakdown unavailable</div>' : ''}
         </td>
         ${dayCells}
-        <td class="num">${historicalBreakdownUnavailable ? '—' : formatHours(item.totals.totalReg)}</td>
-        <td class="num strong">${historicalBreakdownUnavailable ? '—' : formatHours(item.totals.overtimeHours)}</td>
+        <td class="num">${formatHours(item.totals.totalReg)}</td>
+        <td class="num strong">${formatHours(item.totals.overtimeHours)}</td>
         <td class="num">${historicalBreakdownUnavailable ? '—' : reportMoney(item.totals.mainLabor)}</td>
         <td class="num">${historicalBreakdownUnavailable ? '—' : reportMoney(item.totals.overtimeLabor)}</td>
         <td class="num strong">${reportMoney(item.totals.totalLabor)}</td>
@@ -500,16 +501,16 @@ function buildPayrollReportHtml(week, payrollRows, options = {}) {
     </div>
 
     ${isDraft ? `<div class="draft-note">DRAFT — PA tax setup required for ${pendingPaRows.length} employee(s). Tax and net-pay figures are previews until setup is complete.</div>` : ''}
-    ${hasHistoricalBreakdownUnavailable ? '<div class="footer-note">Historical gross, total tax, deductions, and net pay are preserved as originally paid. “—” means the detailed earnings or tax breakdown was not recorded.</div>' : ''}
+    ${hasHistoricalBreakdownUnavailable ? '<div class="footer-note">Hours are from the current work log. Historical gross, total tax, deductions, and net pay are preserved as originally paid. “—” means the detailed earnings or tax breakdown was not recorded.</div>' : ''}
     <div class="summary">
       <div class="summary-card"><span>Workers total</span><b>${
         payrollRows.length
       }</b></div>
       <div class="summary-card"><span>Worked this week</span><b>${workedThisWeek}</b></div>
-      <div class="summary-card"><span>Total hours</span><b>${hasHistoricalBreakdownUnavailable ? '—' : formatHours(
+      <div class="summary-card"><span>Total hours</span><b>${formatHours(
         grandHours
       )}</b></div>
-      <div class="summary-card"><span>OT hours</span><b>${hasHistoricalBreakdownUnavailable ? '—' : formatHours(
+      <div class="summary-card"><span>OT hours</span><b>${formatHours(
         grandOvertimeHours
       )}</b></div>
       <div class="summary-card"><span>Main labor</span><b>${hasHistoricalBreakdownUnavailable ? '—' : reportMoney(
@@ -704,6 +705,7 @@ export default function PayrollReport({ employees = [] }) {
         netPay: taxTotals.netPay,
         employeeTaxes: taxTotals.employeeTaxes || [],
         ...paPayrollCheckFields(taxTotals),
+        ...payrollReportTimeFields(totals),
       }
 
       const rowsByDate = {}
