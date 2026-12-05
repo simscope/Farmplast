@@ -3,6 +3,7 @@ import { connect, isIP } from 'node:net';
 import { appendFileSync, lstatSync, renameSync, unlinkSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createPublicRelay, PUBLIC_RELAY_CONFIG } from './public-relay.mjs';
 
 export const CONFIG = Object.freeze({
   listenHost: '0.0.0.0', listenPort: 8878, lanHost: '192.168.22.69',
@@ -46,7 +47,8 @@ export function allowedAuthority(authority) { return typeof authority === 'strin
 
 const logEvents = new Set(['http-forward-denied', 'client-denied', 'connection-limit', 'tunnel-closed',
   'tunnel-opened', 'connect-denied', 'tunnel-limit', 'bad-request', 'client-error', 'upstream-error',
-  'upstream-timeout', 'tunnel-timeout', 'tunnel-lifetime', 'stopping', 'stopped', 'startup-failed', 'listening']);
+  'upstream-timeout', 'tunnel-timeout', 'tunnel-lifetime', 'stopping', 'stopped', 'startup-failed', 'listening',
+  'relay-request-rejected', 'relay-upstream-error', 'relay-upstream-timeout']);
 /** CLI uses one fixed file. Injectable paths/clock support isolated bounded-log tests. */
 export function createBoundedEventLogger({ logFile, maxBytes = 1048576, backups = 2,
   maxEventsPerInterval = 60, intervalMs = 60000, now = Date.now, fallback = () => {} } = {}) {
@@ -248,13 +250,18 @@ const isMain = process.platform === 'win32' ? scriptPath.toLowerCase() === ownPa
 if (isMain) {
   const safeLog = createBoundedEventLogger({ logFile: 'C:/ProgramData/Farmplast/LanGateway/logs/gateway.log', fallback: line => process.stdout.write(line) });
   const server = createGateway({ onEvent: safeLog });
-  server.once('error', () => { safeLog({ at: new Date().toISOString(), event: 'startup-failed' }); process.exitCode = 1; });
-  server.listen(CONFIG.listenPort, CONFIG.listenHost, () => safeLog({ at: new Date().toISOString(), event: 'listening' }));
+  const relay = createPublicRelay({ onEvent: safeLog });
   let stopping = false;
-  for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, async () => {
+  const stop = async (exitCode = 0) => {
     if (stopping) return;
     stopping = true;
     const deadline = setTimeout(() => process.exit(1), 5000).unref();
-    try { await server.closeGateway(); clearTimeout(deadline); process.exit(0); } catch { process.exit(1); }
-  });
+    try { await Promise.all([server.closeGateway(), relay.closeRelay()]); clearTimeout(deadline); process.exit(exitCode); } catch { process.exit(1); }
+  };
+  const failed = () => { safeLog({ at: new Date().toISOString(), event: 'startup-failed' }); void stop(1); };
+  server.once('error', failed);
+  relay.once('error', failed);
+  server.listen(CONFIG.listenPort, CONFIG.listenHost, () => safeLog({ at: new Date().toISOString(), event: 'listening' }));
+  relay.listen(PUBLIC_RELAY_CONFIG.listenPort, PUBLIC_RELAY_CONFIG.listenHost, () => safeLog({ at: new Date().toISOString(), event: 'listening' }));
+  for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => { void stop(); });
 }

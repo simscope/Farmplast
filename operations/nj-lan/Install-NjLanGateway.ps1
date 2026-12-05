@@ -10,6 +10,7 @@ $server = Join-Path $root 'release\server.mjs'
 $taskName = 'Farmplast-NJ-Lan-Gateway'
 $ruleName = 'Farmplast-NJ-Lan-Gateway-8878'
 if (-not (Test-Path -LiteralPath $server -PathType Leaf)) { throw 'Reviewed gateway code has not been staged.' }
+if (-not (Test-Path -LiteralPath (Join-Path $root 'release\public-relay.mjs') -PathType Leaf)) { throw 'Reviewed loopback relay module has not been staged.' }
 if ((Get-FileHash -LiteralPath $node -Algorithm SHA256).Hash -cne '14C768F33959DD5678C37BE4D8C31784F6821DEDD3B7FE49831858D6D1345623') { throw 'The pinned Node runtime does not match.' }
 $signature = Get-AuthenticodeSignature -LiteralPath $node
 if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'OpenJS Foundation') { throw 'The Node publisher signature is invalid.' }
