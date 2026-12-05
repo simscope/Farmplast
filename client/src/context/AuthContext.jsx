@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { AuthContext } from './authContextValue'
+import { createAuthProfileLoader } from '../utils/authProfileLoader'
 
 function buildFallbackProfile(authUser) {
   if (!authUser?.id) return null
@@ -19,44 +20,7 @@ export function AuthProvider({ children }) {
   const [profile, setProfile] = useState(null)
   const [loading, setLoading] = useState(true)
   const [profileLoading, setProfileLoading] = useState(false)
-
-  async function loadProfile(authUser) {
-    if (!authUser?.id) {
-      setProfile(null)
-      return null
-    }
-
-    const fallbackProfile = buildFallbackProfile(authUser)
-    setProfileLoading(true)
-
-    // Ставим профиль сразу, чтобы UI не ждал таблицу profiles
-    setProfile(fallbackProfile)
-
-    try {
-      const { data, error } = await supabase
-        .from('profiles')
-        .select('*')
-        .eq('id', authUser.id)
-        .maybeSingle()
-
-      if (error) {
-        console.error('Error loading profile:', error)
-        return fallbackProfile
-      }
-
-      if (data) {
-        setProfile(data)
-        return data
-      }
-
-      return fallbackProfile
-    } catch (err) {
-      console.error('loadProfile crash:', err)
-      return fallbackProfile
-    } finally {
-      setProfileLoading(false)
-    }
-  }
+  const profileLoaderRef = useRef(null)
 
   function applySession(nextSession) {
     const authUser = nextSession?.user || null
@@ -64,20 +28,36 @@ export function AuthProvider({ children }) {
     setSession(nextSession || null)
     setUser(authUser)
 
-    if (!authUser) {
-      setProfile(null)
-      return
-    }
-
-    // Важно: НЕ await
-    // Профиль грузим в фоне, а auth не блокируем
-    loadProfile(authUser)
+    // The first profile load blocks the route; later checks for the same user
+    // run in the background without replacing the page with Loading.
+    void profileLoaderRef.current?.applyUser(authUser)
   }
 
   useEffect(() => {
     let mounted = true
+    let authEventRevision = 0
+    const profileLoader = createAuthProfileLoader({
+      getFallbackProfile: buildFallbackProfile,
+      async readProfile(authUser) {
+        const { data, error } = await supabase
+          .from('profiles')
+          .select('*')
+          .eq('id', authUser.id)
+          .maybeSingle()
+        if (error) throw error
+        return data
+      },
+      onChange(next) {
+        if (!mounted) return
+        setProfile(next.profile)
+        setProfileLoading(next.loading)
+      },
+      onError: err => console.error('Error loading profile:', err),
+    })
+    profileLoaderRef.current = profileLoader
 
     async function initAuth() {
+      const initialRevision = authEventRevision
       try {
         setLoading(true)
 
@@ -86,13 +66,11 @@ export function AuthProvider({ children }) {
           error,
         } = await supabase.auth.getSession()
 
-        if (!mounted) return
+        if (!mounted || initialRevision !== authEventRevision) return
 
         if (error) {
           console.error('getSession error:', error)
-          setSession(null)
-          setUser(null)
-          setProfile(null)
+          applySession(null)
           return
         }
 
@@ -100,10 +78,8 @@ export function AuthProvider({ children }) {
       } catch (err) {
         console.error('initAuth error:', err)
 
-        if (mounted) {
-          setSession(null)
-          setUser(null)
-          setProfile(null)
+        if (mounted && initialRevision === authEventRevision) {
+          applySession(null)
         }
       } finally {
         if (mounted) {
@@ -117,6 +93,8 @@ export function AuthProvider({ children }) {
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+      if (!mounted) return
+      authEventRevision += 1
       try {
         applySession(nextSession || null)
       } catch (err) {
@@ -131,6 +109,8 @@ export function AuthProvider({ children }) {
     return () => {
       mounted = false
       subscription.unsubscribe()
+      profileLoader.dispose()
+      if (profileLoaderRef.current === profileLoader) profileLoaderRef.current = null
     }
   }, [])
 
@@ -166,9 +146,7 @@ export function AuthProvider({ children }) {
 
     try {
       const result = await supabase.auth.signOut()
-      setSession(null)
-      setUser(null)
-      setProfile(null)
+      applySession(null)
       return result
     } catch (err) {
       console.error('signOut crash:', err)
