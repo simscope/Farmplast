@@ -1,0 +1,32 @@
+{
+  "date": "2026-12-04",
+  "timezone": "America/New_York",
+  "status": "shared_https_installed_router_dns_dhcp_and_second_client_pending",
+  "computer": "NJ-5591-TL",
+  "applicationSourceCommit": "deadb0851a4ceda295d8eb84c36b92705103f039",
+  "listener": "192.168.22.69:9447",
+  "upstream": "100.96.132.122:9447",
+  "tlsTerminatedByGateway": false,
+  "tlsCertificateVerified": true,
+  "anonymousProtectedApiHttp": 401,
+  "firewall": {
+    "rule": "Farmplast-NJ-Shared-HTTPS-9447",
+    "enabled": true,
+    "localAddress": "192.168.22.69",
+    "localPort": 9447,
+    "remoteSubnet": "192.168.22.0/24",
+    "interface": "Wi-Fi"
+  },
+  "ipHelper": {"state": "Running", "startType": "Automatic", "restartedByInstallation": false},
+  "existingZktPortProxy8791Preserved": true,
+  "existingPacGateway8878Healthy": true,
+  "routerDnsDhcpChanged": false,
+  "routerManagedBy": "provider_or_administrator",
+  "router": "192.168.22.254",
+  "currentDhcpDns": ["65.19.112.118", "65.19.112.119"],
+  "gatewayWifiMac": "30:24:32:92:53:10",
+  "dhcpReservationConfirmed": false,
+  "secondPhysicalLanClientVerified": false,
+  "allComputersReady": false,
+  "databaseOrPayrollChangesPerformed": false
+}
