@@ -1,0 +1,384 @@
+{
+  "audit": "FARMPLAST MSI standby compatibility",
+  "checkedAt": "2026-12-02T02:47:40.786Z",
+  "status": "NOT READY",
+  "reason": "Application/schema compatibility and API safeguards verified. Protected scheduled-task audit and loaded Gateway upgrade require administrator action after UAC was canceled; existing-user password login and post-deployment browser flows await manual login. Do not treat this as completed browser/task acceptance.",
+  "repository": "simscope/Farmplast",
+  "referenceMain": "2070ac55814c4fbc688f7fcbfe6b415a466847ff",
+  "pullRequest": "https://github.com/simscope/Farmplast/pull/43",
+  "before": {
+    "localSourceSha": "7e54c5203869d1dd078f2f7408f3697a99b54308",
+    "webCommitSha": null,
+    "webProvenance": "Not provable from source HEAD: no installed build manifest; assets from several builds were mixed.",
+    "handlerProvenance": "Installed handler entry and supported SACS/employee modules matched tracked source; no app commit manifest.",
+    "snapshotAt": "2026-11-30T07:01:21.316Z",
+    "generation": "payroll_20261130070123_34e9da",
+    "readyClaim": true,
+    "paSnapshotColumns": 0,
+    "paMigrationPresent": false,
+    "provisioningScriptDrift": "Installed unused provision script lacked storage image/listen-address updates; replaced without execution."
+  },
+  "fixes": [
+    "Fresh authenticated encrypted archive, offline restore and row-digest comparison, then fenced standby refresh using existing --fresh mechanism. No production migrations or manual column additions.",
+    "Clean web/app release built from main-based isolated checkout with npm ci and MSI-only connection settings; prior files and databases retained.",
+    "Installed web provenance and file hashes verified over HTTPS for all 53 files, plus matching installed handler inventory.",
+    "Separate serviceReady/compatibilityStatus and fail-closed readiness implemented in refresh and Gateway source; running Gateway awaits restart.",
+    "Refresh checks schema and web/app hashes, preserves newer snapshots, and records required compatibility metadata in runtime and weekly status.",
+    "Reviewed schema baseline prevents blessing an arbitrary stale schema. Explicit release preparation/testing/install and rollback added; no automatic pull or deployment.",
+    "LF SQL checkout rule fixes Windows function-hash fixture failures; SSR release tests use local MSI settings."
+  ],
+  "installedBuild": {
+    "appCommitSha": "6cc7836d93ae56dbda432cf6c14fe4600263f52d",
+    "appBuiltAt": "2026-12-02T02:44:45.710Z",
+    "verifiedFiles": 53,
+    "compatibilityStatus": "verified",
+    "lastCompatibilityCheck": "2026-12-02T02:45:34.002Z",
+    "handlerImportPassed": true,
+    "handlerLocalServiceReadAcl": true,
+    "cloudSupabaseUrlsInCompiledBuild": 0,
+    "sourceAppBase": "2070ac55814c4fbc688f7fcbfe6b415a466847ff",
+    "gatewayLoadedUpgradeConfirmed": false
+  },
+  "database": {
+    "generation": "payroll_20261202022735_6126c6",
+    "snapshotAt": "2026-12-02T02:27:33.542Z",
+    "snapshotHash": "dfef45a8ab55467ab4a0f82ee2de87f243fb66b985fcebae47c03a8f42a4ee1c",
+    "archive": "manual-2026-12-02T02-26-39-617Z",
+    "verification": {
+      "restored": true,
+      "tables": 67,
+      "rows": 54500,
+      "rowDigestsMatch": true
+    },
+    "photos": 71,
+    "mode": "standby",
+    "storageReady": true,
+    "schema": {
+      "generation": "payroll_20261202022735_6126c6",
+      "snapshotAt": "2026-12-02T02:27:33.542Z",
+      "sourceFingerprint": "dbf7fa8a2ad9ee2a6fcce705addd236c0f0c83fa0106c81187081cca3a48f3e1",
+      "standbyFingerprint": "dbf7fa8a2ad9ee2a6fcce705addd236c0f0c83fa0106c81187081cca3a48f3e1",
+      "sourceObjects": 654,
+      "standbyObjects": 654,
+      "changed": [],
+      "extra": []
+    },
+    "requiredPa": {
+      "jsonbColumns": 3,
+      "jsonbCheckConstraints": 3,
+      "uniqueIndex": true,
+      "guardFunction": true,
+      "enabledPaTriggers": 2
+    },
+    "localProtection": {
+      "guardedBusinessTables": 29,
+      "enabledGuardTriggers": 58
+    },
+    "migrationVersions": [
+      "20261125010341",
+      "20261126012607",
+      "20261201013928"
+    ],
+    "hireDateMigrationNote": "Database history on both production/MSI uses 20261125010341; repository file is 20261125005856_employee_hire_date_correction.sql. Production/MSI catalog definitions match."
+  },
+  "tests": {
+    "client": {
+      "passed": 366,
+      "failed": 0
+    },
+    "backupAndStandby": {
+      "passed": 12,
+      "failed": 0
+    },
+    "targetedPayrollSubset": {
+      "passed": 58,
+      "failed": 0
+    },
+    "nightPresenceSubset": {
+      "passed": 5,
+      "failed": 0
+    },
+    "muncyScenario": {
+      "gross": 1000,
+      "taxes": 204.44,
+      "net": 795.56,
+      "taxYear": 2026,
+      "residentEitPercent": 1.75,
+      "workPsd": "410601",
+      "annualLst": 52,
+      "residencePsdPendingNoticePreserved": true
+    },
+    "pa": "Isolated PostgreSQL fixtures verify tax snapshot constraints, immutable history, persistence/reprints, LST balances/exemptions and exact preset validation.",
+    "nj": "14 complete-output baseline scenarios pass; NJ results unchanged.",
+    "ytd": "Client suite verifies paid history and regular/overtime earnings.",
+    "api": {
+      "existingLocalAccountAuth": true,
+      "passwordLogin": "browser pending",
+      "generation": "payroll_20261202022735_6126c6",
+      "checkedAt": "2026-12-02T02:45:34.890Z",
+      "employees": {
+        "read": true,
+        "sampleRows": 2
+      },
+      "employee_payments": {
+        "read": true,
+        "sampleRows": 2,
+        "historicalFinancialRowsCompared": 1308,
+        "changedAmounts": 0
+      },
+      "payroll_checks": {
+        "read": true,
+        "sampleRows": 2,
+        "historicalFinancialRowsCompared": 2045,
+        "changedAmounts": 0
+      },
+      "employee_work_logs": {
+        "read": true,
+        "sampleRows": 2
+      },
+      "v_employee_current_presence": {
+        "read": true,
+        "sampleRows": 2
+      },
+      "employee_tax_profiles": {
+        "read": true,
+        "sampleRows": 2
+      },
+      "photosVerified": 71,
+      "gatewayWritesAndExternalActionsBlocked": true,
+      "bridge": {
+        "ready": true,
+        "mode": "standby",
+        "commandsEnabled": false,
+        "snapshotAt": "2026-12-02T02:27:33.542Z"
+      },
+      "workersBlocked": true,
+      "postgresBusinessGuards": true
+    },
+    "financialTestEnvironment": "PGlite fixtures or denied no-op writes in local rollback transactions; no real payments/check printing/terminal commands.",
+    "browser": {
+      "before": "Reserve login page and read-only snapshot banner inspected.",
+      "after": "Pending existing-user password sign-in and UI click-through after reload; not claimed passed."
+    }
+  },
+  "backup": {
+    "weekly": {
+      "status": "already_verified",
+      "period": "2026-W49",
+      "cadence": "weekly",
+      "createdAt": "2026-11-30T07:01:21.316Z",
+      "archive": "E:\\SimScopeData\\Backups\\FarmplastPayroll\\snapshots\\2026-W49\\payroll.tar.enc",
+      "verification": {
+        "restored": true,
+        "tables": 67,
+        "rows": 53708,
+        "rowDigestsMatch": true
+      },
+      "photos": 68,
+      "standby": {
+        "appCommitSha": "6cc7836d93ae56dbda432cf6c14fe4600263f52d",
+        "appBuiltAt": "2026-12-02T02:44:45.710Z",
+        "schemaFingerprint": "dbf7fa8a2ad9ee2a6fcce705addd236c0f0c83fa0106c81187081cca3a48f3e1",
+        "snapshotAt": "2026-12-02T02:27:33.542Z",
+        "snapshotHash": "dfef45a8ab55467ab4a0f82ee2de87f243fb66b985fcebae47c03a8f42a4ee1c",
+        "compatibilityStatus": "verified",
+        "lastCompatibilityCheck": "2026-12-02T02:45:34.002Z",
+        "ready": true,
+        "serviceReady": true,
+        "status": "kept_newer_snapshot",
+        "tables": 67,
+        "photos": 71
+      },
+      "checkedAt": "2026-12-02T02:45:34.420Z"
+    },
+    "week49ArchivePreserved": true,
+    "archiveRetention": "keep_all; no existing archives deleted",
+    "parallelBackupOrRefreshAtEnd": false,
+    "refreshLockTest": {
+      "competingRefreshRefused": true,
+      "statusUnchanged": true,
+      "lockPreserved": true
+    },
+    "scheduledTasks": {
+      "currentState": "Not verified: Windows Access is denied at medium integrity.",
+      "elevation": "Windows reported UAC operation canceled by user; not retried.",
+      "lastKnownWeeklySchedule": "Monday 03:00 MSI; existing exported XML preserved; no schedule changes.",
+      "lastKnownScheduledSuccess": "2026-11-30T07:01:38.768Z, existing SYSTEM weekly log",
+      "gateway": "Existing service remains available. New script installed, old process still answers original health contract. Restart existing task only."
+    }
+  },
+  "safeguards": {
+    "mode": "standby",
+    "commandsEnabled": false,
+    "gatewayBusinessWritesBlocked": true,
+    "postgresBusinessWritesBlocked": true,
+    "zktWorkersBlocked": true,
+    "sacsActionsBlocked": true,
+    "productionBusinessWritesExecuted": false,
+    "productionMigrationsApplied": false,
+    "sourceFenceApplied": false,
+    "activationExecuted": false,
+    "vercelDnsTailscaleProductionConnectionChanges": false,
+    "liveBridgeClimateTelemetryChanges": false,
+    "newPersistentServices": false
+  },
+  "rollback": {
+    "originalPair": "E:/SimScopeData/Farmplast/PayrollStandby/private/pre-compatibility-audit-20261202",
+    "preWebUpdatePair": "E:\\SimScopeData\\Farmplast\\PayrollStandby\\private\\rollback-4c3385fd-e474-4a5b-b237-4d2420aed655",
+    "originalDatabaseRetained": "payroll_20261130070123_34e9da",
+    "instructions": [
+      "Confirm config and database remain standby; never restore over active.",
+      "Stop only existing Farmplast-Payroll-Standby-Gateway task using administrator rights.",
+      "Preserve failed runtime/web and app by rename. Restore saved web and app from selected rollback directory. Retain LOCAL SERVICE read access on app and runtime/web.",
+      "Restore saved compose.json into private/compose.json; run docker compose -p farmplast-payroll-standby -f E:/SimScopeData/Farmplast/PayrollStandby/private/compose.json up -d --no-deps --pull never auth rest storage.",
+      "Restore matching status.json to runtime/status.json and private/current-generation.json. Restart the same Gateway task and verify standby/read guards and hashes.",
+      "Keep all saved databases, releases, photos and encrypted archives. Legacy build lacks provenance, so do not certify full compatibility on rollback."
+    ]
+  },
+  "remaining": [
+    "Run E:/SimScopeData/Farmplast/PayrollStandby/scripts/Restart-Gateway.ps1 in administrator PowerShell. It audits existing tasks and restarts only the existing Gateway; receipt runtime/task-audit.json.",
+    "Reload reserve browser tab; sign in with existing account without sending credentials in chat, then return browser control for post-deployment employee/Presence/Payroll/paystub/YTD/report checks.",
+    "Verify new live health metadata and protected task receipt; update this NOT READY acceptance only after outstanding checks pass."
+  ],
+  "scriptChecksums": {
+    "initial": [
+      {
+        "file": "backup/decrypt-payroll.mjs",
+        "sha256": "169a41d65cbb31dd65fc47321d9ed9aaa1a6d961dcfd27caf8ee507c276f7b98",
+        "matchesSourceIgnoringCRLF": true
+      },
+      {
+        "file": "backup/monthly-payroll.mjs",
+        "sha256": "53a99fc92853656f99e2319fc8c64404a59da564b06f2e191c77b30134a3be46",
+        "matchesSourceIgnoringCRLF": true
+      },
+      {
+        "file": "backup/provision-msi.mjs",
+        "sha256": "95368f8a4d6b06263be53f3620b43d9182b027a4af4ee0632a59bedbf01cb2d6",
+        "matchesSourceIgnoringCRLF": true
+      },
+      {
+        "file": "backup/weekly-payroll.mjs",
+        "sha256": "0c1c81415dc4a765e8fc6ac5421447a06c3feb99c3698b53dc06e37a58c6dfb0",
+        "matchesSourceIgnoringCRLF": true
+      },
+      {
+        "file": "standby/activate-standby.mjs",
+        "sha256": "0ed18154dd9f44382b67375a722603cdb366b272628e342ffff16070f47acfce",
+        "matchesSourceIgnoringCRLF": true
+      },
+      {
+        "file": "standby/gateway.mjs",
+        "sha256": "933587f2dc52408210608a278dfeb4a64988e97f002bb4e6b7ea9a432eece4c4",
+        "matchesSourceIgnoringCRLF": true
+      },
+      {
+        "file": "standby/provision-standby.mjs",
+        "sha256": "c37c32df1fd4d4ce7218ac04b950ecf536bf1a1ee9867f0f71ef18e9caa35764",
+        "matchesSourceIgnoringCRLF": false
+      },
+      {
+        "file": "standby/refresh-standby.mjs",
+        "sha256": "3c3e08b187784cfd4782ce1dd4e807b9ca49384fb0f7e4e47cc0af239208d7c7",
+        "matchesSourceIgnoringCRLF": true
+      },
+      {
+        "file": "standby/runtime-utils.mjs",
+        "sha256": "387e18f9948ecb4603e8e1b39206590a05923e94d1bf77d3cf95ba4d573df53c",
+        "matchesSourceIgnoringCRLF": true
+      },
+      {
+        "file": "standby/verify-cutover-fence.mjs",
+        "sha256": "b960d22054facd289e3dbbe553c341d0f227dd86a314bf8db96aa957fbed2112",
+        "matchesSourceIgnoringCRLF": true
+      },
+      {
+        "file": "standby/verify-live.mjs",
+        "sha256": "79f941cdd565af592c840535491077849e95b0b2f1e7647d596593d6b71ff09a",
+        "matchesSourceIgnoringCRLF": true
+      },
+      {
+        "file": "standby/verify-refresh-lock.mjs",
+        "sha256": "c02506ddbb118001cee8e22d84df99965e037fc6dea09c002b83820d14ce4d22",
+        "matchesSourceIgnoringCRLF": true
+      }
+    ],
+    "final": [
+      {
+        "file": "backup/decrypt-payroll.mjs",
+        "sha256": "169a41d65cbb31dd65fc47321d9ed9aaa1a6d961dcfd27caf8ee507c276f7b98",
+        "matchesWorkingSource": true
+      },
+      {
+        "file": "backup/monthly-payroll.mjs",
+        "sha256": "53a99fc92853656f99e2319fc8c64404a59da564b06f2e191c77b30134a3be46",
+        "matchesWorkingSource": true
+      },
+      {
+        "file": "backup/provision-msi.mjs",
+        "sha256": "95368f8a4d6b06263be53f3620b43d9182b027a4af4ee0632a59bedbf01cb2d6",
+        "matchesWorkingSource": true
+      },
+      {
+        "file": "backup/weekly-payroll.mjs",
+        "sha256": "0c1c81415dc4a765e8fc6ac5421447a06c3feb99c3698b53dc06e37a58c6dfb0",
+        "matchesWorkingSource": true
+      },
+      {
+        "file": "standby/activate-standby.mjs",
+        "sha256": "2d2fdf8d40a27e6e2e1eb5cea957cbc621de6bd8bb1ec2fce98dd0fb0fc64359",
+        "matchesWorkingSource": true
+      },
+      {
+        "file": "standby/compatibility.mjs",
+        "sha256": "5fdd35ae0d586699d9344f4b29e86f2a7d58b2cc78fad26efad353a2763b38ad",
+        "matchesWorkingSource": true
+      },
+      {
+        "file": "standby/gateway.mjs",
+        "sha256": "67e4b4bd86fc4240a4306e45fc75243d3176898af55bbebacef102f554a70c50",
+        "matchesWorkingSource": true
+      },
+      {
+        "file": "standby/provision-standby.mjs",
+        "sha256": "94d786267f7ccd0f0b8202ca4800cb1341091fb15df0ce642ca467f5d320e309",
+        "matchesWorkingSource": true
+      },
+      {
+        "file": "standby/refresh-standby.mjs",
+        "sha256": "d3dc27146b4bff150865583200af978a94b14f1e5e625e2947775263010316a0",
+        "matchesWorkingSource": true
+      },
+      {
+        "file": "standby/runtime-utils.mjs",
+        "sha256": "ce80ad7e0d4d53f322de18682329d3460df8efe5251caae1cff970c0f1603c8b",
+        "matchesWorkingSource": true
+      },
+      {
+        "file": "standby/schema-baseline.json",
+        "sha256": "84bde5cddd65f1af6e6ea570ba378d58a233d7d8ac6f1f7866ecf05c1d2108cd",
+        "matchesWorkingSource": true
+      },
+      {
+        "file": "standby/update-web.mjs",
+        "sha256": "d1f919faddc2697266bc0ac37c47984c8e83e6c46275670f5141e3cf7706f27f",
+        "matchesWorkingSource": true
+      },
+      {
+        "file": "standby/verify-cutover-fence.mjs",
+        "sha256": "b960d22054facd289e3dbbe553c341d0f227dd86a314bf8db96aa957fbed2112",
+        "matchesWorkingSource": true
+      },
+      {
+        "file": "standby/verify-live.mjs",
+        "sha256": "79f941cdd565af592c840535491077849e95b0b2f1e7647d596593d6b71ff09a",
+        "matchesWorkingSource": true
+      },
+      {
+        "file": "standby/verify-refresh-lock.mjs",
+        "sha256": "c02506ddbb118001cee8e22d84df99965e037fc6dea09c002b83820d14ce4d22",
+        "matchesWorkingSource": true
+      }
+    ]
+  }
+}

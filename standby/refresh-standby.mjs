@@ -3,6 +3,7 @@ import path from 'node:path'
 import crypto from 'node:crypto'
 import {pathToFileURL} from 'node:url'
 import {ROOT,BACKUPS,ident,literal,readJson,writeJson,run,docker,sql,assertCluster,cleanupWork} from './runtime-utils.mjs'
+import {schemaSql,fingerprint,checkCompatibility} from './compatibility.mjs'
 const snapshotArg=process.argv[process.argv.indexOf('--snapshot')+1]
 async function main(){
 let lock,work,previousStatus,previousCompose
@@ -19,8 +20,8 @@ try{
  const lockedConfig=await readJson(path.join(ROOT,'config.json'))
  if(lockedConfig.mode!=='standby'){console.log(JSON.stringify({status:'skipped_active_standby',mode:lockedConfig.mode}));return}
  previousStatus=await readJson(path.join(ROOT,'runtime','status.json'))
- const newerSnapshot=previousStatus.ready&&Date.parse(previousStatus.snapshotAt)>Date.parse(manifest.createdAt)
- if(previousStatus.ready&&previousStatus.storageReady&&(previousStatus.snapshotHash===manifest.encryptedSha256||newerSnapshot)){
+ const newerSnapshot=(previousStatus.serviceReady??previousStatus.ready)&&Date.parse(previousStatus.snapshotAt)>Date.parse(manifest.createdAt)
+ if((previousStatus.serviceReady??previousStatus.ready)&&previousStatus.storageReady&&(previousStatus.snapshotHash===manifest.encryptedSha256||newerSnapshot)){
   await assertCluster()
   const credentials=await readJson(path.join(ROOT,'private','credentials.json'))
   const [auth,rest,storage]=await Promise.all([
@@ -31,7 +32,12 @@ try{
   if(!auth.ok||!rest.ok||!storage.ok)throw Error('Existing standby services are unavailable')
   const mode=(await sql(previousStatus.generation,'select mode from _farmplast_reserve.state where id;')).trim()
   if(mode!=='standby')throw Error('Existing database is not fenced read-only')
-  console.log(JSON.stringify({status:newerSnapshot?'kept_newer_snapshot':'already_current',snapshotAt:previousStatus.snapshotAt,tables:previousStatus.tables,photos:previousStatus.photos}));return
+  const schemaFingerprint=fingerprint(JSON.parse((await sql(previousStatus.generation,schemaSql)).trim()))
+  const compatibility=await checkCompatibility({state:previousStatus,webRoot:path.join(ROOT,'runtime/web'),appRoot:path.join(ROOT,'app'),schemaFingerprint})
+  const checkedState={...previousStatus,...compatibility,serviceReady:true,ready:compatibility.compatibilityStatus==='verified'}
+  await writeJson(path.join(ROOT,'runtime/status.json'),checkedState)
+  await writeJson(path.join(ROOT,'private/current-generation.json'),checkedState)
+  console.log(JSON.stringify({...compatibility,ready:compatibility.compatibilityStatus==='verified',serviceReady:true,status:newerSnapshot?'kept_newer_snapshot':'already_current',snapshotAt:previousStatus.snapshotAt,tables:previousStatus.tables,photos:previousStatus.photos}));return
  }
  await assertCluster()
  work=path.join(ROOT,'work','refresh-'+crypto.randomUUID());await fs.mkdir(work)
@@ -103,7 +109,7 @@ try{
   environment:{ANON_KEY:credentials.anonKey,SERVICE_KEY:credentials.serviceKey,POSTGREST_URL:'http://rest:3000',PGRST_JWT_SECRET:credentials.jwtSecret,AUTH_JWT_SECRET:credentials.jwtSecret,DATABASE_URL:'postgresql://supabase_storage_admin:'+credentials.storagePassword+'@db:5432/'+generation+'?sslmode=disable',FILE_SIZE_LIMIT:'52428800',STORAGE_BACKEND:'file',FILE_STORAGE_BACKEND_PATH:'/var/lib/storage',TENANT_ID:generation,REGION:'local',GLOBAL_S3_BUCKET:'payroll',ENABLE_IMAGE_TRANSFORMATION:'false',LOG_LEVEL:'error'},
   volumes:['payroll-storage:/var/lib/storage']}
  compose.volumes['payroll-storage']={name:'farmplast-payroll-standby-storage'}
- await writeJson(path.join(ROOT,'runtime','status.json'),{...previousStatus,ready:false,refreshing:true})
+ await writeJson(path.join(ROOT,'runtime','status.json'),{...previousStatus,ready:false,serviceReady:false,refreshing:true})
  await writeJson(composeFile,compose)
  await docker(['compose','-p','farmplast-payroll-standby','-f',composeFile,'up','-d','--no-deps','--pull','never','auth','rest','storage'])
  let healthy=false
@@ -124,21 +130,23 @@ try{
   const check=await fetch('http://127.0.0.1:18624/object/public/employee-photos/'+photo.name.split('/').map(encodeURIComponent).join('/'),{signal:AbortSignal.timeout(60000)})
   if(!check.ok||crypto.createHash('sha256').update(Buffer.from(await check.arrayBuffer())).digest('hex')!==photo.sha256)throw Error('Local Storage photo integrity check failed')
  }
- const state={mode:'standby',ready:true,source:'Supabase',snapshotAt:manifest.createdAt,snapshotHash:manifest.encryptedSha256,generation,release,
+ const schemaFingerprint=fingerprint(JSON.parse((await sql(generation,schemaSql)).trim()))
+ const compatibility=await checkCompatibility({state:{snapshotAt:manifest.createdAt,snapshotHash:manifest.encryptedSha256},webRoot:path.join(ROOT,'runtime/web'),appRoot:path.join(ROOT,'app'),schemaFingerprint})
+ const state={...compatibility,mode:'standby',serviceReady:true,ready:compatibility.compatibilityStatus==='verified',source:'Supabase',snapshotAt:manifest.createdAt,snapshotHash:manifest.encryptedSha256,generation,release,
   tables:manifest.verification.tables,photos:photos.length,protectedTables:before.filter(t=>/^(public|employee_presence_private|farmplast_zkt_private)\./.test(t.relation)).length,
   rowDigestsMatch:true,databaseWriteGuard:true,storageReady:true,refreshedAt:new Date().toISOString()}
  await writeJson(path.join(ROOT,'runtime','status.json'),state)
  await writeJson(path.join(ROOT,'private','current-generation.json'),state)
  await cleanupWork(work);work=null
- console.log(JSON.stringify({status:'updated',snapshotAt:state.snapshotAt,tables:state.tables,photos:state.photos,databaseWriteGuard:true,generation}))
+ console.log(JSON.stringify({...compatibility,ready:state.ready,serviceReady:true,status:'updated',snapshotAt:state.snapshotAt,tables:state.tables,photos:state.photos,databaseWriteGuard:true,generation}))
 }catch(error){
  let rollbackHealthy=true
  if(work){await writeJson(path.join(work,'failure.json'),{error:error.message,failedAt:new Date().toISOString()});if(error.diagnostic)await fs.writeFile(path.join(work,'diagnostic-private.log'),error.diagnostic)}
  if(previousCompose){
   await fs.writeFile(path.join(ROOT,'private','compose.json'),previousCompose)
-  if(previousStatus?.ready)await docker(['compose','-p','farmplast-payroll-standby','-f',path.join(ROOT,'private','compose.json'),'up','-d','--no-deps','--pull','never','auth','rest','storage']).catch(()=>{rollbackHealthy=false})
+  if(previousStatus&&(previousStatus.serviceReady??previousStatus.ready))await docker(['compose','-p','farmplast-payroll-standby','-f',path.join(ROOT,'private','compose.json'),'up','-d','--no-deps','--pull','never','auth','rest','storage']).catch(()=>{rollbackHealthy=false})
  }
- if(previousStatus&&lock)await writeJson(path.join(ROOT,'runtime','status.json'),{...previousStatus,ready:previousStatus.ready&&rollbackHealthy,lastRefreshError:error.message})
+ if(previousStatus&&lock)await writeJson(path.join(ROOT,'runtime','status.json'),{...previousStatus,ready:previousStatus.ready&&rollbackHealthy,serviceReady:(previousStatus.serviceReady??previousStatus.ready)&&rollbackHealthy,lastRefreshError:error.message})
  console.error(JSON.stringify({status:'failed',message:error.message}));process.exitCode=1
 }finally{if(lock){await lock.close();await fs.unlink(path.join(ROOT,'private','refresh.lock'))}}
 }

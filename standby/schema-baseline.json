@@ -1,0 +1,8 @@
+{
+  "sourceAppCommitSha": "2070ac55814c4fbc688f7fcbfe6b415a466847ff",
+  "schemaFingerprint": "dbf7fa8a2ad9ee2a6fcce705addd236c0f0c83fa0106c81187081cca3a48f3e1",
+  "catalogObjects": 654,
+  "verifiedAt": "2026-12-02T02:30:00Z",
+  "scope": "public, employee_presence_private, farmplast_zkt_private; standby guards excluded",
+  "reviewRule": "Update only after read-only source/standby catalog comparison and application tests for the selected source revision."
+}
