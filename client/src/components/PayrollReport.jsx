@@ -1,5 +1,6 @@
 import React, { useState } from 'react'
-import { FileText } from 'lucide-react'
+import { FileText, FilePlus2 } from 'lucide-react'
+import ManualCheckDialog from './payroll/ManualCheckDialog'
 import { supabase } from '../lib/supabase'
 import {
   calculatePayrollTotals,
@@ -562,6 +563,7 @@ function buildPayrollReportHtml(week, payrollRows, options = {}) {
 }
 
 export default function PayrollReport({ employees = [] }) {
+  const [manualCheckOpen, setManualCheckOpen] = useState(false)
   const weekOptions = getPayrollWeekOptions()
   const defaultWeekStart = weekOptions[0]?.value || getPreviousWeekRange().startText
 
@@ -769,11 +771,14 @@ export default function PayrollReport({ employees = [] }) {
   return (
     <div className={`${cardClass} min-w-0 p-3`}>
       <div className="flex flex-col gap-3 xl:flex-row xl:flex-wrap xl:items-center xl:justify-between">
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <div className="rounded-xl bg-cyan-500/10 p-2.5 text-cyan-400">
             <FileText size={22} />
           </div>
           <h2 className="text-lg font-bold text-white">Payroll report</h2>
+          <button type="button" onClick={()=>setManualCheckOpen(true)} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-3 py-2 text-sm font-semibold text-cyan-300 transition hover:bg-cyan-500/20">
+            <FilePlus2 size={17} />Blank check
+          </button>
         </div>
         <div className="flex min-w-0 max-w-full flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-stretch">
           <select
@@ -823,6 +828,7 @@ export default function PayrollReport({ employees = [] }) {
           {error}
         </div>
       ) : null}
+      {manualCheckOpen && <ManualCheckDialog onClose={()=>setManualCheckOpen(false)} />}
     </div>
   )
 }

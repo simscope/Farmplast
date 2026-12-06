@@ -278,6 +278,15 @@ function getPayeeName(employee, fullName) {
   return fullName || [employee?.first_name, employee?.last_name].filter(Boolean).join(' ') || '—'
 }
 
+// Fit manually entered text to the existing stock without truncating a name or
+// changing the wording of a large amount. Ordinary payroll keeps its layout.
+function manualTextSize(text, widthMm, maximumPt) {
+  const context = typeof document === 'undefined' ? null : document.createElement('canvas').getContext('2d')
+  if (context) context.font = `500 ${maximumPt}pt Arial`
+  const measured = context ? context.measureText(text).width : String(text).length * maximumPt * 0.8
+  return `${Math.min(maximumPt, maximumPt * (widthMm * 96 / 25.4) / Math.max(1, measured))}pt`
+}
+
 function CheckStockPrint({
   employee,
   fullName,
@@ -287,15 +296,17 @@ function CheckStockPrint({
   checkNumber,
   payDate,
   checkAmount,
+  manualFields,
   companyName = 'FARMPLAST LLC',
   companyAddress1 = '125 EAST HALSEY ROAD',
   companyAddress2 = 'PARSIPPANY, NJ 07054',
 }) {
-  const payeeName = getPayeeName(employee, fullName)
+  const manual = manualFields != null
+  const payeeName = manual ? manualFields.payee : getPayeeName(employee, fullName)
 
   const dateObj = payDate ? new Date(`${payDate}T00:00:00`) : new Date()
 
-  const dateText = Number.isNaN(dateObj.getTime())
+  const dateText = manual && !payDate ? '' : Number.isNaN(dateObj.getTime())
     ? formatDate(payDate)
     : `${dateObj.getMonth() + 1}/${dateObj.getDate()}/${String(
         dateObj.getFullYear()
@@ -305,18 +316,18 @@ function CheckStockPrint({
   const dollars = Math.floor(amount)
   const cents = Math.round((amount - dollars) * 100)
 
-  const amountNumberMain = String(dollars)
-  const amountNumberCents = String(cents).padStart(2, '0')
-  const amountWords = capitalizeFirstLetter(amountToWords(amount))
+  const amountNumberMain = manual ? manualFields.amount?.dollars.toLocaleString('en-US') ?? '' : String(dollars)
+  const amountNumberCents = manual ? manualFields.amount?.fraction ?? '' : String(cents).padStart(2, '0')
+  const amountWords = manual ? manualFields.amount?.words ?? '' : capitalizeFirstLetter(amountToWords(amount))
 
   const rawCheckNumber = Number(checkNumber || employee?.last_check_number || 0)
-  const checkNumberTop = checkNumber === 'pending' ? '—' : String(rawCheckNumber)
-  const checkNumberMicr = checkNumber === 'pending' ? '' : String(rawCheckNumber).padStart(6, '0')
+  const checkNumberTop = manual ? String(checkNumber || '') : checkNumber === 'pending' ? '—' : String(rawCheckNumber)
+  const checkNumberMicr = manual ? String(checkNumber || '') : checkNumber === 'pending' ? '' : String(rawCheckNumber).padStart(6, '0')
 
   const memoText =
-    periodStart && periodEnd ? `${formatDate(periodStart)} - ${formatDate(periodEnd)}` : ''
+    manual ? manualFields.memo : periodStart && periodEnd ? `${formatDate(periodStart)} - ${formatDate(periodEnd)}` : ''
 
-  const micrText = `C${checkNumberMicr}C A031201360A 4431871254C`
+  const micrText = `${manual && !checkNumberMicr ? '' : `C${checkNumberMicr}C `}A031201360A 4431871254C`
 
   const posStyle = (name, extra = {}) => {
     const pos = CHECK_COORDS[name]
@@ -409,11 +420,11 @@ function CheckStockPrint({
 
       <div
         style={posStyle('payeeText', {
-          fontSize: '5.1mm',
+          fontSize: manual ? manualTextSize(payeeName, 112, 14.45) : '5.1mm',
           fontWeight: 500,
           lineHeight: 1,
           whiteSpace: 'nowrap',
-          maxWidth: '150mm',
+          maxWidth: manual ? '112mm' : '150mm',
           overflow: 'hidden',
         })}
       >
@@ -458,7 +469,7 @@ function CheckStockPrint({
           textAlign: 'right',
         })}
       >
-        <span style={{ fontSize: '5.8mm', fontWeight: 500 }}>$</span>
+        <span style={{ fontSize: '5.8mm', fontWeight: 500 }}>{manual && !manualFields.amount ? '' : '$'}</span>
         <span style={{ fontSize: '5.8mm', fontWeight: 500 }}>{amountNumberMain}</span>
         <span
           style={{
@@ -474,11 +485,11 @@ function CheckStockPrint({
 
       <div
         style={posStyle('amountWordsText', {
-          fontSize: '14pt',
+          fontSize: manual ? manualTextSize(amountWords, 134, 14) : '14pt',
           fontWeight: 500,
           lineHeight: 1,
           whiteSpace: 'nowrap',
-          maxWidth: '160mm',
+          maxWidth: manual ? '134mm' : '160mm',
           overflow: 'hidden',
         })}
       >
@@ -519,11 +530,11 @@ function CheckStockPrint({
 
       <div
         style={posStyle('memoText', {
-          fontSize: '4.2mm',
+          fontSize: manual ? manualTextSize(memoText, 75, 11.9) : '4.2mm',
           fontWeight: 500,
           lineHeight: 1,
           whiteSpace: 'nowrap',
-          maxWidth: '90mm',
+          maxWidth: manual ? '75mm' : '90mm',
           overflow: 'hidden',
         })}
       >
@@ -870,6 +881,8 @@ export default function PayrollCheck({
   checkNumber,
   payDate,
   checkAmount,
+  manualFields,
+  preloadedMicrFont = false,
   companyName = 'FARMPLAST LLC',
   companyAddress1 = '125 EAST HALSEY ROAD',
   companyAddress2 = 'PARSIPPANY, NJ 07054',
@@ -879,13 +892,13 @@ export default function PayrollCheck({
   return (
     <div className="print-payroll-sheet payroll-check-page bg-white">
       <style>{`
-        @font-face {
+        ${preloadedMicrFont ? '' : `@font-face {
           font-family: 'MICR E13B';
           src: url(${micrFontUrl}) format('truetype');
           font-weight: 400;
           font-style: normal;
           font-display: swap;
-        }
+        }`}
 
         .payroll-micr {
           font-family: 'MICR E13B', 'Courier New', monospace !important;
@@ -993,6 +1006,7 @@ export default function PayrollCheck({
           checkNumber={checkNumber}
           payDate={payDate}
           checkAmount={checkAmount}
+          manualFields={manualFields}
           companyName={companyName}
           companyAddress1={companyAddress1}
           companyAddress2={companyAddress2}
