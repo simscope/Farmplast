@@ -3,11 +3,12 @@ import { createRoot } from 'react-dom/client'
 import { flushSync } from 'react-dom'
 import { Printer, X } from 'lucide-react'
 import PayrollCheck from './PayrollCheck'
+import ManualCheckHistory from './ManualCheckHistory'
 import micrFontUrl from '../../assets/fonts/MICRE13B.ttf'
 import { getPayrollPaymentDate } from '../../utils/payrollYtd'
 import { getManualCheckErrors, parseManualCheckAmount } from '../../utils/manualCheck'
 import { supabase } from '../../lib/supabase'
-import { createManualCheckRequest, issueManualCheck, loadManualChecks, manualCheckForm } from '../../utils/manualCheckPersistence'
+import { createManualCheckRequest, issueManualCheck, manualCheckForm } from '../../utils/manualCheckPersistence'
 
 const inputClass = 'mt-1 w-full rounded-lg border border-slate-700 bg-[#08101c] px-3 py-2 text-sm text-white outline-none focus:border-cyan-500 [color-scheme:dark]'
 
@@ -20,8 +21,7 @@ export default function ManualCheckDialog({ onClose, pendingRequest, onRequestSt
   } : emptyForm())
   const [savedCheck, setSavedCheck] = useState(pendingRequest?.saved || null)
   const [pending, setPending] = useState(Boolean(pendingRequest?.payload && !pendingRequest.saved))
-  const [recentChecks, setRecentChecks] = useState([])
-  const [historyError, setHistoryError] = useState('')
+  const [historyVersion, setHistoryVersion] = useState(0)
   const [errors, setErrors] = useState([])
   const [printing, setPrinting] = useState(false)
   const dialog = useRef(null)
@@ -43,13 +43,6 @@ export default function ManualCheckDialog({ onClose, pendingRequest, onRequestSt
   }, [])
 
   useEffect(() => {
-    let active = true
-    loadManualChecks(supabase).then(rows=>{if(active)setRecentChecks(rows)})
-      .catch(error=>{if(active)setHistoryError(`Saved checks could not be loaded. ${error.message}`)})
-    return () => { active = false }
-  }, [])
-
-  useEffect(() => {
     if (!printing && restorePrintFocus.current) {
       restorePrintFocus.current = false
       printButton.current?.focus()
@@ -66,10 +59,8 @@ export default function ManualCheckDialog({ onClose, pendingRequest, onRequestSt
     setSavedCheck(null); setPending(false); setForm(emptyForm()); setErrors([])
   }
 
-  function openSavedCheck(id) {
-    if (!id) { newCheck(); return }
-    const row = recentChecks.find(check=>check.id===id)
-    if (!row) return
+  function openSavedCheck(row) {
+    if (!row) { newCheck(); return }
     request.current = createManualCheckRequest(row)
     setSavedCheck(row); setPending(false); setForm(manualCheckForm(row)); setErrors([])
   }
@@ -126,7 +117,7 @@ export default function ManualCheckDialog({ onClose, pendingRequest, onRequestSt
       onRequestState(currentRequest)
       const row = await issuance
       setSavedCheck(row); setPending(false); setForm(manualCheckForm(row))
-      setRecentChecks(previous=>[row,...previous.filter(check=>check.id!==row.id)].sort((a,b)=>b.check_number-a.check_number).slice(0,20))
+      setHistoryVersion(value => value + 1)
       if (!target.closed) {
         const snapshot = manualCheckForm(row)
         target.document.fonts.add(outcome)
@@ -150,14 +141,8 @@ export default function ManualCheckDialog({ onClose, pendingRequest, onRequestSt
         <button type="button" aria-label="Close blank check" onClick={closeDialog} disabled={printing} className="rounded-lg p-2 text-slate-300 hover:bg-slate-800 disabled:opacity-50"><X size={20}/></button>
       </header>
       <div className="overflow-y-auto">
+        <ManualCheckHistory savedCheck={savedCheck} onSelect={openSavedCheck} disabled={printing || pending} refreshKey={historyVersion} />
         <form onSubmit={printCheck} noValidate className="border-b border-slate-800 p-4 sm:p-5">
-          <label className="mb-3 block text-xs text-slate-300">Saved manual checks
-            <select aria-label="Saved manual checks" className={inputClass} value={savedCheck?.id || ''} disabled={printing || pending} onChange={event=>openSavedCheck(event.target.value)}>
-              <option value="">New check</option>
-              {recentChecks.map(row=><option key={row.id} value={row.id}>#{row.check_number} · {row.pay_date} · {row.payee} · ${(Number(row.amount_cents)/100).toFixed(2)}</option>)}
-            </select>
-          </label>
-          {historyError && <p className="mb-3 text-xs text-amber-200">{historyError}</p>}
           <fieldset disabled={printing || pending || Boolean(savedCheck)}>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <label className="text-xs text-slate-300 sm:col-span-2">Pay to<input ref={payeeInput} className={inputClass} value={form.payee} onChange={event=>update('payee',event.target.value)} maxLength={100} autoComplete="off" /></label>

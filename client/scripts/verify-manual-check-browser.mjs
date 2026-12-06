@@ -18,10 +18,23 @@ const server = await createServer({ root: client, server: { host: '127.0.0.1', p
 await server.listen()
 const browser = await chromium.launch({ headless: true, channel: 'msedge' })
 const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, timezoneId: 'America/New_York', serviceWorkers: 'block' })
-const state = { errors: [], unexpected: [], mutations: [], requests: [], checks: [], ledger: [], issueCalls: [], counter: 15000, loseNextIssue: false, holdNextIssue: false }
+const state = { errors: [], unexpected: [], mutations: [], requests: [], checks: [], ledger: [], issueCalls: [], historyCalls: [], counter: 15000, loseNextIssue: false, holdNextIssue: false, failNextHistory: false, holdHistorySearch: null }
 const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done }); return { promise, resolve } }
 let holdNextFont = false
 let heldFontStarted = deferred(), heldFontRelease = deferred(), heldIssueStarted = deferred(), heldIssueRelease = deferred()
+let heldHistoryStarted = deferred(), heldHistoryRelease = deferred()
+const escapeRegex = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+function ilikeRegex(pattern) {
+  let source = '^'
+  for (let i = 0; i < pattern.length; i++) {
+    const character = pattern[i]
+    if (character === '\\' && i + 1 < pattern.length) source += escapeRegex(pattern[++i])
+    else if (character === '%' || character === '*') source += '.*'
+    else if (character === '_') source += '.'
+    else source += escapeRegex(character)
+  }
+  return new RegExp(`${source}$`, 'iu')
+}
 const adminId = '00000000-0000-4000-8000-000000000001', employeeId = '00000000-0000-4000-8000-000000000101'
 const user = { id: adminId, aud: 'authenticated', role: 'authenticated', email: 'synthetic@example.invalid', user_metadata: { role: 'admin' } }
 const token = [Buffer.from('{"alg":"HS256"}').toString('base64url'), Buffer.from(JSON.stringify({ sub: adminId, exp: 4102444800 })).toString('base64url'), 'synthetic'].join('.')
@@ -44,10 +57,10 @@ await context.route('**/*', async route => {
     return route.continue()
   }
   if (![appOrigin, apiOrigin].includes(url.origin)) { state.unexpected.push(url.origin); return route.abort() }
-  const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET,POST,OPTIONS' }
+  const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET,POST,OPTIONS', 'access-control-expose-headers': 'content-range' }
   if (method === 'OPTIONS') return route.fulfill({ status: 204, headers })
   const resource = url.pathname.split('/').at(-1)
-  const respond = (data, status = 200) => route.fulfill({ status, headers, contentType: 'application/json', body: JSON.stringify(data) })
+  const respond = (data, status = 200, extraHeaders = {}) => route.fulfill({ status, headers: { ...headers, ...extraHeaders }, contentType: 'application/json', body: JSON.stringify(data) })
   state.requests.push({ resource, method })
   if (resource === 'issue_manual_check' && method === 'POST') {
     const payload = JSON.parse(request.postData())
@@ -68,13 +81,29 @@ await context.route('**/*', async route => {
     state.mutations.push({ resource, method })
     return respond({ message: 'Manual checks must not modify employee or payroll history.' }, 500)
   }
+  if (resource === 'manual_checks') {
+    state.historyCalls.push(Object.fromEntries(url.searchParams))
+    if (state.failNextHistory) { state.failNextHistory = false; return respond({ message: 'Synthetic archive loading failure.', code: 'FIXTURE_HISTORY_FAILURE' }, 503) }
+    let rows = [...state.ledger].sort((a, b) => b.check_number - a.check_number)
+    const id = url.searchParams.get('id'), number = url.searchParams.get('check_number'), payee = url.searchParams.get('payee')
+    if (id) rows = rows.filter(row => id === `eq.${row.id}`)
+    if (number) rows = rows.filter(row => number === `eq.${row.check_number}`)
+    if (payee?.startsWith('ilike.')) rows = rows.filter(row => ilikeRegex(payee.slice(6)).test(row.payee))
+    if (payee?.startsWith('imatch.')) rows = rows.filter(row => new RegExp(payee.slice(7), 'iu').test(row.payee))
+    if (state.holdHistorySearch && payee?.includes(state.holdHistorySearch)) {
+      state.holdHistorySearch = null; heldHistoryStarted.resolve(); await heldHistoryRelease.promise
+    }
+    const count = rows.length, offset = Number(url.searchParams.get('offset') || 0), limit = Number(url.searchParams.get('limit') || 1000)
+    rows = rows.slice(offset, offset + limit)
+    try { return await respond(rows, 200, { 'content-range': rows.length ? `${offset}-${offset + rows.length - 1}/${count}` : `*/${count}` }) }
+    catch { /* A superseded archive request may be aborted while its fixture is held. */ return }
+  }
   let data = []
   if (url.pathname.includes('/auth/')) data = user
   else if (resource === 'profiles') data = [{ id: adminId, role: 'admin', full_name: 'Synthetic Admin' }]
   else if (resource === 'employee_feature_flags_status') data = { former_employees_archive_readonly: true, employee_terminate: false, employee_rehire: false, employee_number_reuse: false }
   else if (resource === 'employee_archive_capabilities') data = { lifecycle: false }
   else if (['employees', 'v_employee_current_presence'].includes(resource)) data = [employee]
-  else if (resource === 'manual_checks') data = [...state.ledger].reverse().filter(row => !url.searchParams.get('id') || url.searchParams.get('id') === `eq.${row.id}`).slice(0, 20)
   else if (url.pathname.startsWith('/api/')) data = { records: [], assignments: [], group_assignments: [], next_offset: null }
   if (request.headers().accept?.includes('vnd.pgrst.object') && Array.isArray(data)) data = data[0] || null
   return respond(data)
@@ -291,10 +320,121 @@ try {
   assert.equal(await formField('Check number').isEditable(), false)
   await page.screenshot({ path: `${output}/manual-check-mobile.png`, fullPage: true })
   state.checks.push('Mobile entry keeps automatic numbering, fresh blank fields and exact one-cent wording')
+
+  // Seed only synthetic historical records after all issuance assertions. The
+  // oldest check is beyond both the former 20-row limit and PostgREST's 1000-row cap.
+  const issuedNumbers = state.ledger.map(row => row.check_number)
+  const archiveRows = Array.from({ length: 1037 }, (_, index) => ({
+    id: crypto.randomUUID(), request_id: crypto.randomUUID(), check_number: 10000 + index,
+    payee: index === 0 ? 'Archive Richard Cole %_ Team, ("PA") \\ West' : index === 1 ? 'Archive Richard Cole anythingX Team' : index === 2 ? 'Archive * literal' : index === 3 ? 'Archive X literal' : `Archive Vendor ${index}`,
+    pay_date: '2026-10-01', amount_cents: 22550 + index, memo: 'Synthetic historical payment', created_by: adminId,
+    created_at: new Date(Date.UTC(2026, 9, 1, 12, 0, index)).toISOString(),
+  }))
+  state.ledger.push(...archiveRows)
+  await dialog().getByRole('button', { name: 'Close', exact: true }).click()
+  await page.setViewportSize({ width: 1440, height: 1000 })
+  await open()
+  const savedChecks = () => formField('Saved manual checks')
+  const savedOption = id => savedChecks().locator(`option[value="${id}"]`)
+  const archiveSearch = () => formField('Search manual checks')
+  const nextSaved = () => dialog().getByRole('button', { name: 'Next saved checks', exact: true })
+  const previousSaved = () => dialog().getByRole('button', { name: 'Previous saved checks', exact: true })
+  const waitArchiveReady = () => page.waitForFunction(() => {
+    const select = document.querySelector('select[aria-label="Saved manual checks"]')
+    return select && !select.disabled
+  })
+  async function searchArchive(value) {
+    const loaded = page.waitForResponse(response => new URL(response.url()).pathname === '/rest/v1/manual_checks' && response.request().method() === 'GET')
+    await archiveSearch().fill(value)
+    await loaded
+    await waitArchiveReady()
+  }
+  await savedOption(state.ledger[3].id).waitFor({ state: 'attached' })
+  await dialog().getByText(/1–25 of 1(?:,|\s)041 checks/).waitFor()
+  assert.equal(await savedChecks().locator('option').count(), 26)
+  assert.equal(await previousSaved().isDisabled(), true)
+  assert.equal(await nextSaved().isEnabled(), true)
+  const secondPageRow = [...state.ledger].sort((a, b) => b.check_number - a.check_number)[25]
+  await nextSaved().click()
+  await savedOption(secondPageRow.id).waitFor({ state: 'attached' })
+  assert.equal(await previousSaved().isEnabled(), true)
+  assert.ok(state.historyCalls.some(query => Number(query.offset) === 25 && Number(query.limit) === 25))
+  state.checks.push('All manual checks are browsable in 25-row pages, including records beyond the former latest-20 limit')
+
+  await searchArchive('#10000')
+  await savedOption(archiveRows[0].id).waitFor({ state: 'attached' })
+  assert.equal(await savedChecks().locator('option').count(), 2)
+  assert.equal(await nextSaved().isDisabled(), true)
+  assert.equal(await previousSaved().isDisabled(), true, 'Search must reset the archive to its first page')
+  assert.ok(state.historyCalls.some(query => query.check_number === 'eq.10000' && Number(query.offset || 0) === 0))
+  await savedChecks().selectOption(archiveRows[0].id)
+  assert.equal(await formField('Pay to').inputValue(), archiveRows[0].payee)
+  const callsBeforeArchiveReprint = state.issueCalls.length
+  const oldCheckSnapshot = JSON.stringify(archiveRows[0])
+  const historicalPopup = await printPopup('Print again')
+  await assertCheckNumber(historicalPopup, 10000)
+  await historicalPopup.getByText(archiveRows[0].payee, { exact: true }).waitFor()
+  await historicalPopup.close()
+  assert.equal(state.issueCalls.length, callsBeforeArchiveReprint)
+  assert.equal(JSON.stringify(archiveRows[0]), oldCheckSnapshot)
+  state.checks.push('A check older than 1000 records is found by number and reprinted with its original number and immutable payment details without issuing another check')
+
+  await searchArchive('rIcHaRd CoLe')
+  await savedOption(archiveRows[1].id).waitFor({ state: 'attached' })
+  assert.equal(await savedChecks().locator('option').count(), 3)
+  assert.equal(await savedChecks().inputValue(), archiveRows[0].id)
+  assert.equal(await formField('Check number').inputValue(), '10000')
+  await searchArchive('%_')
+  await savedOption(archiveRows[0].id).waitFor({ state: 'attached' })
+  assert.equal(await savedChecks().locator('option').count(), 2, 'Percent and underscore must be literal characters, not name-search wildcards')
+  await searchArchive('("PA") \\ West')
+  assert.equal(await savedChecks().locator('option').count(), 2)
+  await searchArchive('* literal')
+  await savedOption(archiveRows[2].id).waitFor({ state: 'attached' })
+  assert.equal(await savedChecks().locator('option').count(), 3, 'Only the literal-star match and independently selected check should be listed')
+  await searchArchive('No such synthetic vendor')
+  assert.equal(await savedChecks().inputValue(), archiveRows[0].id, 'The selected saved check must survive an unrelated search')
+  assert.equal(await formField('Pay to').inputValue(), archiveRows[0].payee)
+  assert.equal(await nextSaved().isDisabled(), true)
+  assert.equal(await previousSaved().isDisabled(), true)
+  assert.equal(await savedChecks().locator('option').count(), 2, 'No-result searches may retain only the pinned selected check plus New check')
+  const pagesBeforeSearchEnter = context.pages().length
+  await archiveSearch().press('Enter')
+  assert.equal(context.pages().length, pagesBeforeSearchEnter)
+  assert.equal(state.issueCalls.length, callsBeforeArchiveReprint, 'Enter in archive search must never submit the print form')
+  state.checks.push('Name search is case insensitive and treats punctuation, percent and underscore literally; no-results and Enter never replace or print the selected check')
+
+  state.holdHistorySearch = 'Archive Vendor 10'
+  heldHistoryStarted = deferred(); heldHistoryRelease = deferred()
+  await archiveSearch().fill('Archive Vendor 10')
+  await waitUntil(heldHistoryStarted.promise, 'Held archive search did not start')
+  await searchArchive('#10000')
+  heldHistoryRelease.resolve()
+  await savedOption(archiveRows[0].id).waitFor({ state: 'attached' })
+  assert.equal(await savedChecks().locator('option').count(), 2)
+  assert.equal(await nextSaved().isDisabled(), true)
+  assert.equal(await archiveSearch().inputValue(), '#10000')
+  state.checks.push('A superseded slow name search cannot overwrite the newer number-search results')
+
+  state.failNextHistory = true
+  const failedLoad = page.waitForResponse(response => new URL(response.url()).pathname === '/rest/v1/manual_checks' && response.status() === 503)
+  await archiveSearch().fill('')
+  await failedLoad
+  const retryHistory = dialog().getByRole('button', { name: 'Retry loading saved checks', exact: true })
+  await retryHistory.waitFor()
+  await retryHistory.click()
+  await savedOption(state.ledger[3].id).waitFor({ state: 'attached' })
+  await waitArchiveReady()
+  assert.equal(await savedChecks().inputValue(), archiveRows[0].id)
+  assert.equal(await nextSaved().isEnabled(), true)
+  assert.equal(state.counter, 15004)
+  assert.equal(state.issueCalls.length, callsBeforeArchiveReprint)
+  await page.screenshot({ path: `${output}/manual-check-archive.png`, fullPage: true })
+  state.checks.push('Archive loading errors can be retried; clearing search restores all 1041 records while preserving the selected check and shared number sequence')
   assert.deepEqual(state.errors, [])
   assert.deepEqual(state.unexpected, [])
   assert.deepEqual(state.mutations, [], 'Only the dedicated manual-check issue RPC may write data')
-  const summary = { passed: true, mode: 'local synthetic UI; no physical printing', checks: state.checks, forbiddenBackendMutations: state.mutations.length, allocatedManualChecks: state.ledger.map(row => row.check_number), issueRequests: state.issueCalls.length }
+  const summary = { passed: true, mode: 'local synthetic UI; no physical printing', checks: state.checks, forbiddenBackendMutations: state.mutations.length, allocatedManualChecks: issuedNumbers, syntheticArchiveRecords: archiveRows.length, totalBrowsableRecords: state.ledger.length, issueRequests: state.issueCalls.length }
   await fs.writeFile(`${output}/summary.json`, JSON.stringify(summary, null, 2) + '\n')
   await Promise.all(['failure.json', 'failure.png', 'popup-failure.json'].map(name => fs.rm(`${output}/${name}`, { force: true })))
   console.log(JSON.stringify(summary, null, 2))
@@ -303,6 +443,6 @@ try {
   await fs.writeFile(`${output}/failure.json`, JSON.stringify({ error: error.message, state, body: (await page.locator('body').innerText()).slice(-10000) }, null, 2))
   throw error
 } finally {
-  heldFontRelease.resolve(); heldIssueRelease.resolve()
+  heldFontRelease.resolve(); heldIssueRelease.resolve(); heldHistoryRelease.resolve()
   await context.close(); await browser.close(); await server.close()
 }

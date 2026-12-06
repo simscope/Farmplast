@@ -39,9 +39,24 @@ export async function issueManualCheck(client, request, form) {
   try { return await request.inFlight } finally { request.inFlight = null }
 }
 
-export async function loadManualChecks(client) {
-  const result = await client.from('manual_checks').select('id,request_id,check_number,payee,pay_date,amount_cents,memo,created_at')
-    .order('check_number',{ascending:false}).limit(20)
+export async function loadManualChecks(client, {search = '', page = 0, pageSize = 25, signal} = {}) {
+  const offset = page * pageSize
+  if (!Number.isSafeInteger(page) || page < 0 || !Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 1000 ||
+    !Number.isSafeInteger(offset + pageSize - 1)) throw RangeError('Invalid saved check page.')
+  const term = String(search).trim()
+  const numeric = /^#?\d+$/.test(term)
+  const checkNumber = numeric ? Number(term.replace(/^#/, '')) : null
+  if (numeric && (!Number.isSafeInteger(checkNumber) || checkNumber < 1 || checkNumber > 2147483647)) return {rows:[],count:0}
+  let query = client.from('manual_checks').select('id,request_id,check_number,payee,pay_date,amount_cents,memo,created_at',{count:'exact'})
+    .order('check_number',{ascending:false}).range(offset,offset + pageSize - 1)
+  if (numeric) query = query.eq('check_number',checkNumber)
+  else if (term.includes('*')) {
+    // PostgREST changes every * in LIKE patterns to %, even when escaped.
+    // Its case-insensitive regex operator can search a literal star instead.
+    query = query.filter('payee','imatch',term.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'))
+  } else if (term) query = query.ilike('payee',`%${term.replace(/[\\%_]/g,'\\$&')}%`)
+  if (signal) query = query.abortSignal(signal)
+  const result = await query
   if (result.error) throw result.error
-  return result.data || []
+  return {rows:result.data || [],count:result.count ?? 0}
 }
