@@ -1,5 +1,6 @@
 {
   "functions": {
+    "api/pa-tax-lookup.js": {"maxDuration":30},
     "api/nj-control.js": {"maxDuration":30},
     "api/nj-ingest.js": {
       "maxDuration": 30
@@ -27,6 +28,7 @@
     }
   },
   "rewrites": [
+    {"source":"/api/pa-tax-lookup","destination":"/api/pa-tax-lookup"},
     {"source":"/api/nj-report/:device","destination":"/api/nj-control?kind=report&device=:device"},
     {"source":"/storage/v1/object/sign/:object*","destination":"/api/nj-control?kind=signed-download&object=:object*"},
     {

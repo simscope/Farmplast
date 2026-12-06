@@ -1,10 +1,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { verifiedResidence } from './fixtures/verifiedResidence.mjs'
 import { calculatePaystubDetails } from '../src/lib/payrollTaxMath.js'
 import { createPaTaxSnapshot, getPaTaxSettingsErrors, normalizePaTaxSettings } from '../src/utils/paTaxProfile.js'
 
 // Synthetic jurisdiction inputs; real profiles must use verified DCED codes/rates.
 const settings = {
+  ...verifiedResidence,
   resident: true, resident_psd: '410301', resident_eit_rate: 1.75,
   work_psd: '410801', work_eit_rate: 1.25,
   lst_annual: 52, lst_prior_withheld: 0, opening_year: 2026, pay_frequency: 'weekly',

@@ -1,3 +1,6 @@
+import { useState } from 'react'
+import { supabase } from '../lib/supabase'
+import { normalizeTaxAddress, taxAddressErrors } from '../utils/taxAddress'
 import {
   getMuncyTaxSettings,
   MUNCY_2026_PSD_CODES,
@@ -26,12 +29,17 @@ function TaxInput({ name, label, value, onChange, help, ...inputProps }) {
 }
 
 export default function PennsylvaniaTaxSettings({ form, setForm }) {
+  const [lookingUp, setLookingUp] = useState(false)
+  const [lookupError, setLookupError] = useState('')
+  const [lookupResult, setLookupResult] = useState(null)
+  const address = normalizeTaxAddress(form.residence_address)
   const settings = normalizePaTaxSettings(form.pa_tax_settings)
   const usingMuncySettings = settings.local_rate_preset === 'muncy_2026'
   const update = (key, value) => setForm(previous => {
     const nextSettings = {
       ...normalizePaTaxSettings(previous.pa_tax_settings),
       [key]: value,
+      ...(['resident_psd','resident_eit_rate','work_psd','work_eit_rate','lst_annual'].includes(key) ? { location_verified:false } : {}),
     }
     if (nextSettings.local_rate_preset === 'muncy_2026') {
       const next = normalizePaTaxSettings(nextSettings)
@@ -43,6 +51,38 @@ export default function PennsylvaniaTaxSettings({ form, setForm }) {
     }
     return { ...previous, pa_tax_settings: nextSettings }
   })
+  const updateAddress = (key, value) => {
+    setLookupResult(null)
+    setForm(previous => {
+      const nextAddress = { ...normalizeTaxAddress(previous.residence_address), [key]:value }
+      const next = normalizePaTaxSettings(previous.pa_tax_settings)
+      return { ...previous, residence_address:nextAddress, pa_tax_settings:{ ...next,
+        residence_state:nextAddress.state, resident:nextAddress.state === 'PA', location_verified:false,
+        location_source:'', local_rate_preset:'', resident_psd:nextAddress.state === 'NJ' ? '880000' : '',
+        resident_eit_rate:nextAddress.state === 'NJ' ? 0 : '',
+        ...(key === 'state' ? { nj_reciprocity_on_file:false, nj_reciprocity_date:'' } : {}),
+      } }
+    })
+  }
+  const findRates = async () => {
+    const errors = taxAddressErrors(address)
+    if (errors.length) { setLookupError(errors.join(' ')); return }
+    setLookingUp(true); setLookupError('')
+    try {
+      const { data } = await supabase.auth.getSession()
+      const response = await fetch('/api/pa-tax-lookup', { method:'POST', headers:{ 'Content-Type':'application/json', Authorization:`Bearer ${data.session?.access_token || ''}` }, body:JSON.stringify({ address }) })
+      const result = await response.json()
+      if (!response.ok) throw Error(result.error || 'Tax lookup failed.')
+      setLookupResult({ ...result, requestAddress:JSON.stringify(address), requestId:form.id })
+      setForm(previous => JSON.stringify(normalizeTaxAddress(previous.residence_address)) !== JSON.stringify(address) || previous.id !== form.id ? previous : ({ ...previous, pa_tax_settings:{ ...normalizePaTaxSettings(previous.pa_tax_settings),
+        resident:address.state === 'PA', residence_state:address.state, resident_psd:result.home.psd,
+        resident_eit_rate:result.home.resident_eit_rate, work_psd:result.work.psd, work_eit_rate:result.work.nonresident_eit_rate,
+        lst_annual:result.work.lst_annual, lst_low_income_threshold:result.work.lst_low_income_threshold,
+        lst_nonexempt_annual:result.work.lst_nonexempt_annual, location_verified:false,
+        location_source:result.source, local_rate_preset:'',
+      } }))
+    } catch (error) { setLookupError(error.message) } finally { setLookingUp(false) }
+  }
   const exemptionLabels = {
     none: 'No exemption',
     low_income: 'Low-income exemption',
@@ -53,10 +93,27 @@ export default function PennsylvaniaTaxSettings({ form, setForm }) {
   return (
     <section aria-labelledby="pa-tax-heading" className="mt-1 border-t border-slate-800 pt-3">
       <h4 id="pa-tax-heading" className="text-sm font-semibold text-emerald-300">Pennsylvania taxes</h4>
+      <div className="mt-3 rounded-lg border border-slate-700 p-3">
+        <h5 className="text-sm font-medium text-white">Employee home address</h5>
+        <div className="mt-3 grid gap-3 md:grid-cols-2">
+          <TaxInput name="home-street" label="Street address" value={address.street} onChange={value=>updateAddress('street',value)} autoComplete="address-line1" maxLength={160} />
+          <TaxInput name="home-unit" label="Apartment / unit (optional)" value={address.unit} onChange={value=>updateAddress('unit',value)} autoComplete="address-line2" maxLength={160} />
+          <TaxInput name="home-city" label="City" value={address.city} onChange={value=>updateAddress('city',value)} autoComplete="address-level2" maxLength={160} />
+          <div><label htmlFor="pa-home-state" className="mb-1 block text-xs text-slate-300">Home state</label><select id="pa-home-state" className={inputClass} value={address.state} onChange={event=>updateAddress('state',event.target.value)}><option value="">Choose state</option><option value="PA">Pennsylvania</option><option value="NJ">New Jersey</option></select></div>
+          <TaxInput name="home-zip" label="ZIP code" value={address.zip} onChange={value=>updateAddress('zip',value)} autoComplete="postal-code" maxLength={10} />
+          <TaxInput name="address-effective" label="Address applies from" value={settings.address_effective_date} onChange={value=>update('address_effective_date',value)} type="date" />
+        </div>
+        <p className="mt-2 text-xs text-slate-400">Workplace: 100 Sherman Street, Muncy, PA 17756. Verify the home municipality even when the mailing city is Muncy.</p>
+        <button type="button" disabled={lookingUp} onClick={findRates} className="mt-3 rounded-lg border border-cyan-700 px-3 py-2 text-xs text-cyan-200 disabled:opacity-50">{lookingUp ? 'Looking up official rates…' : 'Find official PA tax rates'}</button>
+        <p className="mt-1 text-[11px] text-slate-400">PA addresses are sent to the state DCED lookup. Confirm the returned location before saving.</p>
+        {lookupError && <p role="alert" className="mt-2 text-xs text-amber-200">{lookupError}</p>}
+        {lookupResult && lookupResult.requestAddress === JSON.stringify(address) && lookupResult.requestId === form.id && <div className="mt-2 text-xs text-slate-300"><p>Home match: {lookupResult.home.matched_address} — {lookupResult.home.municipality} / {lookupResult.home.school_district} — PSD {lookupResult.home.psd}</p><p>Work match: {lookupResult.work.matched_address} — {lookupResult.work.municipality} — PSD {lookupResult.work.psd}</p><p>Official rates as of {lookupResult.checked_at.slice(0,10)} ({lookupResult.rates_year}).</p></div>}
+        <label className="mt-3 flex items-start gap-2 text-xs text-slate-300"><input type="checkbox" checked={settings.location_verified} disabled={taxAddressErrors(address).length > 0 || lookingUp} onChange={event=>setForm(previous=>({ ...previous, pa_tax_settings:{ ...normalizePaTaxSettings(previous.pa_tax_settings), residence_state:address.state, resident:address.state === 'PA', location_verified:event.target.checked, location_verified_at:event.target.checked ? new Date().toISOString() : '', location_source:settings.location_source || 'manual DCED verification' } }))} />I verified that this home address, municipality, PSD and the local rates below are correct.</label>
+      </div>
       <p className="mt-1 text-xs text-slate-400">
         Local rates depend on the employee’s residence and work location. Use their confirmed PSD codes and rates from the{' '}
         <a
-          href="https://munstats.pa.gov/Public/FindLocalTax.aspx"
+          href="https://apps.dced.pa.gov/munstats-public/FindLocalTax.aspx"
           target="_blank"
           rel="noreferrer"
           className="text-cyan-300 underline"
@@ -68,6 +125,7 @@ export default function PennsylvaniaTaxSettings({ form, setForm }) {
         <div className="flex flex-wrap items-center gap-3">
           <button
             type="button"
+            disabled={address.state !== 'PA'}
             onClick={() => setForm(previous => ({
               ...previous,
               pa_tax_settings: getMuncyTaxSettings(previous.pa_tax_settings),
@@ -80,7 +138,7 @@ export default function PennsylvaniaTaxSettings({ form, setForm }) {
         </div>
         <p className="mt-2 text-[11px] text-slate-400">Apply for confirmed residents of Muncy Borough, Muncy Creek Township or Muncy Township working at 100 Sherman St.</p>
         {usingMuncySettings && !settings.resident_psd && (
-          <p role="status" className="mt-2 text-xs text-amber-200">Residence PSD not recorded; confirm before local tax filing.</p>
+          <p role="status" className="mt-2 text-xs text-amber-200">Residence PSD not recorded; confirm the home address and PSD before payroll.</p>
         )}
       </div>
 
@@ -89,11 +147,21 @@ export default function PennsylvaniaTaxSettings({ form, setForm }) {
           id="pa-tax-resident"
           type="checkbox"
           checked={settings.resident === true}
-          onChange={event => update('resident', event.target.checked)}
+          disabled
           className="mt-0.5 h-4 w-4 rounded border-slate-600 bg-[#08101c]"
         />
-        Pennsylvania residency confirmed for this employee
+        Pennsylvania resident (determined from home address)
       </label>
+      {address.state === 'NJ' && <div className="mt-3 rounded-lg border border-amber-700/50 p-3 text-xs text-slate-300">
+        <p>NJ residents pay NJ income tax and PA unemployment, local EIT and LST. A signed REV-419EX is required to stop PA state withholding.</p>
+        <label className="mt-2 flex gap-2"><input type="checkbox" checked={settings.nj_reciprocity_on_file} onChange={event=>update('nj_reciprocity_on_file',event.target.checked)} />Signed REV-419EX on file</label>
+        <div className="mt-3 grid gap-3 md:grid-cols-2"><TaxInput name="reciprocity-date" label="Certificate received on" type="date" value={settings.nj_reciprocity_date} onChange={value=>update('nj_reciprocity_date',value)} />
+          <div><label htmlFor="pa-nj-rate">NJ-W4 rate</label><select id="pa-nj-rate" className={inputClass} value={form.nj_withholding_rate || 'A'} onChange={event=>setForm(previous=>({...previous,nj_withholding_rate:event.target.value}))}><option value="A">A</option><option value="B">B</option></select></div>
+          <TaxInput name="nj-allowances" label="NJ-W4 allowances" type="number" min="0" step="1" value={form.nj_allowances ?? '0'} onChange={value=>setForm(previous=>({...previous,nj_allowances:value}))} />
+          <TaxInput name="nj-extra" label="Additional NJ withholding ($)" type="number" min="0" step="0.01" value={form.nj_additional_withholding ?? '0'} onChange={value=>setForm(previous=>({...previous,nj_additional_withholding:value}))} />
+          <label className="flex gap-2"><input type="checkbox" checked={form.nj_exempt === true} onChange={event=>setForm(previous=>({...previous,nj_exempt:event.target.checked}))} />NJ-W4 exempt (certificate on file)</label>
+        </div>
+      </div>}
 
       <div className="mt-3 grid gap-3 md:grid-cols-2">
         <TaxInput

@@ -12,6 +12,7 @@ import {
   PA_PAY_PERIODS_PER_YEAR,
   paPaymentDate,
 } from '../utils/paTaxProfile.js'
+import { njResidentWithholding } from './njResidentWithholding.js'
 
 const PAY_PERIODS_PER_YEAR = {
   weekly: 52,
@@ -336,7 +337,7 @@ function calculateNewJerseyIncomeTax({
   return moneyRound(annualWithholding / periodsPerYear + additional)
 }
 
-function calculatePennsylvaniaTaxes({ grossPay, settings, paymentDate, priorPayments, payPeriod }) {
+function calculatePennsylvaniaTaxes({ grossPay, settings, employee, paymentDate, priorPayments, payPeriod }) {
   const date = paPaymentDate(paymentDate)
   const year = date ? Number(date.slice(0, 4)) : null
   const errors = getPaTaxSettingsErrors(settings, { paymentDate, priorPayments })
@@ -389,9 +390,17 @@ function calculatePennsylvaniaTaxes({ grossPay, settings, paymentDate, priorPaym
   }
   lst = moneyRound(lst)
   const residencePsdPending = settings.resident_psd === ''
+  const njResident = settings.residence_state === 'NJ' && settings.nj_reciprocity_on_file &&
+    paPaymentDate(settings.nj_reciprocity_date) && settings.nj_reciprocity_date <= date
+  if (settings.residence_state === 'NJ') {
+    if (!['A','B'].includes(String(employee.nj_withholding_rate || 'A'))) errors.push('PA payroll supports NJ-W4 Rate A or B; other rates need separate setup.')
+    if (!Number.isSafeInteger(Number(employee.nj_allowances ?? 0)) || Number(employee.nj_allowances ?? 0) < 0) errors.push('NJ allowances must be a nonnegative whole number.')
+    if (!Number.isFinite(Number(employee.nj_additional_withholding ?? 0)) || Number(employee.nj_additional_withholding ?? 0) < 0) errors.push('Additional NJ withholding must be nonnegative.')
+  }
+  const stateTax = njResident ? njResidentWithholding({ grossPay:taxableWages, rate:getNjRateCode(employee), period:payPeriod, allowances:Math.max(0,numberOrZero(employee.nj_allowances)), additional:Math.max(0,numberOrZero(employee.nj_additional_withholding)), exempt:employee.nj_exempt === true }) : moneyRound(taxableWages * 0.0307)
   return {
     taxes: [
-      { key: 'paStateIncomeTax', label: 'PA State Income Tax', amount: moneyRound(taxableWages * 0.0307), taxableWages },
+      { key: njResident ? 'njStateIncomeTax' : 'paStateIncomeTax', label: njResident ? 'NJ State Income Tax (PA reciprocity)' : 'PA State Income Tax', amount: stateTax, taxableWages },
       { key: 'paUnemploymentInsurance', label: 'PA Unemployment Compensation', amount: moneyRound(taxableWages * 0.0007), taxableWages },
       { key: 'paLocalEarnedIncomeTax', label: 'PA Local Earned Income Tax', amount: moneyRound(taxableWages * (eitRate ?? 0) / 100), taxableWages },
       { key: 'paLocalServicesTax', label: 'PA Local Services Tax', amount: lst },
@@ -402,8 +411,13 @@ function calculatePennsylvaniaTaxes({ grossPay, settings, paymentDate, priorPaym
       localRatePreset: settings.local_rate_preset,
       residencePsdPending, filingReady: errors.length === 0 && !residencePsdPending,
       residentPsd: settings.resident_psd, workPsd: settings.work_psd,
+      residenceState: settings.residence_state, addressVersion: settings.address_version,
+      addressEffectiveDate: settings.address_effective_date, locationVerifiedAt: settings.location_verified_at,
+      locationSource: settings.location_source, stateIncomeJurisdiction: njResident ? 'NJ' : 'PA',
+      njReciprocityCertificateDate: njResident ? settings.nj_reciprocity_date : null,
+      stateWithholding: njResident ? { jurisdiction:'NJ', rate:getNjRateCode(employee), allowances:numberOrZero(employee.nj_allowances), additional:numberOrZero(employee.nj_additional_withholding), exempt:employee.nj_exempt === true } : { jurisdiction:'PA',rate:3.07 },
       residentEitRate: residentRate, workEitRate: workRate, localEitRate: eitRate,
-      paIncomeTaxRate: 3.07, paUcRate: 0.07,
+      paIncomeTaxRate: njResident ? 0 : 3.07, paUcRate: 0.07,
       lst: {
         annual, installment, nonexemptAnnual, exemption: settings.lst_exemption,
         exemptionYear: settings.lst_exemption_year,
@@ -590,7 +604,7 @@ export function calculatePaystubDetails({
   ]
 
   const paTaxes = isPaPayroll ? calculatePennsylvaniaTaxes({
-    grossPay, settings: paSettings, paymentDate, priorPayments, payPeriod,
+    grossPay, settings: paSettings, employee: employeeWithTaxProfile, paymentDate, priorPayments, payPeriod,
   }) : null
   if (paTaxes) employeeTaxes.splice(3, employeeTaxes.length - 3, ...paTaxes.taxes)
 

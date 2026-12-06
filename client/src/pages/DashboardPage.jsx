@@ -259,6 +259,7 @@ function getLogDate(log) {
 }
 
 import { normalizePaTaxSettings, isPennsylvaniaEmployee } from '../utils/paTaxProfile'
+import { normalizeTaxAddress, loadTaxAddress, saveTaxAddress } from '../utils/taxAddress'
 
 const defaultTaxProfile = {
   federal_filing_status: 'single',
@@ -275,6 +276,7 @@ const defaultTaxProfile = {
 
 function normalizeTaxProfile(profile = {}) {
   return {
+    residence_address: normalizeTaxAddress(profile.residence_address),
     federal_filing_status: profile.federal_filing_status || 'single',
     federal_w4_step3: String(profile.federal_w4_step3 ?? '0'),
     federal_w4_step4a: String(profile.federal_w4_step4a ?? '0'),
@@ -288,7 +290,7 @@ function normalizeTaxProfile(profile = {}) {
   }
 }
 
-function buildTaxProfilePayload(form, employeeId) {
+function buildTaxProfilePayload(form, employeeId, addressVersion) {
   return {
     employee_id: employeeId,
     federal_filing_status: form.federal_filing_status || 'single',
@@ -300,7 +302,11 @@ function buildTaxProfilePayload(form, employeeId) {
     nj_allowances: Number(form.nj_allowances || 0),
     nj_additional_withholding: Number(form.nj_additional_withholding || 0),
     nj_exempt: form.nj_exempt === true,
-    ...(isPennsylvaniaEmployee(form) ? { pa_tax_settings: normalizePaTaxSettings(form.pa_tax_settings) } : {}),
+    ...(isPennsylvaniaEmployee(form) ? { pa_tax_settings: normalizePaTaxSettings({ ...form.pa_tax_settings,
+      ...(addressVersion ? { address_version:addressVersion } : {}),
+      residence_state:normalizeTaxAddress(form.residence_address).state,
+      resident:normalizeTaxAddress(form.residence_address).state === 'PA',
+    }) } : {}),
   }
 }
 
@@ -789,9 +795,14 @@ export default function DashboardPage() {
     setModalOpen(true)
   }
 
-  function openEditModal(employee) {
+  async function openEditModal(employee) {
     if (employeeSaveInFlightRef.current) return
     setError('')
+    let addressData = {}
+    if (isPennsylvaniaEmployee(employee)) {
+      try { addressData = await loadTaxAddress(supabase, employee.id) }
+      catch { setError('Unable to load the private home address. Try opening the employee again.'); return }
+    }
     const originalAssignment = employeeAssignmentForEdit(employee, normalizePlantLocation(employee.plant_location))
     setForm({
       id: employee.id,
@@ -822,6 +833,7 @@ export default function DashboardPage() {
       zkt_card_number: employee.zkt_card_number ?? '',
       zkt_privilege: employee.zkt_privilege ?? '0',
       ...normalizeTaxProfile(employee.tax_profile),
+      ...addressData,
     })
     setModalOpen(true)
   }
@@ -918,9 +930,10 @@ export default function DashboardPage() {
       }
 
       if (savedEmployeeId) {
+        const addressVersion = isPennsylvaniaEmployee(form) ? await saveTaxAddress(supabase, savedEmployeeId, form) : null
         const { error: taxProfileError } = await supabase
           .from('employee_tax_profiles')
-          .upsert(buildTaxProfilePayload(form, savedEmployeeId), {
+          .upsert(buildTaxProfilePayload(form, savedEmployeeId, addressVersion), {
             onConflict: 'employee_id',
           })
 

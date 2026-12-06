@@ -599,7 +599,9 @@ export default function EmployeePayStubPage() {
                       <div>Federal W-4: {paystub.taxMeta.federalFilingStatus}, no credits or extra withholding unless employee fields exist</div>
                       {isPennsylvania ? (
                         <>
-                          <div>Pennsylvania income tax: {paystub.taxMeta.paIncomeTaxRate ?? '—'}%</div>
+                          {paystub.taxMeta.stateIncomeJurisdiction === 'NJ' ? (
+                            <div>NJ income tax under PA reciprocity: Rate {paystub.taxMeta.stateWithholding?.rate}, {paystub.taxMeta.stateWithholding?.allowances} allowances</div>
+                          ) : <div>Pennsylvania income tax: {paystub.taxMeta.paIncomeTaxRate ?? '—'}%</div>}
                           <div>PA employee unemployment contribution: {paystub.taxMeta.paUcRate ?? '—'}%</div>
                           <div>Residence PSD: {paystub.taxMeta.residentPsd || 'Not entered'}</div>
                           {paystub.taxMeta.localRatePreset === 'muncy_2026' && <div>Local tax settings: Muncy — 2026</div>}

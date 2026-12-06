@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { verifiedResidence } from './fixtures/verifiedResidence.mjs'
 import { calculatePaystubDetails as calculateCurrentPaystub } from '../src/lib/payrollTaxMath.js'
 import { calculatePaystubDetails, paPayrollCheckFields, assertPaCheckAmount } from '../src/utils/payrollTaxSnapshot.js'
 import { savePrintedPayrollRows } from '../src/utils/payrollPrint.js'
@@ -7,6 +8,7 @@ import { saveEmployeePayment } from '../src/utils/paymentHistory.js'
 import { getPayrollPaymentDate, getPayrollYtdTotals } from '../src/utils/payrollYtd.js'
 
 const settings = {
+  ...verifiedResidence,
   resident: true, resident_psd: '410601', resident_eit_rate: 1.75,
   work_psd: '410601', work_eit_rate: 0.5, lst_annual: 52,
   lst_prior_withheld: 0, opening_year: 2026,

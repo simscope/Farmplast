@@ -1,0 +1,135 @@
+// Entire application against synthetic local responses; never contacts production.
+import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+import fs from 'node:fs/promises'
+const client=fileURLToPath(new URL('../',import.meta.url))
+const require=createRequire(`${client}/package.json`)
+const runtimeRequire=createRequire('C:/Users/Owner/.cache/codex-runtimes/codex-primary-runtime/dependencies/node/package.json')
+const { chromium }=runtimeRequire('playwright')
+const { createServer }=await import(pathToFileURL(require.resolve('vite')).href)
+process.env.VITE_SUPABASE_URL='http://127.0.0.1:4188'
+process.env.VITE_SUPABASE_ANON_KEY='synthetic-public-key'
+const server=await createServer({root:client,server:{host:'127.0.0.1',port:4187,strictPort:true}})
+await server.listen()
+const browser=await chromium.launch({headless:true,channel:'msedge'})
+const context=await browser.newContext({viewport:{width:1440,height:1000},timezoneId:'America/New_York',serviceWorkers:'block'})
+const page=await context.newPage()
+page.setDefaultTimeout(15000)
+const adminId='00000000-0000-4000-8000-000000000001', employeeId='00000000-0000-4000-8000-000000000101'
+const user={id:adminId,aud:'authenticated',role:'authenticated',email:'synthetic@example.invalid',user_metadata:{role:'admin'}}
+const token=[Buffer.from('{"alg":"HS256"}').toString('base64url'),Buffer.from(JSON.stringify({sub:adminId,exp:4102444800})).toString('base64url'),'synthetic'].join('.')
+const employee={id:employeeId,employee_number:1,first_name:'Synthetic',last_name:'Residence',active:true,hire_date:'2026-01-01',plant_location:'PA',position:'worker',pay_type:'hourly',hourly_rate:25,monthly_salary:0,employer_form:'W2',downtime_enabled:false,overtime_enabled:false,default_lunch_hours:0,zkt_enabled:false,zkt_user_id:1,zkt_name:'Synthetic',shift_type:'day'}
+const state={profile:{employee_id:employeeId,federal_filing_status:'single',nj_withholding_rate:'A',nj_allowances:0,pa_tax_settings:{resident:true,resident_psd:'',resident_eit_rate:1.75,work_psd:'410601',work_eit_rate:.5,lst_annual:52,opening_year:2026,lst_prior_withheld:0,pay_frequency:'weekly'}},address:null,writes:[],errors:[],unexpected:[],lookups:0}
+const logs=Array.from({length:5},(_,index)=>({id:`fixture-${index}`,employee_id:employeeId,work_date:`2026-11-${23+index}`,time_in:'08:00:00',time_out:'16:00:00',lunch_hours:0,downtime_hours:0,reg_hours:8,labor_amount:200,source:'zkt',manually_edited:false,is_deleted:false}))
+page.on('pageerror',error=>state.errors.push(error.message))
+await page.clock.setFixedTime(new Date('2026-12-05T17:00:00Z'))
+await context.addInitScript(({token,user})=>localStorage.setItem('sb-127-auth-token',JSON.stringify({access_token:token,refresh_token:'synthetic',expires_at:4102444800,expires_in:3600,token_type:'bearer',user})),{token,user})
+await context.routeWebSocket('**/*',socket=>socket.url().startsWith('ws://127.0.0.1:4187/')?socket.connectToServer():socket.close())
+await context.route('**/*',async route=>{
+ const request=route.request(),url=new URL(request.url()),method=request.method(),resource=url.pathname.split('/').at(-1)
+ if(url.origin==='http://127.0.0.1:4187'&&!url.pathname.startsWith('/api/'))return route.continue()
+ if(!['http://127.0.0.1:4187','http://127.0.0.1:4188'].includes(url.origin)){state.unexpected.push(url.origin);return route.abort()}
+ const headers={'access-control-allow-origin':'*','access-control-allow-headers':'*','access-control-allow-methods':'GET,POST,PATCH,DELETE,OPTIONS'}
+ if(method==='OPTIONS')return route.fulfill({status:204,headers})
+ let data=[]
+ const payload=()=>JSON.parse(request.postData()||'{}')
+ if(resource==='pa-tax-lookup'){
+  state.lookups++; const a=payload().address, nj=a.state==='NJ'
+  data={source:'https://apps.dced.pa.gov/munstats-public/FindLocalTax.aspx',checked_at:'2026-12-05T17:00:00Z',rates_year:2026,
+   home:{matched_address:nj?'Synthetic NJ home':'100 Sherman St, Muncy, Pennsylvania, 17756',municipality:nj?'Outside Pennsylvania (NJ)':'MUNCY BORO',school_district:nj?'':'MUNCY SD',psd:nj?'880000':'410601',resident_eit_rate:nj?0:1.75},
+   work:{matched_address:'100 Sherman St, Muncy, Pennsylvania, 17756',municipality:'MUNCY BORO',psd:'410601',nonresident_eit_rate:.5,lst_annual:52,lst_low_income_threshold:12000,lst_nonexempt_annual:5}}
+ }else if(url.pathname.startsWith('/api/'))data={records:[],assignments:[],group_assignments:[],next_offset:null}
+ else if(url.pathname.includes('/auth/'))data=user
+ else if(resource==='profiles')data=[{id:adminId,role:'admin',full_name:'Synthetic Admin'}]
+ else if(resource==='employee_feature_flags_status')data={former_employees_archive_readonly:true,employee_terminate:false,employee_rehire:false,employee_number_reuse:false}
+ else if(resource==='employee_archive_capabilities')data={lifecycle:false}
+ else if(['employees','employees_with_presence','v_employee_current_presence'].includes(resource)){
+  if(method!=='GET'){Object.assign(employee,payload());state.writes.push('employee')}
+  data=[{...employee,tax_profile:state.profile}]
+ }else if(resource==='employee_tax_profiles'){
+  if(method!=='GET'){state.profile=payload();state.writes.push('profile')}
+  data=[state.profile]
+ }else if(resource==='employee_tax_addresses'){
+  if(method!=='GET'){
+   const next=payload();const changed=JSON.stringify(next.address)!==JSON.stringify(state.address?.address)
+   state.address={...next,version:changed?crypto.randomUUID():state.address.version};state.writes.push('address')
+  }
+  data=state.address?[state.address]:[]
+ }else if(resource==='employee_work_logs')data=logs
+ else if(['employee_payments','payroll_checks'].includes(resource))assert.equal(method,'GET','Address setup must not mutate payroll history')
+ if(request.headers().accept?.includes('vnd.pgrst.object')&&Array.isArray(data))data=data[0]||null
+ return route.fulfill({status:200,headers,contentType:'application/json',body:JSON.stringify(data)})
+})
+const openDetails=async()=>{
+ await page.goto(`http://127.0.0.1:4187/employees/${employeeId}`)
+ await page.getByRole('heading',{name:'Synthetic Residence',exact:true}).waitFor()
+ await page.getByRole('button',{name:'Edit',exact:true}).click()
+ await page.getByRole('button',{name:'W4',exact:true}).click()
+ await page.getByRole('heading',{name:'Employee home address'}).waitFor()
+}
+const verifyAddress=()=>page.getByRole('checkbox',{name:'I verified that this home address, municipality, PSD and the local rates below are correct.'})
+const output=fileURLToPath(new URL('../../.private-work/pa-address-browser/',import.meta.url))
+await fs.mkdir(output,{recursive:true})
+try{
+ await openDetails()
+ await page.getByLabel('Street address',{exact:true}).fill('100 Sherman Street')
+ await page.getByLabel('City',{exact:true}).fill('Muncy')
+ await page.getByLabel('Home state',{exact:true}).selectOption('PA')
+ await page.getByLabel('ZIP code',{exact:true}).fill('17756')
+ await page.getByLabel('Address applies from',{exact:true}).fill('2026-01-01')
+ await page.getByRole('button',{name:'Find official PA tax rates',exact:true}).click()
+ await page.getByText(/Home match:.*MUNCY BORO/).waitFor()
+ assert.equal(await page.getByLabel('Residence PSD code',{exact:true}).inputValue(),'410601')
+ await verifyAddress().check()
+ await page.screenshot({path:`${output}/pa-setup.png`,fullPage:true})
+ await page.getByRole('button',{name:'Save changes',exact:true}).click()
+ await page.getByText('Employee details saved',{exact:true}).waitFor()
+ assert.equal(state.profile.pa_tax_settings.address_version,state.address.version)
+ assert.equal(state.profile.pa_tax_settings.location_verified,true)
+ assert.equal(state.profile.residence_address,undefined)
+ assert.equal(JSON.stringify(state.profile).includes('Sherman'),false)
+ assert.deepEqual(state.writes.slice(-3),['employee','address','profile'])
+ await openDetails()
+ assert.equal(await page.getByLabel('Street address',{exact:true}).inputValue(),'100 Sherman Street')
+ assert.equal(await verifyAddress().isChecked(),true)
+ await page.getByLabel('Street address',{exact:true}).fill('Synthetic NJ street')
+ await page.getByLabel('City',{exact:true}).fill('Synthetic NJ city')
+ await page.getByLabel('Home state',{exact:true}).selectOption('NJ')
+ await page.getByLabel('ZIP code',{exact:true}).fill('07001')
+ assert.equal(await verifyAddress().isChecked(),false)
+ await page.getByRole('button',{name:'Find official PA tax rates',exact:true}).click()
+ await page.getByText(/Home match:.*Outside Pennsylvania/).waitFor()
+ assert.equal(await page.getByLabel('Residence PSD code',{exact:true}).inputValue(),'880000')
+ await page.getByRole('checkbox',{name:'Signed REV-419EX on file',exact:true}).check()
+ await page.getByLabel('Certificate received on',{exact:true}).fill('2026-12-01')
+ await verifyAddress().check()
+ await page.getByRole('button',{name:'Save changes',exact:true}).click()
+ await page.getByText('Employee details saved',{exact:true}).waitFor()
+ await page.goto(`http://127.0.0.1:4187/employees/${employeeId}/paystub?periodStart=2026-11-23&periodEnd=2026-11-29`)
+ await page.getByText(/^NJ State Income Tax \(PA reciprocity\)/).waitFor()
+ assert.equal(await page.getByText(/^PA State Income Tax/).count(),0)
+ assert.equal(await page.getByText(/^NJ Unemployment Insurance/).count(),0)
+ await page.screenshot({path:`${output}/nj-resident-payroll.png`,fullPage:true})
+ // Dashboard's separate form must load the same private record and preserve it.
+ await page.goto('http://127.0.0.1:4187/dashboard')
+ await page.getByTitle('Edit employee',{exact:true}).first().click()
+ await page.getByRole('heading',{name:'Edit employee',exact:true}).waitFor()
+ await page.getByRole('button',{name:'W4',exact:true}).click()
+ assert.equal(await page.getByLabel('Street address',{exact:true}).inputValue(),'Synthetic NJ street')
+ await page.getByRole('button',{name:'Save changes',exact:true}).click()
+ await page.getByRole('heading',{name:'Edit employee',exact:true}).waitFor({state:'hidden'})
+ assert.equal(state.profile.pa_tax_settings.residence_state,'NJ')
+ assert.equal(state.profile.pa_tax_settings.location_verified,true)
+ await page.setViewportSize({width:390,height:844})
+ await openDetails()
+ assert.equal(await page.getByLabel('ZIP code',{exact:true}).inputValue(),'07001')
+ await page.screenshot({path:`${output}/mobile-setup.png`,fullPage:true})
+ assert.deepEqual(state.errors,[])
+ assert.deepEqual(state.unexpected,[])
+ console.log(JSON.stringify({passed:true,checks:['PA address lookup, confirmation, versioned save and reload','NJ reciprocity payroll and no NJ payroll contributions','Dashboard and employee card share the private address','Mobile form loads persisted settings','No production traffic or payroll mutations'],lookups:state.lookups,writes:state.writes},null,2))
+}catch(error){
+ await page.screenshot({path:`${output}/failure.png`,fullPage:true}).catch(()=>{})
+ console.error(JSON.stringify({errors:state.errors,unexpected:state.unexpected,writes:state.writes,body:(await page.locator('body').innerText()).slice(-8000)},null,2))
+ throw error
+}finally{await context.close();await browser.close();await server.close()}

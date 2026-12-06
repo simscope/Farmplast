@@ -251,6 +251,7 @@ function sumDeductionRows(rows = []) {
 }
 
 import { normalizePaTaxSettings, isPennsylvaniaEmployee } from '../utils/paTaxProfile'
+import { normalizeTaxAddress, loadTaxAddress, saveTaxAddress } from '../utils/taxAddress'
 
 const defaultTaxProfile = {
   federal_filing_status: 'single',
@@ -267,6 +268,7 @@ const defaultTaxProfile = {
 
 function normalizeTaxProfile(profile = {}) {
   return {
+    residence_address: normalizeTaxAddress(profile.residence_address),
     federal_filing_status: profile.federal_filing_status || 'single',
     federal_w4_step3: String(profile.federal_w4_step3 ?? '0'),
     federal_w4_step4a: String(profile.federal_w4_step4a ?? '0'),
@@ -280,7 +282,7 @@ function normalizeTaxProfile(profile = {}) {
   }
 }
 
-function buildTaxProfilePayload(form, employeeId) {
+function buildTaxProfilePayload(form, employeeId, addressVersion) {
   return {
     employee_id: employeeId,
     federal_filing_status: form.federal_filing_status || 'single',
@@ -292,7 +294,11 @@ function buildTaxProfilePayload(form, employeeId) {
     nj_allowances: Number(form.nj_allowances || 0),
     nj_additional_withholding: Number(form.nj_additional_withholding || 0),
     nj_exempt: form.nj_exempt === true,
-    ...(isPennsylvaniaEmployee(form) ? { pa_tax_settings: normalizePaTaxSettings(form.pa_tax_settings) } : {}),
+    ...(isPennsylvaniaEmployee(form) ? { pa_tax_settings: normalizePaTaxSettings({ ...form.pa_tax_settings,
+      ...(addressVersion ? { address_version:addressVersion } : {}),
+      residence_state:normalizeTaxAddress(form.residence_address).state,
+      resident:normalizeTaxAddress(form.residence_address).state === 'PA',
+    }) } : {}),
   }
 }
 
@@ -750,11 +756,16 @@ function ActiveEmployeeDetailsPage() {
     setPeriodEnd(range.end)
   }
 
-  function openEditEmployeeModal() {
+  async function openEditEmployeeModal() {
     if (archiveReadOnly) return
     setError('')
     setSuccess('')
-    setEditEmployeeForm(buildEmployeeEditForm(employee || {}, taxProfile || {}))
+    let addressData = {}
+    if (isPennsylvaniaEmployee(employee)) {
+      try { addressData = await loadTaxAddress(supabase, employee.id) }
+      catch { setError('Unable to load the private home address. Try opening the employee again.'); return }
+    }
+    setEditEmployeeForm({ ...buildEmployeeEditForm(employee || {}, taxProfile || {}), ...addressData })
     setEditEmployeeW4Open(false)
     setEditEmployeeOpen(true)
   }
@@ -852,7 +863,8 @@ function ActiveEmployeeDetailsPage() {
 
       const data = await saveEmployeeEdit(supabase, editEmployeeForm, payload)
 
-      const taxPayload = buildTaxProfilePayload(editEmployeeForm, employee.id)
+      const addressVersion = isPennsylvaniaEmployee(editEmployeeForm) ? await saveTaxAddress(supabase, employee.id, editEmployeeForm) : null
+      const taxPayload = buildTaxProfilePayload(editEmployeeForm, employee.id, addressVersion)
       const { data: savedTaxProfile, error: taxProfileError } = await supabase
         .from('employee_tax_profiles')
         .upsert(taxPayload, {
@@ -2639,7 +2651,7 @@ function ActiveEmployeeDetailsPage() {
                     {money(totals.employeeTaxNum)}
                   </div>
                   <div className="mt-1 text-[11px] text-slate-500">
-                    {isPennsylvaniaEmployee(employee) ? 'Federal, FICA, PA income tax, UC, local EIT and LST' : 'Federal, FICA, and NJ employee withholding'}
+                    {isPennsylvaniaEmployee(employee) ? 'Federal, FICA, state income tax, PA UC, local EIT and LST' : 'Federal, FICA, and NJ employee withholding'}
                   </div>
                 </div>
 

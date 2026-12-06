@@ -19,6 +19,14 @@ export function isPennsylvaniaEmployee(employee) {
 export function normalizePaTaxSettings(value) {
   const settings = value && typeof value === 'object' && !Array.isArray(value) ? value : {}
   return {
+    residence_state: String(settings.residence_state ?? '').trim().toUpperCase(),
+    address_version: String(settings.address_version ?? '').trim(),
+    address_effective_date: String(settings.address_effective_date ?? '').trim(),
+    location_verified: settings.location_verified === true,
+    location_verified_at: String(settings.location_verified_at ?? '').trim(),
+    location_source: String(settings.location_source ?? '').trim(),
+    nj_reciprocity_on_file: settings.nj_reciprocity_on_file === true,
+    nj_reciprocity_date: String(settings.nj_reciprocity_date ?? '').trim(),
     local_rate_preset: String(settings.local_rate_preset ?? '').trim(),
     resident: settings.resident === true,
     resident_psd: String(settings.resident_psd ?? '').trim(),
@@ -49,6 +57,7 @@ export function getMuncyTaxSettings(existing = {}) {
   return {
     ...settings,
     local_rate_preset: 'muncy_2026',
+    location_verified: false,
     resident: true,
     resident_psd: MUNCY_2026_PSD_CODES.includes(settings.resident_psd) ? settings.resident_psd : '',
     resident_eit_rate: 1.75,
@@ -139,7 +148,11 @@ export function getPaTaxSettingsErrors(value, context = {}) {
     settings.work_eit_rate === 0.5 && settings.lst_annual === 52
   if (!date) errors.push('Choose a valid payment date for PA payroll.')
   else if (year !== PA_TAX_YEAR) errors.push(`PA payroll is configured for ${PA_TAX_YEAR}; confirm the tax rules for ${year} before printing.`)
-  if (settings.resident !== true) errors.push('Confirm PA residency. Nonresident and reciprocal-state payroll requires separate setup.')
+  if (!['PA', 'NJ'].includes(settings.residence_state)) errors.push('Enter and save the employee home address and state before PA payroll.')
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(settings.address_version) || !settings.location_verified) errors.push('Verify the local tax locations and rates for the saved home address.')
+  if (!paPaymentDate(settings.address_effective_date) || settings.address_effective_date > date) errors.push('Confirm the address effective date; it must be on or before the payment date.')
+  if (settings.resident !== (settings.residence_state === 'PA')) errors.push('PA residency must agree with the saved home state.')
+  if (settings.residence_state === 'NJ' && (!settings.nj_reciprocity_on_file || !paPaymentDate(settings.nj_reciprocity_date) || settings.nj_reciprocity_date > date)) errors.push('For a New Jersey resident, record the signed REV-419EX certificate before NJ withholding can replace PA withholding.')
   if (settings.local_rate_preset && !isMuncyPreset) errors.push('Choose a supported PA local rate preset or use manual local tax settings.')
   if (isMuncyPreset && !hasMuncyRates) {
     errors.push('The Muncy 2026 preset requires PA residency, resident EIT 1.75%, work PSD 410601, worksite EIT 0.5% and annual LST $52. Use manual settings for a different locality or rate.')
@@ -148,7 +161,10 @@ export function getPaTaxSettingsErrors(value, context = {}) {
     errors.push('The residence PSD is outside the Muncy preset. Use manual local tax settings for this residence.')
   }
   for (const [label, key] of [['Residence', 'resident_psd'], ['Worksite', 'work_psd']]) {
-    if (key === 'resident_psd' && settings[key] === '' && isMuncyPreset && hasMuncyRates) continue
+    if (key === 'resident_psd' && settings.residence_state === 'NJ') {
+      if (settings[key] !== '880000' || settings.resident_eit_rate !== 0) errors.push('An NJ resident must use residence PSD 880000 and a PA resident EIT rate of 0%.')
+      continue
+    }
     if (!/^\d{6}$/.test(settings[key]) || settings[key] === '000000' || settings[key] === '880000') {
       errors.push(`${label} PSD must be the verified six-digit Pennsylvania code.`)
     } else if (settings[key].startsWith('51')) {

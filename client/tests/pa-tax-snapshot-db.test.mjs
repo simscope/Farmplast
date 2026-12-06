@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { verifiedResidence } from './fixtures/verifiedResidence.mjs'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import { PGlite } from '@electric-sql/pglite'
@@ -169,6 +170,7 @@ test('PA snapshot migration validates amounts and protects finalized history wit
         employee: { plant_location: 'PA', employer_form: 'W2', pay_type: 'one_time', monthly_salary: 1000 },
         // Synthetic test-only PSDs/rates, not settings for a real employee.
         taxProfile: { pa_tax_settings: {
+          ...verifiedResidence,
           resident: true, resident_psd: '410301', resident_eit_rate: 1.75,
           work_psd: '410801', work_eit_rate: 1.25, lst_annual: 52, lst_prior_withheld: 0,
           opening_year: 2026, pay_frequency: 'weekly',
