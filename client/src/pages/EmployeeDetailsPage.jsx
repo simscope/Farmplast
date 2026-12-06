@@ -1,6 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { flushSync } from 'react-dom'
 import {
   ArrowLeft,
   CalendarDays,
@@ -50,18 +49,15 @@ import {
 } from '../utils/payrollMath'
 import {
   normalizePaymentHistory,
-  saveEmployeePayment,
-  assertNewPaPaymentPeriod,
 } from '../utils/paymentHistory'
 import {
   getPayrollPaymentDate,
-  getPayrollPaymentTimestamp,
   getPayrollYtdTotals,
   loadPayrollPaymentHistory,
 } from '../utils/payrollYtd'
-import { calculatePaystubDetails, paPayrollCheckFields, assertPaPayrollReady, assertPaCheckAmount, findRecordedPaCheck, samePayrollSnapshot } from '../utils/payrollTaxSnapshot'
-import { hydrateSavedPayrollRows, revalidateRecordedPayrollRow } from '../utils/savedPayrollChecks'
-import PayrollCheck from '../components/payroll/PayrollCheck'
+import { calculatePaystubDetails, paPayrollCheckFields } from '../utils/payrollTaxSnapshot'
+import { hydrateSavedPayrollRows } from '../utils/savedPayrollChecks'
+import { createPayrollPrintWindow, renderPayrollPrintWindow } from '../utils/payrollPrintWindow'
 import PennsylvaniaTaxSettings from '../components/PennsylvaniaTaxSettings'
 import '../components/payroll/PayrollCheck.css'
 
@@ -398,136 +394,108 @@ function getPayrollWeekRange(type = 'last', baseDate = new Date()) {
   }
 }
 
-function waitForNextPaint() {
-  return new Promise((resolve) => {
-    requestAnimationFrame(() => {
-      requestAnimationFrame(resolve)
+function calculateEmployeePayrollTotals({employee,filteredLogs,taxProfile,rent,electric,water,clean,transport,periodStart,periodEnd,payments,id,selectedPaymentDate,useRecordedPayment=true}) {
+    const roundPayrollMoney = isPennsylvaniaEmployee(employee) ? round2 : roundDollar
+    const sorted = [...filteredLogs].sort((a, b) =>
+      String(a.work_date || '').localeCompare(String(b.work_date || ''))
+    )
+
+    const recalculated = sorted.map((row) =>
+      normalizePayrollRow(row, employee)
+    )
+
+    const payrollTotals = calculatePayrollTotals(recalculated, employee)
+
+    const weeksCount = getWeeksInSelectedPeriod(periodStart, periodEnd)
+
+    const rentNum = roundPayrollMoney(rent)
+    const electricNum = roundPayrollMoney(electric)
+    const waterNum = roundPayrollMoney(water)
+    const cleanNum = roundPayrollMoney(clean)
+    const transportNum = roundPayrollMoney(transport)
+
+    const employeeDeductions = roundPayrollMoney(
+      rentNum + electricNum + waterNum + cleanNum + transportNum
+    )
+
+    const {
+      priorYtdGross,
+      priorYtdEmployeeTaxes,
+      priorYtdDeductions,
+      priorYtdDeductionBreakdown,
+      priorYtdNetPay,
+      referencePayment,
+      paymentDate,
+      priorPayments,
+    } = getPayrollYtdTotals(payments, {
+      employeeId: id,
+      periodStart,
+      periodEnd,
+      paymentDate: selectedPaymentDate,
     })
-  })
-}
 
-function PrintPreviewModal({
-  open,
-  onClose,
-  onPrintAndSave,
-  printing,
-  employee,
-  fullName,
-  totals,
-  periodStart,
-  periodEnd,
-  checkNumber,
-  checkStatus,
-  confirmationPending,
-  error,
-  payDate,
-  checkAmount,
-  onPayDateChange,
-  onCheckAmountChange,
-}) {
-  if (!open) return null
-  const checkVoided = ['void', 'voided'].includes(checkStatus)
+    const payrollTaxTotals = calculatePaystubDetails({
+      employee,
+      taxProfile,
+      logs: recalculated,
+      deductions: {
+        rent: rentNum,
+        electric: electricNum,
+        water: waterNum,
+        clean: cleanNum,
+        transport: transportNum,
+      },
+      periodStart,
+      periodEnd,
+      priorYtdGross,
+      priorYtdEmployeeTaxes,
+      priorYtdDeductions,
+      priorYtdDeductionBreakdown,
+      priorYtdNetPay,
+      paymentDate,
+      priorPayments,
+      recordedPayment: useRecordedPayment ? referencePayment : null,
+    })
 
-  return (
-    <div className="fixed inset-0 z-[1000] flex items-center justify-center bg-black/75 p-4">
-      <div className="flex h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-slate-700 bg-[#07111f] shadow-2xl">
-        <div className="no-print flex items-center justify-between border-b border-slate-800 px-5 py-4">
-          <div>
-            <h2 className="text-xl font-bold text-white">Print preview</h2>
-            <p aria-label="Employee check status" className="mt-1 text-sm text-slate-300">{checkVoided
-              ? `VOID check #${checkNumber}. This number stays in history and cannot be printed as an active check.`
-              : confirmationPending
-              ? `Check #${checkNumber}: confirmation is not finished. Retry Save and Print keeps this number.`
-              : checkStatus === 'draft'
-                ? `New draft #${checkNumber}. The number is already assigned. Print confirms the check; closing voids the draft.`
-                : `Saved check #${checkNumber}. Printing keeps the original number and payment details.`}</p>
-          </div>
+    const employeeTaxNum = Number(payrollTaxTotals.totalEmployeeTaxes || 0)
+    const mainTax = 0
+    const overtimeTax = 0
 
-          <div className="flex flex-wrap items-end justify-end gap-3">
-            <label className="block text-xs font-semibold text-slate-300">
-              Date
-              <input
-                type="date"
-                value={payDate || ''}
-                disabled={printing || confirmationPending || checkStatus !== 'draft'}
-                onChange={(event) => onPayDateChange(event.target.value)}
-                className="mt-1 w-[150px] rounded-lg border border-slate-700 bg-[#0b1220] px-3 py-2 text-sm text-white outline-none transition focus:border-cyan-500"
-              />
-            </label>
+    const totalDeductions = roundPayrollMoney(
+      employeeTaxNum + employeeDeductions
+    )
 
-            <label className="block text-xs font-semibold text-slate-300">
-              Amount
-              <input
-                type="number"
-                step="0.01"
-                min="0"
-                value={checkAmount ?? ''}
-                disabled={printing || confirmationPending || checkStatus !== 'draft' || totals?.taxMeta?.jurisdiction === 'PA'}
-                onChange={(event) => onCheckAmountChange(event.target.value)}
-                className="mt-1 w-[130px] rounded-lg border border-slate-700 bg-[#0b1220] px-3 py-2 text-sm text-white outline-none transition focus:border-cyan-500"
-              />
-            </label>
+    const netPay = roundPayrollMoney(Number(payrollTaxTotals.netPay || 0))
 
-            <button
-              onClick={onPrintAndSave}
-              disabled={printing || checkVoided || totals?.taxMeta?.isReady === false}
-              className="inline-flex items-center gap-2 rounded-lg bg-cyan-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-cyan-500 disabled:opacity-60"
-            >
-              <Printer size={16} />
-              {printing ? 'Preparing...' : checkVoided ? 'Voided check' : confirmationPending ? 'Retry Save and Print' : 'Print'}
-            </button>
-
-            <button
-              onClick={onClose}
-              disabled={printing || confirmationPending}
-              className="inline-flex items-center gap-2 rounded-lg border border-slate-700 bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white transition hover:border-red-500"
-            >
-              <X size={16} />
-              Close
-            </button>
-          </div>
-        </div>
-
-        {totals?.taxMeta?.isReady === false && <p role="alert" className="border-b border-amber-500/30 bg-amber-500/10 px-5 py-3 text-sm text-amber-200">PA payroll calculation needs review: {(totals.taxMeta.errors || []).join(' ')}</p>}
-        {totals?.taxMeta?.warnings?.length > 0 && <div role="status" className="border-b border-amber-500/30 bg-amber-500/10 px-5 py-3 text-sm text-amber-200"><p className="font-semibold">PA tax details need review</p><p>{totals.taxMeta.recorded ? 'These notes belong to the original payment. Its saved amounts are preserved.' : 'Payroll uses the currently configured rates. Saving and printing remain available.'}</p><p className="mt-1">{totals.taxMeta.warnings.join(' ')}</p></div>}
-        {error && <p role="alert" className="border-b border-red-500/30 bg-red-500/10 px-5 py-3 text-sm text-red-200">{error}</p>}
-
-        <div className="flex-1 overflow-auto bg-white p-0">
-          <div className="payroll-print-host mx-auto w-fit bg-white">
-            {checkNumber ? (
-              <PayrollCheck
-                employee={employee}
-                fullName={fullName}
-                totals={totals}
-                periodStart={periodStart}
-                periodEnd={periodEnd}
-                checkNumber={checkNumber}
-                payDate={payDate}
-                checkAmount={checkAmount}
-              />
-            ) : (
-              <div
-                className="flex items-center justify-center bg-white text-black"
-                style={{
-                  width: '215.9mm',
-                  height: '279.4mm',
-                  minWidth: '215.9mm',
-                  minHeight: '279.4mm',
-                }}
-              >
-                <div className="max-w-md rounded-xl border border-slate-300 p-6 text-center">
-                  <div className="text-2xl font-bold">Check number pending</div>
-                  <div className="mt-3 text-sm text-slate-700">
-                    The check number must be created by the database before preview opens.
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
-    </div>
-  )
+    return {
+      filteredForView: recalculated.sort((a, b) =>
+        String(b.work_date || '').localeCompare(String(a.work_date || ''))
+      ),
+      weeksCount,
+      ...payrollTotals,
+      employeeTaxNum,
+      mainTax,
+      overtimeTax,
+      employeeTaxes: payrollTaxTotals.employeeTaxes || [],
+      ytdEmployeeTaxes: payrollTaxTotals.ytdEmployeeTaxes || employeeTaxNum,
+      ytdNetPay: payrollTaxTotals.ytdNetPay || netPay,
+      taxableHours: payrollTotals.mainHours,
+      taxableLabor: payrollTotals.mainLabor,
+      rentNum,
+      electricNum,
+      waterNum,
+      cleanNum,
+      transportNum,
+      ytdRent: payrollTaxTotals.deductions?.ytdRent || rentNum,
+      ytdElectric: payrollTaxTotals.deductions?.ytdElectric || electricNum,
+      ytdWater: payrollTaxTotals.deductions?.ytdWater || waterNum,
+      ytdClean: payrollTaxTotals.deductions?.ytdClean || cleanNum,
+      ytdTransport: payrollTaxTotals.deductions?.ytdTransport || transportNum,
+      employeeDeductions,
+      totalDeductions,
+      netPay,
+      ...paPayrollCheckFields(payrollTaxTotals),
+    }
 }
 
 function ActiveEmployeeDetailsPage() {
@@ -544,17 +512,6 @@ function ActiveEmployeeDetailsPage() {
   const [logs, setLogs] = useState([])
   const [payments, setPayments] = useState([])
   const [paymentsOpen, setPaymentsOpen] = useState(false)
-  const [printModalOpen, setPrintModalOpen] = useState(false)
-  const [printCheckId, setPrintCheckId] = useState(null)
-  const [printCheckNumber, setPrintCheckNumber] = useState(null)
-  const [printCheckStatus, setPrintCheckStatus] = useState(null)
-  const [confirmedPaPrintTotals, setConfirmedPaPrintTotals] = useState(null)
-  const [printPayDate, setPrintPayDate] = useState(() => getPayrollPaymentDate(new Date()))
-  const [printCheckAmount, setPrintCheckAmount] = useState('')
-  const [printAmountEdited, setPrintAmountEdited] = useState(false)
-  const pendingPrintedPayment = useRef(null)
-  const recordedNjPrintRow = useRef(null)
-  const [printConfirmationPending, setPrintConfirmationPending] = useState(false)
   const [editEmployeeOpen, setEditEmployeeOpen] = useState(false)
   const [editEmployeeForm, setEditEmployeeForm] = useState(() => buildEmployeeEditForm())
   const transfer = useEmployeePlantTransfer({
@@ -1371,115 +1328,9 @@ function ActiveEmployeeDetailsPage() {
     })
   }, [logs, periodStart, periodEnd])
 
-  const totals = useMemo(() => {
-    const roundPayrollMoney = isPennsylvaniaEmployee(employee) ? round2 : roundDollar
-    const sorted = [...filteredLogs].sort((a, b) =>
-      String(a.work_date || '').localeCompare(String(b.work_date || ''))
-    )
-
-    const recalculated = sorted.map((row) =>
-      normalizePayrollRow(row, employee)
-    )
-
-    const payrollTotals = calculatePayrollTotals(recalculated, employee)
-
-    const weeksCount = getWeeksInSelectedPeriod(periodStart, periodEnd)
-
-    const rentNum = roundPayrollMoney(rent)
-    const electricNum = roundPayrollMoney(electric)
-    const waterNum = roundPayrollMoney(water)
-    const cleanNum = roundPayrollMoney(clean)
-    const transportNum = roundPayrollMoney(transport)
-
-    const employeeDeductions = roundPayrollMoney(
-      rentNum + electricNum + waterNum + cleanNum + transportNum
-    )
-
-    const {
-      priorYtdGross,
-      priorYtdEmployeeTaxes,
-      priorYtdDeductions,
-      priorYtdDeductionBreakdown,
-      priorYtdNetPay,
-      referencePayment,
-      paymentDate,
-      priorPayments,
-    } = getPayrollYtdTotals(payments, {
-      employeeId: id,
-      periodStart,
-      periodEnd,
-      paymentDate: printModalOpen && printCheckStatus === 'draft' ? printPayDate : undefined,
-    })
-
-    const payrollTaxTotals = calculatePaystubDetails({
-      employee,
-      taxProfile,
-      logs: recalculated,
-      deductions: {
-        rent: rentNum,
-        electric: electricNum,
-        water: waterNum,
-        clean: cleanNum,
-        transport: transportNum,
-      },
-      periodStart,
-      periodEnd,
-      priorYtdGross,
-      priorYtdEmployeeTaxes,
-      priorYtdDeductions,
-      priorYtdDeductionBreakdown,
-      priorYtdNetPay,
-      paymentDate,
-      priorPayments,
-      recordedPayment: printModalOpen && printCheckStatus === 'draft' ? null : referencePayment,
-    })
-
-    const employeeTaxNum = Number(payrollTaxTotals.totalEmployeeTaxes || 0)
-    const mainTax = 0
-    const overtimeTax = 0
-
-    const totalDeductions = roundPayrollMoney(
-      employeeTaxNum + employeeDeductions
-    )
-
-    const netPay = roundPayrollMoney(Number(payrollTaxTotals.netPay || 0))
-
-    return {
-      filteredForView: recalculated.sort((a, b) =>
-        String(b.work_date || '').localeCompare(String(a.work_date || ''))
-      ),
-      weeksCount,
-      ...payrollTotals,
-      employeeTaxNum,
-      mainTax,
-      overtimeTax,
-      employeeTaxes: payrollTaxTotals.employeeTaxes || [],
-      ytdEmployeeTaxes: payrollTaxTotals.ytdEmployeeTaxes || employeeTaxNum,
-      ytdNetPay: payrollTaxTotals.ytdNetPay || netPay,
-      taxableHours: payrollTotals.mainHours,
-      taxableLabor: payrollTotals.mainLabor,
-      rentNum,
-      electricNum,
-      waterNum,
-      cleanNum,
-      transportNum,
-      ytdRent: payrollTaxTotals.deductions?.ytdRent || rentNum,
-      ytdElectric: payrollTaxTotals.deductions?.ytdElectric || electricNum,
-      ytdWater: payrollTaxTotals.deductions?.ytdWater || waterNum,
-      ytdClean: payrollTaxTotals.deductions?.ytdClean || cleanNum,
-      ytdTransport: payrollTaxTotals.deductions?.ytdTransport || transportNum,
-      employeeDeductions,
-      totalDeductions,
-      netPay,
-      ...paPayrollCheckFields(payrollTaxTotals),
-    }
-  }, [filteredLogs, employee, taxProfile, rent, electric, water, clean, transport, periodStart, periodEnd, payments, id, printModalOpen, printPayDate, printCheckStatus])
-
-  useEffect(() => {
-    if (printModalOpen && printCheckStatus === 'draft' && !printConfirmationPending && !printAmountEdited) {
-      setPrintCheckAmount(String(Number(totals.netPay || 0).toFixed(2)))
-    }
-  }, [printModalOpen, printCheckStatus, printConfirmationPending, printAmountEdited, totals.netPay])
+  const totals = useMemo(() => calculateEmployeePayrollTotals({
+    employee,filteredLogs,taxProfile,rent,electric,water,clean,transport,periodStart,periodEnd,payments,id,
+  }), [filteredLogs,employee,taxProfile,rent,electric,water,clean,transport,periodStart,periodEnd,payments,id])
 
   useEffect(() => {
     setEmployeeTax(String(totals.employeeTaxNum || 0))
@@ -1503,337 +1354,46 @@ function ActiveEmployeeDetailsPage() {
     [employee?.first_name, employee?.last_name].filter(Boolean).join(' ') || '—'
 
   async function handleOpenPrintModal() {
-    if (archiveReadOnly) return
-    if (pendingPrintedPayment.current) {
-      setError('Finish saving the confirmed payment by pressing Retry Save and Print.')
-      return
-    }
+    if (archiveReadOnly || paying) return
+    let preview
     try {
-      setPaying(true)
-      setError('')
-      setSuccess('')
-      setPrintCheckId(null)
-      setPrintCheckNumber(null)
-      setPrintCheckStatus(null)
-      setConfirmedPaPrintTotals(null)
-      setPrintConfirmationPending(false)
-      recordedNjPrintRow.current = null
-      setPrintAmountEdited(false)
-      setPrintPayDate(getPayrollPaymentDate(new Date()))
-      setPrintCheckAmount(String(Number(totals.netPay || 0).toFixed(2)))
-
-      assertPaPayrollReady(totals)
-      if (totals.taxMeta?.recorded) {
-        const savedCheck = await findRecordedPaCheck(supabase, id, periodStart, periodEnd, totals)
-        flushSync(() => {
-          setPrintCheckId(savedCheck.id)
-          setPrintCheckNumber(savedCheck.check_number)
-          setPrintCheckStatus('printed')
-          setConfirmedPaPrintTotals(totals)
-          setPrintPayDate(totals.taxMeta.paymentDate)
-          setPrintCheckAmount(String(Number(totals.netPay).toFixed(2)))
-          setPrintModalOpen(true)
-        })
-        setSuccess(`Reprinting saved check #${savedCheck.check_number}.`)
-        return
-      }
-
-      // Reopening an issued NJ check must use the saved period's number and
-      // amounts instead of issuing another draft. Grouped company checks need
-      // their complete member list, which is supplied by the dashboard flow.
-      const groupedCompanyEmployee = employee?.employer_form === 'Other' &&
-        (employee.company_id || employee.company_name)
-      if (totals.taxMeta?.jurisdiction !== 'PA' && !groupedCompanyEmployee) {
-        const [savedRow] = await hydrateSavedPayrollRows(supabase, {
-          startText:periodStart, endText:periodEnd,
-        }, [{ employee, fullName, checkTotals:totals, paymentDate:getPayrollPaymentDate(new Date()) }], payments)
-        const savedCheck = savedRow.recordedCheck
-        if (savedCheck) {
-          recordedNjPrintRow.current = savedRow
-          flushSync(() => {
-            setPrintCheckId(savedCheck.id)
-            setPrintCheckNumber(savedCheck.check_number)
-            setPrintCheckStatus('printed')
-            setConfirmedPaPrintTotals(savedRow.checkTotals)
-            setPrintPayDate(savedRow.paymentDate)
-            setPrintCheckAmount(String(Number(savedCheck.net_pay).toFixed(2)))
-            setPrintModalOpen(true)
-          })
-          setSuccess(`Reprinting saved check #${savedCheck.check_number}.`)
-          return
+      // Open synchronously while the user click can authorize a browser window.
+      preview=createPayrollPrintWindow()
+      setPaying(true); setError(''); setSuccess('')
+      const week={startText:periodStart,endText:periodEnd}
+      const paymentDate=getPayrollPaymentDate(new Date())
+      let printRows=[{employee,fullName,checkTotals:totals,paymentDate}]
+      const groupedCompanyEmployee=employee?.employer_form==='Other' && (employee.company_id || employee.company_name)
+      if (groupedCompanyEmployee && totals.taxMeta?.jurisdiction!=='PA') {
+        const existing=await supabase.from('payroll_checks').select('id').eq('employee_id',id)
+          .eq('pay_period_start',periodStart).eq('pay_period_end',periodEnd).in('status',['printed','paid']).is('voided_at',null).limit(1)
+        if (existing.error) throw existing.error
+        if (existing.data?.length || payments.some(payment=>payment.period_start===periodStart && payment.period_end===periodEnd)) {
+          throw Error('This period belongs to a company payroll check. Open the payroll report and print the company check with all its workers to preserve the original number and amounts.')
         }
       }
-
-      const netPay = Number(totals.netPay || 0)
-
-      if (netPay <= 0) {
-        setError('Net pay must be greater than 0')
-        return
+      if (!groupedCompanyEmployee || totals.taxMeta?.jurisdiction==='PA') {
+        printRows=await hydrateSavedPayrollRows(supabase,week,printRows,payments)
       }
-
-      await assertNewPaPaymentPeriod(supabase, id, periodStart, periodEnd, totals)
-
-      const { data: createdCheck, error: checkError } = await supabase.rpc(
-        'create_payroll_check',
-        {
-          p_employee_id: id,
-          p_pay_period_start: periodStart,
-          p_pay_period_end: periodEnd,
-          p_regular_hours: Number(totals.mainHours || 0),
-          p_overtime_hours: Number(totals.overtimeHours || 0),
-          p_regular_labor: Number(totals.mainLabor || 0),
-          p_overtime_labor: Number(totals.overtimeLabor || 0),
-          p_gross_pay: Number(totals.totalLabor || 0),
-          p_employee_tax: Number(totals.employeeTaxNum || 0),
-          p_rent: Number(totals.rentNum || 0),
-          p_electric: Number(totals.electricNum || 0),
-          p_water: Number(totals.waterNum || 0),
-          p_clean: Number(totals.cleanNum || 0),
-          p_transport: Number(totals.transportNum || 0),
-          p_net_pay: netPay,
-        }
-      )
-
-      if (checkError) throw checkError
-      if (!createdCheck?.id) throw new Error('Check record was not created')
-      if (!createdCheck?.check_number) throw new Error('Check number was not created')
-
-      const payDateSource =
-        createdCheck.printed_at || createdCheck.created_at || new Date().toISOString()
-      const payDate = getPayrollPaymentDate(payDateSource)
-
-      flushSync(() => {
-        setPrintCheckId(createdCheck.id)
-        setPrintCheckNumber(createdCheck.check_number)
-        setPrintCheckStatus(createdCheck.status || 'draft')
-        setPrintPayDate(payDate)
-        setPrintCheckAmount(String(Number(createdCheck.net_pay ?? netPay).toFixed(2)))
-        setEmployee((prev) =>
-          prev
-            ? {
-                ...prev,
-                last_payment_date: payDate,
-                last_payment_amount: createdCheck.net_pay ?? netPay,
-                last_check_number: createdCheck.check_number,
-              }
-            : prev
-        )
-        setPrintModalOpen(true)
+      printRows=printRows.map(item=>item.recordedCheck ? item : {...item,checkTotals:calculateEmployeePayrollTotals({
+        employee,filteredLogs,taxProfile,rent,electric,water,clean,transport,
+        periodStart,periodEnd,payments,id,selectedPaymentDate:paymentDate,useRecordedPayment:false,
+      })})
+      renderPayrollPrintWindow(preview,{
+        rows:printRows,week,defaultPayDate:paymentDate,client:supabase,
+        getFullName:person=>[person?.first_name,person?.last_name].filter(Boolean).join(' ') || '—',
+        recalculateRow(item,selectedPaymentDate) {
+          return {...item,paymentDate:selectedPaymentDate,checkTotals:calculateEmployeePayrollTotals({
+            employee,filteredLogs,taxProfile,rent,electric,water,clean,transport,
+            periodStart,periodEnd,payments,id,selectedPaymentDate,useRecordedPayment:false,
+          })}
+        },
+        async onSaved() { await loadPaymentsOnly() },
       })
-
-      setSuccess(`Draft check #${createdCheck.check_number} created. Print to confirm, or close to void.`)
     } catch (err) {
-      console.error('handleOpenPrintModal error:', err)
-      setError(err.message || 'Failed to create check')
-    } finally {
-      setPaying(false)
-    }
-  }
-
-  async function handleClosePrintModal() {
-    if (pendingPrintedPayment.current) {
-      setError('Finish saving the confirmed payment by pressing Retry Save and Print before closing.')
-      return
-    }
-    try {
-      setError('')
-
-      if (printCheckId && printCheckStatus === 'draft') {
-        const { error: voidError } = await supabase.rpc('void_payroll_check', {
-          p_check_id: printCheckId,
-        })
-
-        if (voidError) throw voidError
-        setSuccess(`Draft check #${printCheckNumber} voided`)
-      }
-    } catch (err) {
-      console.error('handleClosePrintModal error:', err)
-      setError(err.message || 'Failed to void draft check')
-    } finally {
-      setPrintModalOpen(false)
-      setPrintCheckId(null)
-      setPrintCheckNumber(null)
-      setPrintCheckStatus(null)
-      setPrintCheckAmount('')
-      setConfirmedPaPrintTotals(null)
-      recordedNjPrintRow.current = null
-    }
-  }
-
-  async function handleSaveAndPrint() {
-    if (archiveReadOnly) return
-    try {
-      setPaying(true)
-      setError('')
-
-      if (!printCheckId || !printCheckNumber) {
-        setError('Check number was not created')
-        return
-      }
-
-      let confirmation = pendingPrintedPayment.current
-      const retryingUncertainConfirmation = Boolean(confirmation && !confirmation.confirmed)
-      if (printCheckStatus === 'printed' && !confirmation) {
-        if (recordedNjPrintRow.current) {
-          await revalidateRecordedPayrollRow(supabase, {
-            startText:periodStart, endText:periodEnd,
-          }, recordedNjPrintRow.current)
-        }
-        if (document?.fonts?.ready) await document.fonts.ready
-        await waitForNextPaint()
-        window.print()
-        return
-      }
-
-      if (!confirmation) {
-        const paymentDate = getPayrollPaymentDate(printPayDate)
-        const paidAt = getPayrollPaymentTimestamp(paymentDate)
-        if (!paidAt) throw new Error('Choose a valid payment date')
-
-        const printedAmount = Number(printCheckAmount || totals.netPay || 0)
-        if (!Number.isFinite(printedAmount) || printedAmount < 0) {
-          throw new Error('Enter a valid check amount')
-        }
-        assertPaCheckAmount(totals, printedAmount)
-        await assertNewPaPaymentPeriod(supabase, id, periodStart, periodEnd, totals)
-
-        // The payment date can be changed after the draft was created. Refresh
-        // that draft with the preview's date-based YTD before confirming it.
-        const draftValues = {
-          regular_hours: Number(totals.mainHours || 0),
-          overtime_hours: Number(totals.overtimeHours || 0),
-          regular_labor: Number(totals.mainLabor || 0),
-          overtime_labor: Number(totals.overtimeLabor || 0),
-          gross_pay: Number(totals.totalLabor || 0),
-          employee_tax: Number(totals.employeeTaxNum || 0),
-          rent: Number(totals.rentNum || 0),
-          electric: Number(totals.electricNum || 0),
-          water: Number(totals.waterNum || 0),
-          clean: Number(totals.cleanNum || 0),
-          transport: Number(totals.transportNum || 0),
-          net_pay: printedAmount,
-          ...(totals.taxSnapshot ? { tax_snapshot: totals.taxSnapshot } : {}),
-        }
-        const { data: updatedDraft, error: updateDraftError } = await supabase
-          .from('payroll_checks')
-          .update(draftValues)
-          .eq('id', printCheckId)
-          .eq('employee_id', id)
-          .eq('status', 'draft')
-          .select('id')
-          .maybeSingle()
-
-        if (updateDraftError) throw updateDraftError
-        if (!updatedDraft) throw new Error('This draft check is no longer available. Reopen the print preview.')
-
-        const payload = {
-          employee_id: id,
-          period_start: periodStart,
-          period_end: periodEnd,
-          total_labor: Number(totals.totalLabor || 0),
-          employee_tax: Number(totals.employeeTaxNum || 0),
-          rent: Number(totals.rentNum || 0),
-          electric: Number(totals.electricNum || 0),
-          water: Number(totals.waterNum || 0),
-          clean: Number(totals.cleanNum || 0),
-          transport: Number(totals.transportNum || 0),
-          net_pay: printedAmount,
-          paid_at: paidAt,
-          ...(totals.taxSnapshot ? { tax_snapshot: totals.taxSnapshot } : {}),
-        }
-
-        // Freeze the attempt BEFORE calling the confirmation RPC: its database
-        // transaction may commit even when the response is lost in transit.
-        confirmation = {
-          checkId: printCheckId,
-          checkNumber: printCheckNumber,
-          paymentDate,
-          payload: Object.freeze(payload),
-          draftValues: Object.freeze(draftValues),
-          paPrintTotals: totals.taxMeta?.jurisdiction === 'PA' ? JSON.parse(JSON.stringify(totals)) : null,
-          confirmed: false,
-        }
-        pendingPrintedPayment.current = confirmation
-        setPrintConfirmationPending(true)
-      }
-
-      if (confirmation.checkId !== printCheckId) throw new Error('Confirmed payment does not match this check')
-
-      if (retryingUncertainConfirmation) {
-        const { data: existingCheck, error: existingCheckError } = await supabase
-          .from('payroll_checks')
-          .select('id,employee_id,pay_period_start,pay_period_end,status,voided_at,regular_hours,overtime_hours,regular_labor,overtime_labor,gross_pay,employee_tax,rent,electric,water,clean,transport,net_pay,tax_snapshot')
-          .eq('id', confirmation.checkId)
-          .eq('employee_id', confirmation.payload.employee_id)
-          .maybeSingle()
-
-        if (existingCheckError) throw existingCheckError
-        if (existingCheck?.voided_at || ['void', 'voided'].includes(existingCheck?.status)) {
-          pendingPrintedPayment.current = null
-          setPrintConfirmationPending(false)
-          setPrintCheckStatus(existingCheck.status || 'voided')
-          throw new Error('This check was voided. Close the preview and create a new check.')
-        }
-
-        const matchesAttempt = existingCheck &&
-          existingCheck.pay_period_start === confirmation.payload.period_start &&
-          existingCheck.pay_period_end === confirmation.payload.period_end &&
-          Object.entries(confirmation.draftValues).every(([key, value]) =>
-            Object.hasOwn(existingCheck, key) &&
-            (key === 'tax_snapshot' ? samePayrollSnapshot(existingCheck[key], value) :
-              Number.isFinite(Number(existingCheck[key])) &&
-              Math.abs(Number(existingCheck[key]) - value) < 0.000001)
-          )
-        if (!matchesAttempt || !['draft', 'printed'].includes(existingCheck.status)) {
-          const reviewError = new Error('Check values or status changed after confirmation was attempted. Verify this check before continuing.')
-          reviewError.name = 'PayrollCheckRecoveryError'
-          throw reviewError
-        }
-        confirmation.confirmed = existingCheck.status === 'printed'
-      }
-
-      if (!confirmation.confirmed) {
-        const { data: printedCheck, error: printedError } = await supabase.rpc(
-          'mark_payroll_check_printed',
-          { p_check_id: confirmation.checkId }
-        )
-        if (printedError) throw printedError
-        if (printedCheck?.id !== confirmation.checkId) throw new Error('Check confirmation was not returned')
-        confirmation.confirmed = true
-      }
-
-      await saveEmployeePayment(supabase, confirmation.payload)
-      pendingPrintedPayment.current = null
-
-      flushSync(() => {
-        setPrintConfirmationPending(false)
-        setPrintCheckStatus('printed')
-        setConfirmedPaPrintTotals(confirmation.paPrintTotals)
-        setPrintPayDate(confirmation.paymentDate)
-        setPrintCheckAmount(String(Number(confirmation.payload.net_pay || 0).toFixed(2)))
-      })
-
-      await loadPaymentsOnly()
-      setSuccess(`Check #${confirmation.checkNumber} marked as printed`)
-
-      if (document?.fonts?.ready) {
-        await document.fonts.ready
-      }
-
-      await waitForNextPaint()
-      window.print()
-    } catch (err) {
-      console.error('handleSaveAndPrint error:', err)
-      setError(err.name === 'PayrollCheckRecoveryError'
-        ? err.message
-        : pendingPrintedPayment.current
-          ? pendingPrintedPayment.current.confirmed
-            ? 'Check confirmed, but payment history was not saved. Press Retry Save and Print to finish.'
-            : 'Check confirmation could not be verified. Press Retry Save and Print to check its status and finish.'
-          : err.message || 'Failed to print check')
-    } finally {
-      setPaying(false)
-    }
+      preview?.close()
+      setError(err.message || 'Could not open the check preview.')
+    } finally { setPaying(false) }
   }
 
   const displayLogs = useMemo(() => {
@@ -1964,7 +1524,7 @@ function ActiveEmployeeDetailsPage() {
 
           <button
             onClick={handleOpenPrintModal}
-            disabled={archiveReadOnly}
+            disabled={archiveReadOnly || paying}
             className="inline-flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm font-semibold text-amber-300 transition hover:bg-amber-500/20"
           >
             <Printer size={16} />
@@ -3216,28 +2776,7 @@ function ActiveEmployeeDetailsPage() {
           </div>
         ) : null}
 
-        <PrintPreviewModal
-          open={printModalOpen}
-          onClose={handleClosePrintModal}
-          onPrintAndSave={handleSaveAndPrint}
-          printing={paying}
-          employee={employee}
-          fullName={fullName}
-          totals={confirmedPaPrintTotals || totals}
-          periodStart={periodStart}
-          periodEnd={periodEnd}
-          checkNumber={printCheckNumber}
-          checkStatus={printCheckStatus}
-          confirmationPending={printConfirmationPending}
-          error={error}
-          payDate={printPayDate}
-          checkAmount={printCheckAmount}
-          onPayDateChange={setPrintPayDate}
-          onCheckAmountChange={(value) => {
-            setPrintAmountEdited(true)
-            setPrintCheckAmount(value)
-          }}
-        />
+
       </div>
     </div>
   )

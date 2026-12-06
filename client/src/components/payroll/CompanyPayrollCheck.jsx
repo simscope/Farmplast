@@ -272,6 +272,7 @@ export default function CompanyPayrollCheck({
   checkNumber,
   payDate,
   checkAmount,
+  preloadedMicrFont = false,
   payerName = 'FARMPLAST LLC',
   payerAddress1 = '125 EAST HALSEY ROAD',
   payerAddress2 = 'PARSIPPANY, NJ 07054',
@@ -281,13 +282,13 @@ export default function CompanyPayrollCheck({
   return (
     <div className="print-payroll-sheet payroll-check-page bg-white">
       <style>{`
-        @font-face {
+        ${preloadedMicrFont ? '' : `@font-face {
           font-family: 'MICR E13B';
           src: url(${micrFontUrl}) format('truetype');
           font-weight: 400;
           font-style: normal;
           font-display: swap;
-        }
+        }`}
 
         .payroll-micr {
           font-family: 'MICR E13B', 'Courier New', monospace !important;

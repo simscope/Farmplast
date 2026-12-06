@@ -1,0 +1,172 @@
+import { getPayrollPaymentDate } from './payrollYtd.js'
+import { assertPaCheckAmount, assertPaPayrollReady } from './payrollTaxSnapshot.js'
+import { revalidateRecordedPayrollRow } from './savedPayrollChecks.js'
+import { getPrintRowKey, mapPayrollRowToCheckTotals } from './payrollPrint.js'
+import {
+  cancelCheckPrint, confirmCheckPrinted, createCheckPrintRequest, loadPendingCheckPrints,
+  reserveCheckNumber, stageCheckPrint,
+} from './checkPrintReservations.js'
+
+const deductions = ['rent','electric','water','clean','transport']
+const cash = value => Math.round((Number(value || 0) + Number.EPSILON) * 100) / 100
+const sources = item => item.grouped_company ? item.grouped_items || [] : [item]
+const owner = item => sources(item)[0]?.employee?.id
+const requestKey = (week,item) => JSON.stringify([week.startText,week.endText,sources(item).map(source=>source.employee.id).sort()])
+const number = item => item.recordedCheck?.check_number || item.printRequest?.reservation?.check_number || item.print_check_number
+
+async function journalFor(client, storage) {
+  const session = client.auth?.getSession ? await client.auth.getSession() : null
+  const key = `farmplast.payroll-print-requests.v1:${session?.data?.session?.user?.id || 'local'}`
+  let values = {}
+  try { values = JSON.parse(storage?.getItem(key) || '{}') } catch { /* Storage is optional; server reservations remain recoverable. */ }
+  return { values, save() { try { storage?.setItem(key,JSON.stringify(values)) } catch { /* A blocked browser store must not alter server state. */ } } }
+}
+
+function displayRow(item) {
+  const row = { ...item }
+  delete row.printRequest
+  return JSON.parse(JSON.stringify(row))
+}
+
+export function reservationPayloadToPayrollRow(reservation) {
+  const payload = reservation?.payload
+  if (reservation.kind !== 'payroll' || !payload?.display?.row) throw Error('This pending check needs review before printing.')
+  return {
+    ...payload.display.row,
+    paymentDate:payload.pay_date,
+    print_check_number:reservation.check_number,
+    printRequest:createCheckPrintRequest('payroll',reservation),
+  }
+}
+
+export function payrollPrintPayload(item, week, paymentDate = item.paymentDate, printedAmount) {
+  const date = getPayrollPaymentDate(paymentDate)
+  const totals = mapPayrollRowToCheckTotals(item)
+  const components = sources(item)
+  if (!date || !owner(item) || !components.length) throw Error('Choose a valid check date and employee.')
+  const amount = printedAmount === undefined || printedAmount === '' ? Number(totals.netPay) : Number(printedAmount)
+  if (!Number.isFinite(amount) || amount < 0) throw Error('Enter a valid check amount.')
+  assertPaCheckAmount(totals,amount)
+  components.forEach(source=>assertPaPayrollReady(mapPayrollRowToCheckTotals(source)))
+  if (item.grouped_company && cash(amount) !== cash(totals.netPay)) throw Error('A company check must match the combined employee payments. Update its employee amounts before printing.')
+  const frozenTotals = { ...totals,netPay:cash(amount),ytdNetPay:cash(Number(totals.ytdNetPay || totals.netPay) + amount - Number(totals.netPay || 0)) }
+  const frozen = {
+    ...item,paymentDate:date,checkTotals:frozenTotals,totals:frozenTotals,
+    ...(item.grouped_company ? {grouped_items:components.map(source=>({...source,paymentDate:date}))} : {}),
+  }
+  const payments = components.map(source=>{
+    const value = mapPayrollRowToCheckTotals(source)
+    return {
+      employee_id:source.employee.id,total_labor:cash(value.totalLabor),employee_tax:cash(value.employeeTaxNum),
+      ...Object.fromEntries(deductions.map(key=>[key,cash(value[`${key}Num`])])),
+      net_pay:cash(item.grouped_company ? value.netPay : amount),tax_snapshot:structuredClone(value.taxSnapshot || null),
+    }
+  })
+  return {
+    employee_id:owner(item),pay_period_start:week.startText,pay_period_end:week.endText,pay_date:date,
+    regular_hours:Number(totals.mainHours ?? totals.taxableHours ?? 0),overtime_hours:Number(totals.overtimeHours || 0),
+    regular_labor:cash(totals.mainLabor ?? totals.taxableLabor),overtime_labor:cash(totals.overtimeLabor),
+    gross_pay:cash(totals.totalLabor),employee_tax:cash(totals.employeeTaxNum),
+    ...Object.fromEntries(deductions.map(key=>[key,cash(totals[`${key}Num`])])),
+    net_pay:cash(amount),tax_snapshot:structuredClone(totals.taxSnapshot || null),payments,display:{row:displayRow(frozen)},
+  }
+}
+
+// Reservations exist outside payroll history. Reopening a prepared attempt
+// recovers its exact printed payload instead of allocating a second number.
+export async function preparePayrollReservations(client, week, rows, { storage } = {}) {
+  const pending = await loadPendingCheckPrints(client,{kind:'payroll'})
+  const journal = await journalFor(client,storage)
+  const used = new Set()
+  const prepared = []
+  let currentRequestRow = null
+  try {
+  for (const item of rows) {
+    if (item.recordedCheck) { prepared.push(item); continue }
+    const key = requestKey(week,item)
+    const exact = pending.find(row=>!used.has(row.request_id) && row.status === 'printing' &&
+      row.payload?.employee_id === owner(item) && row.payload.pay_period_start === week.startText && row.payload.pay_period_end === week.endText &&
+      JSON.stringify((row.payload.payments || []).map(payment=>payment.employee_id).sort()) === JSON.stringify(sources(item).map(source=>source.employee.id).sort()))
+    const remembered = journal.values[key]
+    const rememberedId = typeof remembered === 'string' ? remembered : remembered?.requestId
+    const previous = exact || pending.find(row=>row.request_id === rememberedId && !used.has(row.request_id))
+    const request = previous ? createCheckPrintRequest('payroll',previous) : createCheckPrintRequest('payroll')
+    if (!previous && rememberedId) request.requestId = rememberedId
+    if (rememberedId === request.requestId && typeof remembered === 'object') request.outcome ||= remembered.outcome || null
+    journal.values[key] = {requestId:request.requestId,outcome:request.outcome}; journal.save()
+    currentRequestRow={...item,printRequest:request}
+    let reservation
+    try { reservation = previous || await reserveCheckNumber(client,request) } catch (error) {
+      if (request.reservation?.status !== 'canceled') throw error
+      delete journal.values[key]; journal.save()
+      throw Error('This attempt was canceled. Reopen the preview to reserve an available number.')
+    }
+    if (reservation.status === 'confirmed' && reservation.receipt?.check) {
+      const recovered = reservationPayloadToPayrollRow(reservation)
+      currentRequestRow=null
+      prepared.push({...recovered,recordedCheck:reservation.receipt.check,recordedPaymentDate:recovered.paymentDate,printRequest:null})
+      delete journal.values[key]; journal.save()
+      continue
+    }
+    if (!['reserved','printing'].includes(reservation.status)) {
+      delete journal.values[key]; journal.save()
+      throw Error('This draft was already resolved. Reopen the check to load its saved status.')
+    }
+    used.add(reservation.request_id)
+    currentRequestRow=null
+    prepared.push(reservation.status === 'printing' ? {...reservationPayloadToPayrollRow(reservation),printRequest:request} : {
+      ...item,printRequest:request,print_check_number:reservation.check_number,
+    })
+  }
+  } catch (error) {
+    error.preparedRows = [...prepared,...(currentRequestRow ? [currentRequestRow] : []),...rows.slice(prepared.length+(currentRequestRow ? 1 : 0))]
+    error.journal = journal
+    error.otherPending = pending.filter(row=>!used.has(row.request_id))
+    throw error
+  }
+  return {rows:prepared,otherPending:pending.filter(row=>!used.has(row.request_id)),journal}
+}
+
+export async function stagePayrollRows(client, week, rows, edits = {}) {
+  for (const item of rows) {
+    if (item.recordedCheck) { await revalidateRecordedPayrollRow(client,week,item); continue }
+    if (!item.printRequest?.reservation || item.printRequest.reservation.status !== 'reserved') throw Error('Resolve the previous print result before printing again.')
+    payrollPrintPayload(item,week,item.paymentDate,edits[getPrintRowKey(item)]?.amount)
+  }
+  const staged = []
+  for (const item of rows) {
+    if (item.recordedCheck) { staged.push(item); continue }
+    const payload = payrollPrintPayload(item,week,item.paymentDate,edits[getPrintRowKey(item)]?.amount)
+    const reservation = await stageCheckPrint(client,item.printRequest,payload)
+    staged.push({...reservationPayloadToPayrollRow(reservation),printRequest:item.printRequest})
+  }
+  return staged
+}
+
+export async function resolvePayrollReservation(client, week, item, printed, journal) {
+  const request = item.printRequest
+  const key = requestKey(week,item)
+  if (printed && request.reservation?.status !== 'printing' && !request.receipt) throw Error('Recover the prepared check before confirming its printing.')
+  if (request.outcome && request.outcome !== (printed ? 'printed' : 'canceled')) throw Error('Retry the previously selected print result for this check.')
+  if (journal) { journal.values[key] = {requestId:request.requestId,outcome:printed ? 'printed' : 'canceled'}; journal.save() }
+  let resolved = null
+  if (printed) {
+    const receipt = await confirmCheckPrinted(client,request)
+    resolved = {...item,recordedCheck:receipt.check,recordedPaymentDate:item.paymentDate,print_check_number:receipt.check.check_number,printRequest:null}
+  } else await cancelCheckPrint(client,request)
+  if (journal) { delete journal.values[key]; journal.save() }
+  return resolved
+}
+
+export async function cancelUnprintedPayrollReservations(client, rows, journal, week) {
+  for (const item of rows) {
+    const request = item.printRequest
+    if (!request) continue
+    if (!request.reservation) await reserveCheckNumber(client,request)
+    if (request.reservation?.status === 'printing') throw Error('Confirm whether the check printed before closing.')
+    if (request.reservation?.status === 'reserved') await cancelCheckPrint(client,request)
+    if (journal && week) { delete journal.values[requestKey(week,item)]; journal.save() }
+  }
+}
+
+export const payrollPrintNumber = number

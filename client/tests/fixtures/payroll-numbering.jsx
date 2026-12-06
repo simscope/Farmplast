@@ -1,9 +1,13 @@
 // Synthetic data only: no Supabase client, production requests or printer calls.
 import React, { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import { MemoryRouter, Routes, Route } from 'react-router-dom'
+import EmployeeDetailsPage from '../../src/pages/EmployeeDetailsPage'
+import { AuthContext } from '../../src/context/authContextValue'
+import { supabase } from '../../src/lib/supabase'
 import PayrollPrintDocument from '../../src/components/payroll/PayrollPrintDocument'
 import { hydrateSavedPayrollRows } from '../../src/utils/savedPayrollChecks'
-import { savePrintedPayrollRows } from '../../src/utils/payrollPrint'
+import { createPayrollPrintWindow, renderPayrollPrintWindow } from '../../src/utils/payrollPrintWindow'
 import { calculatePaystubDetails, paPayrollCheckFields } from '../../src/utils/payrollTaxSnapshot'
 import { verifiedResidence } from './verifiedResidence.mjs'
 import '../../src/index.css'
@@ -22,27 +26,57 @@ const paDetails = calculatePaystubDetails({ employee:paEmployee, taxProfile:{ pa
 const paRow = { employee:paEmployee, fullName:'New PA Worker', paymentDate:'2026-12-05', checkTotals:paPayrollCheckFields(paDetails) }
 const originalCheck = { id:'saved-check-12761', employee_id:'saved-nj', check_number:12761, pay_period_start:week.startText, pay_period_end:week.endText, status:'printed', voided_at:null, printed_at:'2026-11-28T17:00:00Z', created_at:'2026-11-28T17:00:00Z', regular_hours:40, overtime_hours:10, regular_labor:640, overtime_labor:240, gross_pay:880, employee_tax:160, rent:0, electric:0, water:0, clean:0, transport:0, net_pay:720, tax_snapshot:null }
 const originalPayment = { id:'saved-payment', employee_id:'saved-nj', period_start:week.startText, period_end:week.endText, paid_at:'2026-11-28T17:00:00Z', created_at:'2026-11-28T17:00:00Z', total_labor:880, employee_tax:160, rent:0, electric:0, water:0, clean:0, transport:0, net_pay:720, tax_snapshot:null }
-const hasSaved = ['saved','mixed','mixed-company-pa'].includes(scenario)
-const tables = { payroll_checks:hasSaved ? [structuredClone(originalCheck)] : [], employee_payments:hasSaved ? [structuredClone(originalPayment)] : [], employees:[savedRow.employee,newRow.employee,paEmployee,...companySources.map(row => row.employee)] }
-const activity = { issued:0, confirms:0, calls:[], prints:[], closed:0 }
-let nextNumber = 99000
+const hasSaved = ['saved','mixed','mixed-company-pa','partial'].includes(scenario)
+const stored=sessionStorage.getItem(`synthetic.payroll.${scenario}`)
+const prior=stored ? JSON.parse(stored) : null
+const tables = prior?.tables || { check_print_reservations:[],payroll_checks:hasSaved ? [structuredClone(originalCheck)] : [], employee_payments:hasSaved ? [structuredClone(originalPayment)] : [], employees:[savedRow.employee,newRow.employee,paEmployee,...companySources.map(row => row.employee)] }
+const activity = prior?.activity || { reserved:0,confirmed:0,metadata:0,calls:[],prints:[],closed:0 }
+if(scenario==='actual-card') {
+  tables.employees.forEach(employee=>{employee.active=true})
+  tables.employee_tax_profiles=[];tables.employee_deductions=[]
+  tables.employee_work_logs=[{id:'work-one',employee_id:'new-nj',work_date:'2026-11-23',time_in:'07:00',time_out:'17:00',lunch_hours:0,downtime_hours:0,source:'manual',is_deleted:false}]
+}
+let nextNumber = prior?.nextNumber || 99000
+const free=prior?.free || []
+let update=()=>{}
+function changed() { sessionStorage.setItem(`synthetic.payroll.${scenario}`,JSON.stringify({tables,activity,nextNumber,free})); update() }
 const client = {
-  async rpc(name, payload) {
-    activity.calls.push({ type:'rpc', name, payload:structuredClone(payload) })
-    if (name === 'create_payroll_check') {
-      activity.issued++
-      const row = { id:`new-check-${++nextNumber}`, check_number:scenario === 'missing-number' ? null : nextNumber, status:'draft', voided_at:null, created_at:'2026-12-05T17:00:00Z' }
-      for (const [key,value] of Object.entries(payload)) row[key.slice(2)] = value
-      tables.payroll_checks.push(row)
-      return { data:structuredClone(row), error:null }
-    }
-    if (name === 'mark_payroll_check_printed') {
-      const row = tables.payroll_checks.find(check => check.id === payload.p_check_id)
-      if (!row) throw Error('Synthetic check not found')
-      row.status = 'printed'; row.printed_at = '2026-12-05T17:00:00Z'
-      return { data:structuredClone(row), error:null }
-    }
-    throw Error(`Unexpected synthetic RPC ${name}`)
+  async rpc(name,args) {
+    activity.calls.push({type:'rpc',name,payload:structuredClone(args)})
+    let row=tables.check_print_reservations.find(item=>item.request_id===args.p_request_id)
+    let data,error=null
+    if(name==='reserve_check_number') {
+      if(!row) {
+        row={request_id:args.p_request_id,kind:args.p_kind,check_number:scenario==='missing-number' ? null : free.length ? free.shift() : ++nextNumber,status:'reserved',payload:null,receipt:null,created_at:'2026-12-05T17:00:00Z',created_by:'synthetic-user'}
+        tables.check_print_reservations.push(row);activity.reserved++
+      }
+      data=row
+    } else if(name==='stage_check_print') {
+      if(row.status==='canceled') throw Error('Canceled request')
+      row.status='printing';row.payload ||= structuredClone(args.p_payload);data=row
+      if(scenario==='stage-loss' && activity.calls.filter(call=>call.name===name).length===1) error={message:'Synthetic stage response was lost. No native print happened.'}
+    } else if(name==='confirm_check_printed') {
+      if(row.status==='canceled') throw Error('Canceled request')
+      if(scenario==='partial' && row.payload.employee_id==='company-a' && activity.calls.filter(call=>call.name===name && call.payload.p_request_id===row.request_id).length===1) {
+        changed();return {data:null,error:{message:'Synthetic save interruption on second check. Retry the same result.'}}
+      }
+      if(!row.receipt) {
+        const {display,payments,...value}=row.payload
+        void display
+        const check={id:`check-${row.check_number}`,...structuredClone(value),check_number:row.check_number,status:'printed',printed_at:`${value.pay_date}T17:00:00Z`,created_at:'2026-12-05T17:00:00Z',voided_at:null}
+        const savedPayments=payments.map((payment,index)=>({id:`payment-${row.check_number}-${index}`,...structuredClone(payment),period_start:value.pay_period_start,period_end:value.pay_period_end,paid_at:`${value.pay_date}T17:00:00Z`,created_at:'2026-12-05T17:00:00Z'}))
+        tables.payroll_checks.push(check);tables.employee_payments.push(...savedPayments)
+        row.status='confirmed';row.receipt={kind:'payroll',check,payments:savedPayments};activity.confirmed++;activity.metadata+=payments.length
+      }
+      data=row.receipt
+      if(scenario==='confirm-loss' && activity.calls.filter(call=>call.name===name).length===1) error={message:'Synthetic confirmation response was lost. Retry Printed — save.'}
+    } else if(name==='cancel_check_print') {
+      if(row?.status==='confirmed') throw Error('Already confirmed')
+      if(row && row.status!=='canceled') {row.status='canceled';free.push(row.check_number);free.sort((a,b)=>a-b)}
+      data=row
+    } else throw Error(`Unexpected synthetic RPC ${name}`)
+    changed()
+    return {data:structuredClone(data),error}
   },
   from(table) {
     if (!tables[table]) throw Error(`Unexpected synthetic table ${table}`)
@@ -50,6 +84,7 @@ const client = {
     const predicates = [], sorting = []
     const query = {
       select() { return query },
+      or(){return query},gte(key,value){predicates.push(row=>row[key]>=value);return query},lte(key,value){predicates.push(row=>row[key]<=value);return query},
       eq(key,value) { predicates.push(row => key === 'tax_snapshot' ? JSON.stringify(row[key]) === value : row[key] === value); return query },
       neq(key,value) { predicates.push(row => row[key] !== value); return query },
       in(key,list) { predicates.push(row => list.includes(row[key])); return query },
@@ -78,42 +113,51 @@ const client = {
   },
 }
 
-const report = () => ({ ...structuredClone(activity), checks:structuredClone(tables.payroll_checks), payments:structuredClone(tables.employee_payments) })
-const rawRows = scenario === 'saved' ? [savedRow] : scenario === 'mixed' ? [savedRow,newRow] : scenario === 'company' ? [company] : scenario === 'mixed-company-pa' ? [savedRow,paRow,company] : [newRow]
+if(scenario==='actual-card') {
+  supabase.from=client.from.bind(client);supabase.rpc=client.rpc.bind(client)
+  supabase.auth.getSession=async()=>({data:{session:{user:{id:'synthetic-user'}}},error:null})
+}
+
+const report = () => ({...structuredClone(activity),checks:structuredClone(tables.payroll_checks),payments:structuredClone(tables.employee_payments),reservations:structuredClone(tables.check_print_reservations),free:[...free]})
+const rawRows = scenario==='saved' ? [savedRow] : scenario==='mixed' ? [savedRow,newRow] : scenario==='company' ? [company] : ['mixed-company-pa','partial'].includes(scenario) ? [savedRow,paRow,company] : [newRow]
 
 export default function Fixture() {
-  const [rows,setRows] = useState(null)
-  const [error,setError] = useState('')
-  const [record,setRecord] = useState(report)
-  useEffect(() => {
+  const [rows,setRows]=useState(null)
+  const [error,setError]=useState('')
+  const [record,setRecord]=useState(report)
+  const [epoch,setEpoch]=useState(0)
+  useEffect(()=>{update=()=>setRecord(report());return()=>{update=()=>{}}},[])
+  useEffect(()=>{
     hydrateSavedPayrollRows(client,week,rawRows,tables.employee_payments)
-      .then(value => { setRows(value); setRecord(report()) })
-      .catch(failure => setError(failure.message))
-  },[])
-  const printTarget = {
-    document:document,
-    requestAnimationFrame:requestAnimationFrame.bind(window),
-    print() {
-      activity.prints.push([...document.querySelectorAll('.print-payroll-sheet')].map(sheet => ({
+      .then(value=>{setRows(value);setRecord(report())}).catch(failure=>setError(failure.message))
+  },[epoch])
+  function targetFor(target) {
+    target.print=()=>{
+      activity.prints.push([...target.document.querySelectorAll('.print-payroll-sheet')].map(sheet=>({
         number:sheet.querySelector('.payroll-check-stock')?.children[1]?.textContent.trim(),
-        micr:sheet.querySelector('.payroll-micr')?.textContent.trim(),
-        stock:sheet.querySelector('.payroll-check-stock')?.innerText,
-        stubs:[...sheet.querySelectorAll('.payroll-stub-copy')].map(stub => stub.innerText),
+        micr:sheet.querySelector('.payroll-micr')?.textContent.trim(),stock:sheet.querySelector('.payroll-check-stock')?.innerText,
+        stubs:[...sheet.querySelectorAll('.payroll-stub-copy')].map(stub=>stub.innerText),
       })))
-      setRecord(report())
-    },
-    close() { activity.closed++; setRecord(report()) },
+      changed()
+    }
+    return target
   }
-  async function onConfirm(chosenRows) {
-    activity.confirms++
-    try { await savePrintedPayrollRows(client,week,chosenRows); return chosenRows }
-    finally { setRecord(report()) }
-  }
+  useEffect(()=>{
+    if(scenario!=='actual-card') return
+    const originalOpen=window.open.bind(window)
+    window.open=(...args)=>targetFor(originalOpen(...args))
+    return()=>{window.open=originalOpen}
+  },[])
+  const props={rows,week,defaultPayDate:'2026-12-05',client,getFullName:employee=>employee.first_name,
+    recalculateRow:(row,paymentDate)=>({...row,paymentDate,...(row.grouped_company ? {grouped_items:row.grouped_items.map(source=>({...source,paymentDate}))} : {})}),onSaved:()=>setRecord(report())}
   return <>
     <div className="no-print">ISOLATED NUMBER TEST — no database or printer calls.<output data-testid="number-record">{JSON.stringify(record)}</output></div>
     {error && <p role="alert" data-testid="fixture-error">{error}</p>}
-    {rows && <div data-testid="fixture-ready"><PayrollPrintDocument rows={rows} week={week} defaultPayDate="2026-12-05" getFullName={employee => employee.first_name} printWindow={printTarget}
-      recalculateRow={(row,paymentDate) => ({ ...row,paymentDate,...(row.grouped_company ? { grouped_items:row.grouped_items.map(source => ({ ...source,paymentDate })) } : {}) })} onConfirm={onConfirm} /></div>}
+    {rows && <div data-testid="fixture-ready">
+      {scenario==='actual-card' ? <AuthContext.Provider value={{user:{id:'synthetic-user'},profile:{role:'viewer'},role:'admin'}}><MemoryRouter initialEntries={['/employees/new-nj']}><Routes><Route path='/employees/:id' element={<EmployeeDetailsPage/>}/></Routes></MemoryRouter></AuthContext.Provider> : scenario==='card' ? <button onClick={()=>{const target=targetFor(createPayrollPrintWindow());renderPayrollPrintWindow(target,props)}}>Pay &amp; Print employee card</button>
+        : <PayrollPrintDocument key={epoch} {...props} printWindow={targetFor(window)} onClose={()=>{activity.closed++;changed()}} />}
+      <button className="no-print" onClick={()=>{setRows(null);setEpoch(value=>value+1)}}>Open another preview</button>
+    </div>}
   </>
 }
 

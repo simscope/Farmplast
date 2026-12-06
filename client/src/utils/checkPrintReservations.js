@@ -1,0 +1,213 @@
+import { getPayrollPaymentDate } from './payrollYtd.js'
+
+const reservationFields = 'request_id,kind,check_number,status,payload,receipt,created_by,created_at,staged_at,completed_at'
+const outcomeKey = requestId => `farmplast.check-print-outcome.v1.${requestId}`
+function savedOutcome(requestId) {
+  try {
+    if (typeof localStorage === 'undefined') return null
+    const value = localStorage.getItem(outcomeKey(requestId))
+    return ['printed', 'canceled'].includes(value) ? value : null
+  } catch { return null }
+}
+function recordOutcome(request, outcome) {
+  if (typeof localStorage !== 'undefined') {
+    try {
+      const previous = localStorage.getItem(outcomeKey(request.requestId))
+      if (['printed', 'canceled'].includes(previous) && previous !== outcome) {
+        request.outcome = previous
+        throw Error(`Another window already selected ${previous}. Retry that result for this same check.`)
+      }
+      request.outcome = outcome
+      localStorage.setItem(outcomeKey(request.requestId), outcome)
+    }
+    catch (error) {
+      if (error.message.startsWith('Another window')) throw error
+      request.outcome ||= outcome
+      throw Error('Unable to remember the print result. Keep this window open and retry the same result before closing it.')
+    }
+  } else request.outcome = outcome
+}
+const outcomeLock = (request, work) => typeof navigator !== 'undefined' && navigator.locks?.request
+  ? navigator.locks.request(`farmplast.check-print.${request.requestId}`, work) : work()
+function clearOutcome(request) {
+  try { if (typeof localStorage !== 'undefined') localStorage.removeItem(outcomeKey(request.requestId)) }
+  catch { /* A stale choice is safe: the server still verifies its terminal state. */ }
+}
+const reservationStates = new Set(['reserved', 'printing', 'confirmed', 'canceled'])
+const kinds = new Set(['manual', 'payroll'])
+const object = value => value !== null && typeof value === 'object' && !Array.isArray(value)
+const one = value => Array.isArray(value) ? value.length === 1 ? value[0] : null : value
+const stable = value => Array.isArray(value) ? value.map(stable) : object(value)
+  ? Object.fromEntries(Object.keys(value).sort().map(key => [key, stable(value[key])])) : value
+const same = (left, right) => JSON.stringify(stable(left)) === JSON.stringify(stable(right))
+const checkAmounts = ['regular_hours', 'overtime_hours', 'regular_labor', 'overtime_labor', 'gross_pay', 'employee_tax', 'rent', 'electric', 'water', 'clean', 'transport', 'net_pay']
+const paymentAmounts = ['total_labor', 'employee_tax', 'rent', 'electric', 'water', 'clean', 'transport', 'net_pay']
+const differentAmounts = (row, payload, fields) => fields.some(key => !Object.hasOwn(row, key) || !Number.isFinite(Number(row[key])) || Number(row[key]) !== Number(payload[key] || 0))
+
+function verifyReservation(row, request) {
+  if (!object(row) || row.request_id !== request.requestId || row.kind !== request.kind ||
+    !Number.isSafeInteger(row.check_number) || row.check_number < 1 || !reservationStates.has(row.status) ||
+    (row.payload !== null && row.payload !== undefined && !object(row.payload)) ||
+    (['printing', 'confirmed'].includes(row.status) && !object(row.payload))) {
+    throw Error('The check number reservation could not be verified. Retry the same request before printing.')
+  }
+  if (request.reservation && row.check_number !== request.reservation.check_number) throw Error('The reserved check number changed. Do not print this check.')
+  return row
+}
+
+function verifyReceipt(value, request) {
+  const receipt = one(value), check = receipt?.check
+  if (!object(receipt) || receipt.kind !== request.kind || !object(check) || !check.id ||
+    !Number.isSafeInteger(check.check_number) || check.check_number !== request.reservation?.check_number ||
+    !Array.isArray(receipt.payments)) throw Error('The printed check could not be verified. Retry saving the same check.')
+  const payload = request.payload || request.reservation?.payload
+  if (request.kind === 'manual') {
+    if (check.request_id !== request.requestId || !payload || check.payee !== payload.payee ||
+      check.pay_date !== payload.pay_date || Number(check.amount_cents) !== Number(payload.amount_cents) ||
+      (check.memo || '') !== (payload.memo || '') || receipt.payments.length) throw Error('The saved manual check does not match the printed check. Retry saving the same check.')
+  } else if (payload && (check.employee_id !== payload.employee_id ||
+    check.pay_period_start !== payload.pay_period_start || check.pay_period_end !== payload.pay_period_end ||
+    !['printed', 'paid'].includes(check.status) ||
+    !same(check.tax_snapshot || null, payload.tax_snapshot || null) || getPayrollPaymentDate(check.printed_at) !== payload.pay_date ||
+    differentAmounts(check, payload, checkAmounts))) {
+    throw Error('The saved payroll check does not match the printed check. Retry saving the same check.')
+  }
+  if (request.kind === 'payroll') {
+    const expected = payload?.payments
+    const ids = new Set()
+    if (!Array.isArray(expected) || receipt.payments.length !== expected.length ||
+      new Set(receipt.payments.map(payment => payment?.employee_id)).size !== expected.length ||
+      receipt.payments.some(payment => {
+        const source = expected.find(item => item.employee_id === payment?.employee_id)
+        if (!object(payment) || !payment.id || ids.has(payment.id) || !source) return true
+        ids.add(payment.id)
+        return payment.period_start !== payload.pay_period_start || payment.period_end !== payload.pay_period_end ||
+          getPayrollPaymentDate(payment.paid_at) !== payload.pay_date || !same(payment.tax_snapshot || null, source.tax_snapshot || null) ||
+          differentAmounts(payment, source, paymentAmounts)
+      })) throw Error('The saved payroll payments do not match the printed check. Retry saving the same check.')
+  }
+  return receipt
+}
+
+function remember(request, row) {
+  let receipt = null
+  if (row.status === 'confirmed') receipt = verifyReceipt(row.receipt, { ...request, reservation:row, payload:row.payload })
+  else if (row.receipt) throw Error('An unfinished check unexpectedly contained a saved receipt. Recover the same request before printing.')
+  request.reservation = row
+  if (row.payload) request.payload = row.payload
+  request.receipt = receipt
+  return row
+}
+
+// Calls for one request are serialized. A repeated click shares its pending
+// operation; failures retain the UUID and frozen payload for an exact retry.
+function operation(request, key, work) {
+  if (request.inFlight && request.operation === key) return request.inFlight
+  const previous = request.inFlight
+  const promise = (async () => {
+    if (previous) await previous.catch(() => {})
+    return work()
+  })()
+  request.inFlight = promise
+  request.operation = key
+  return promise.finally(() => {
+    if (request.inFlight === promise) { request.inFlight = null; request.operation = null }
+  })
+}
+
+async function rpc(client, name, args) {
+  const query = client.rpc(name, args)
+  const result = await (query.abortSignal ? query.abortSignal(AbortSignal.timeout(30000)) : query)
+  if (result.error) throw result.error
+  return result.data
+}
+
+export function createCheckPrintRequest(kind, reservation = null, requestId = null) {
+  if (!kinds.has(kind)) throw Error('Unknown check type.')
+  const request = { requestId:reservation?.request_id || requestId || crypto.randomUUID(), kind,
+    reservation:null, payload:null, receipt:null, outcome:null, inFlight:null, operation:null }
+  request.outcome = savedOutcome(request.requestId)
+  if (reservation) remember(request, verifyReservation(reservation, request))
+  return request
+}
+
+export function reserveCheckNumber(client, request) {
+  return operation(request, 'reserve', async () => {
+    if (request.reservation?.status === 'canceled') throw Error('This reservation was canceled. Open a new check to reserve an available number.')
+    if (request.reservation) return request.reservation
+    const row = verifyReservation(one(await rpc(client, 'reserve_check_number', { p_request_id:request.requestId, p_kind:request.kind })), request)
+    remember(request, row)
+    if (row.status === 'canceled') throw Error('This reservation was canceled. Open a new check to reserve an available number.')
+    return row
+  })
+}
+
+export function stageCheckPrint(client, request, payload) {
+  return operation(request, `stage:${JSON.stringify(stable(payload))}`, async () => {
+    if (!object(payload)) throw Error('The check details are required before printing.')
+    if (request.reservation?.status === 'canceled') throw Error('This number reservation was canceled and cannot be printed.')
+    if (request.reservation?.status === 'confirmed') throw Error('This check was already saved. Reprint the saved check instead.')
+    if (request.outcome) throw Error('Resolve the previous print result before printing this check again.')
+    if (request.payload && !same(request.payload, payload)) throw Error('Resolve the previous print result before changing this check.')
+    request.payload ||= structuredClone(payload)
+    const row = verifyReservation(one(await rpc(client, 'stage_check_print', { p_request_id:request.requestId, p_payload:request.payload })), request)
+    if (row.status !== 'printing' || !same(row.payload, request.payload)) throw Error('The prepared check details could not be verified. Recover the same request before printing.')
+    return remember(request, row)
+  })
+}
+
+export function confirmCheckPrinted(client, request) {
+  return operation(request, 'confirm', () => outcomeLock(request, async () => {
+    if (request.outcome === 'canceled') throw Error('Cancellation was already selected. Retry releasing this number.')
+    if (request.reservation?.status === 'canceled') throw Error('This reservation was canceled. Its number cannot be saved by this request.')
+    if (request.receipt) return verifyReceipt(request.receipt, request)
+    if (request.reservation?.status !== 'printing' || !request.payload) throw Error('Recover the prepared check before confirming its printing.')
+    recordOutcome(request, 'printed')
+    const receipt = verifyReceipt(await rpc(client, 'confirm_check_printed', { p_request_id:request.requestId }), request)
+    request.receipt = receipt
+    request.reservation = { ...request.reservation, status:'confirmed', receipt }
+    // Keep the printed choice for stale windows holding this UUID. They must
+    // not replace it with cancellation after the successful response returns.
+    return receipt
+  }))
+}
+
+export function cancelCheckPrint(client, request) {
+  return operation(request, 'cancel', () => outcomeLock(request, async () => {
+    if (request.outcome === 'printed') throw Error('Printing was confirmed. Retry saving this printed check; its number cannot be released.')
+    if (request.reservation?.status === 'confirmed' || request.receipt) throw Error('This printed check was saved. Its number cannot be released; use Void check if needed.')
+    if (request.reservation?.status === 'canceled') return request.reservation
+    recordOutcome(request, 'canceled')
+    const row = verifyReservation(one(await rpc(client, 'cancel_check_print', { p_request_id:request.requestId })), request)
+    if (row.status !== 'canceled') throw Error('The number release could not be verified. Retry canceling the same reservation.')
+    remember(request, row)
+    clearOutcome(request)
+    return row
+  }))
+}
+
+export async function loadPendingCheckPrints(client, { kind } = {}) {
+  if (kind && !kinds.has(kind)) throw Error('Unknown check type.')
+  let actor
+  if (client.auth?.getSession) {
+    const { data, error } = await client.auth.getSession()
+    if (error) throw error
+    actor = data?.session?.user?.id
+    if (!actor) return []
+  }
+  const rows = []
+  for (let offset = 0; ; offset += 500) {
+    let query = client.from('check_print_reservations').select(reservationFields)
+      .in('status', ['reserved', 'printing']).order('created_at', { ascending:true }).range(offset, offset + 499)
+    if (kind) query = query.eq('kind', kind)
+    if (actor) query = query.eq('created_by', actor)
+    const result = await (query.abortSignal ? query.abortSignal(AbortSignal.timeout(30000)) : query)
+    if (result.error) throw result.error
+    for (const row of result.data || []) {
+      const request = createCheckPrintRequest(row.kind, row)
+      if (!['reserved', 'printing'].includes(row.status) || (kind && row.kind !== kind) || (actor && row.created_by !== actor)) throw Error('The unfinished check list could not be verified.')
+      rows.push(request.reservation)
+    }
+    if (!result.data || result.data.length < 500) return rows
+  }
+}

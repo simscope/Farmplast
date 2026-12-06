@@ -1,5 +1,4 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { createRoot } from 'react-dom/client'
 import { Link } from 'react-router-dom'
 import {
   LayoutDashboard,
@@ -54,8 +53,8 @@ import {
   downloadJson,
   getBackupFileName,
 } from '../utils/backupExport'
-import PayrollPrintDocument from '../components/payroll/PayrollPrintDocument'
-import { mapPayrollRowToCheckTotals, savePrintedPayrollRows } from '../utils/payrollPrint'
+import { createPayrollPrintWindow, renderPayrollPrintWindow } from '../utils/payrollPrintWindow'
+import { mapPayrollRowToCheckTotals } from '../utils/payrollPrint'
 import { hydrateSavedPayrollRows } from '../utils/savedPayrollChecks'
 import '../components/payroll/PayrollCheck.css'
 
@@ -1293,74 +1292,11 @@ export default function DashboardPage() {
     )
   }
 
-  function copyPrintStylesToWindow(printDocument) {
-    Array.from(document.querySelectorAll('style, link[rel="stylesheet"]')).forEach((node) => {
-      try {
-        printDocument.head.appendChild(node.cloneNode(true))
-      } catch (err) {
-        console.warn('Could not copy print style node:', err)
-      }
+  function openSelectedChecksPrintWindow(week, payrollRows, printWindow, { recalculateRow, onSaved }) {
+    renderPayrollPrintWindow(printWindow || createPayrollPrintWindow(), {
+      rows:payrollRows,week,defaultPayDate:payrollRows[0]?.paymentDate || getPayrollPaymentDate(new Date()),
+      getFullName,recalculateRow,client:supabase,onSaved,
     })
-
-    const style = printDocument.createElement('style')
-    style.textContent = `
-      @page { size: 215.9mm 279.4mm; margin: 0; }
-      html, body { margin: 0; padding: 0; background: white; color: black; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-      #print-root { background: white; }
-      .dashboard-selected-checks-print { background: white; }
-      .dashboard-selected-check-page { page-break-after: always; break-after: page; }
-      .dashboard-selected-check-page:last-child { page-break-after: auto; break-after: auto; }
-    `
-    printDocument.head.appendChild(style)
-  }
-
-  function createPayrollPrintWindow() {
-    const printWindow = window.open('', '_blank')
-
-    if (!printWindow) {
-      throw new Error('Popup blocked. Allow popups for this site and click Print selected checks again.')
-    }
-
-    printWindow.document.open()
-    printWindow.document.write(`<!doctype html>
-<html>
-<head>
-  <meta charset="utf-8" />
-  <title>Selected payroll checks</title>
-</head>
-<body>
-  <div id="print-root" style="font-family: Arial, sans-serif; padding: 20px;">Preparing payroll checks...</div>
-</body>
-</html>`)
-    printWindow.document.close()
-
-    return printWindow
-  }
-
-  function openSelectedChecksPrintWindow(week, payrollRows, printWindow, { recalculateRow, onConfirm }) {
-    const targetWindow = printWindow || createPayrollPrintWindow()
-
-    copyPrintStylesToWindow(targetWindow.document)
-
-    const rootElement = targetWindow.document.getElementById('print-root')
-    const root = createRoot(rootElement)
-    const payDate = payrollRows[0]?.paymentDate || getPayrollPaymentDate(new Date())
-
-    root.render(
-      <PayrollPrintDocument
-        rows={payrollRows}
-        week={week}
-        defaultPayDate={payDate}
-        getFullName={getFullName}
-        printWindow={targetWindow}
-        recalculateRow={recalculateRow}
-        onConfirm={onConfirm}
-      />
-    )
-
-    setTimeout(() => {
-      targetWindow.focus()
-    }, 150)
   }
 
   function openPayrollDraftWindow(week, logs, deductionsRows, priorPayments, companyLookup, printRows, printWindow) {
@@ -1379,11 +1315,9 @@ export default function DashboardPage() {
         ))
         return mergeCompanyPayrollRows(recalculated, companyLookup)[0]
       },
-      async onConfirm(chosenRows) {
-        await savePrintedPayrollRows(supabase, week, chosenRows)
-        // A failed dashboard refresh must never re-issue saved checks.
-        loadEmployees().catch((err) => console.warn('Could not refresh employees after printing:', err))
-        return chosenRows
+      async onSaved() {
+        await loadEmployees()
+
       },
     })
   }
