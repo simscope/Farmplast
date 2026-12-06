@@ -32,7 +32,7 @@ async function reprint(expectedStocks) {
  const value=await record()
  assert.equal(value.prints[0].length,expectedStocks)
  value.prints[0].forEach(stock=>{assert.equal(stock.number,'12761');assert.ok(stock.micr.startsWith('C012761C '))})
- assert.ok(value.calls.every(call=>call.name==='get_printed_check_details'||call.table==='manual_checks'),'Viewing/reprinting must never reserve, stage or save')
+ assert.ok(value.calls.every(call=>['get_printed_check_details','get_archived_check_reconstruction'].includes(call.name)||call.table==='manual_checks'),'Viewing/reprinting must never reserve, stage or save')
  await popup.close()
  return value
 }
@@ -52,16 +52,42 @@ try {
  for(const stock of await stocks().all()) {assert.match(await stock.innerText(),/Original Vendor/);assert.match(await stock.innerText(),/123/);assert.match(await stock.innerText(),/45\/100/)}
  const manual=await reprint(3);assert.equal(manual.calls.filter(call=>call.table==='manual_checks').length,1)
  stories.push('Saved manual check renders and reprints three original copies after its independent fresh VOID read')
- for(const scenario of ['legacy','draft','pending','void','manual-void']) {
+ for(const scenario of ['legacy','legacy-modified','snapshot-pa','draft','pending','void','manual-void']) {
   await open(scenario)
   assert.equal(await page.getByRole('button',{name:'Reprint check',exact:true}).count(),0)
-  if(scenario==='legacy') {await page.getByText(/The detailed pay stub is unavailable for this older check/).waitFor();assert.equal(await page.getByText('Saved original tax',{exact:true}).count(),0)}
+  if(['legacy','legacy-modified','snapshot-pa'].includes(scenario)) {
+   const restored=page.getByLabel('Restored check details',{exact:true});await restored.waitFor()
+   const time=page.locator('[data-archive-section="time"]'),taxes=page.locator('[data-archive-section="taxes"]')
+   assert.equal(await time.count(),2);assert.equal(await taxes.count(),2)
+   assert.equal(await time.first().locator('tbody tr').count(),8,'Seven weekly dates plus original saved TOTAL must remain visible')
+   assert.match(await time.first().locator('tbody tr').last().innerText(),/40\.00/)
+   if(scenario==='legacy') {
+    assert.match(await restored.innerText(),/Time report: reconstructed from saved time entries/)
+    assert.match(await restored.innerText(),/YTD: reconstructed from saved payment history/)
+    assert.equal(await time.first().getAttribute('data-provenance'),'reconstructed')
+    assert.equal(await taxes.first().getAttribute('data-provenance'),'recorded-total')
+    assert.match(await taxes.first().innerText(),/Employee tax as paid/);assert.doesNotMatch(await taxes.first().innerText(),/Saved original tax/)
+    const knownHours=await time.first().locator('tbody tr td:last-child').allTextContents()
+    assert.deepEqual(knownHours.slice(0,7),['8.00','8.00','8.00','8.00','8.00','—','—'])
+    assert.match(await page.locator('.payroll-stub-copy').first().innerText(),/\$1,150/)
+    assert.ok((await record()).calls.some(call=>call.name==='get_archived_check_reconstruction'))
+   } else if(scenario==='legacy-modified') {
+    assert.equal(await time.first().getAttribute('data-provenance'),'unavailable')
+    assert.deepEqual((await time.first().locator('tbody tr td:last-child').allTextContents()).slice(0,7),Array(7).fill('—'))
+   } else {
+    assert.equal(await time.first().getAttribute('data-provenance'),'snapshot');assert.equal(await taxes.first().getAttribute('data-provenance'),'snapshot')
+    assert.match(await taxes.first().innerText(),/Original saved Federal/);assert.match(await taxes.first().innerText(),/Original saved FICA/)
+   }
+   const geometry=await page.locator('.payroll-stub-copy').evaluateAll(nodes=>nodes.map(node=>{const parent=node.closest('.print-payroll-sheet').getBoundingClientRect(),rect=node.getBoundingClientRect();return (rect.top-parent.top)*25.4/96}))
+   assert.ok(Math.abs(geometry[0]-90.9)<0.02);assert.ok(Math.abs(geometry[1]-184.361)<0.02)
+  }
   if(scenario==='pending') assert.equal(await page.getByLabel('PRINT RESULT PENDING check preview',{exact:true}).count(),1)
   if(scenario.includes('void')) assert.equal(await page.getByLabel('VOID check preview',{exact:true}).count(),scenario==='manual-void' ? 3 : 1)
   await page.emulateMedia({media:'print'});assert.equal(await page.locator('.archived-check-preview').isVisible(),false);await page.emulateMedia({media:'screen'})
   assert.equal((await record()).prints.length,0)
  }
- stories.push('Legacy payroll, drafts, pending and VOID stay read-only; missing historical tax/time/YTD is explicit and VOID covers the original check copies')
+ stories.push('Legacy payroll restores a seven-date time report, recorded tax total and ledger YTD; edited logs remain unknown, PA snapshots restore saved tax lines, and fixed stub anchors preserve the paper layout without any writes')
+ stories.push('Drafts, pending and VOID stay read-only and VOID covers the original check copies')
  await open('manual-void-race')
  const racePopup=page.waitForEvent('popup')
  await page.getByRole('button',{name:'Reprint check',exact:true}).click();await racePopup

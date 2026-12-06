@@ -77,6 +77,14 @@ await context.route('**/*',async route=>{
     return respond({rows:rows.slice(offset,offset+(args.p_limit||25)),count})
   }
   if(resource==='get_printed_check_details')return respond(state.details.get(args.p_archive_id)||null)
+  if(resource==='get_archived_check_reconstruction'){
+    const entry=[...state.details.values()].find(item=>item.check?.id===args.p_check_id&&item.row.kind==='payroll')
+    if(!entry)return respond({message:'Synthetic payroll check not found'},404)
+    const original=entry.check,weekStart=original.pay_period_start
+    const work_logs=Array.from({length:5},(_,index)=>{const date=new Date(`${weekStart}T12:00:00Z`);date.setUTCDate(date.getUTCDate()+index);return {id:`archive-day-${index}`,employee_id:original.employee_id,work_date:date.toISOString().slice(0,10),time_in:'08:00:00',time_out:'17:00:00',lunch_hours:1,downtime_hours:0,reg_hours:8,created_at:'2026-11-30T12:00:00Z',updated_at:'2026-11-30T12:00:00Z',is_deleted:false}})
+    const paid={id:'synthetic-legacy-payment',employee_id:original.employee_id,period_start:original.pay_period_start,period_end:original.pay_period_end,total_labor:original.gross_pay,employee_tax:original.employee_tax,net_pay:original.net_pay,rent:original.rent,electric:original.electric,water:original.water,clean:original.clean,transport:original.transport,paid_at:`${entry.row.pay_date}T17:00:00Z`,created_at:original.created_at}
+    return respond({check_id:original.id,employee_id:original.employee_id,period_start:original.pay_period_start,period_end:original.pay_period_end,as_of:original.created_at,pay_date:entry.row.pay_date,check:original,work_logs,payments:[paid],checks:[original],employee:{id:employeeId,first_name:employee.first_name,last_name:employee.last_name,employee_number:1},original_snapshot:false})
+  }
   if(resource==='confirm_archived_check_printed'){
     const entry=[...state.details.values()].find(value=>value.reservation?.request_id===args.p_request_id)
     if(!entry)return respond({message:'Pending check not found'},404)
@@ -160,6 +168,9 @@ try{
   await page.locator('[data-archived-check-dialog] .payroll-check-stock').getByText('12761',{exact:true}).waitFor()
   assert.match(await page.locator('[data-archived-check-dialog]').innerText(),/\$700\.00/)
   assert.equal(await page.locator('[data-archived-check-dialog] .payroll-micr').textContent(),'C012761C A031201360A 4431871254C')
+  await page.getByLabel('Restored check details',{exact:true}).getByText('Time report: reconstructed from saved time entries.',{exact:true}).waitFor()
+  assert.equal(await page.locator('[data-archived-check-dialog] [data-archive-section="time"]').first().getAttribute('data-provenance'),'reconstructed')
+  assert.ok(state.calls.some(call=>call.resource==='get_archived_check_reconstruction'),'Real Dashboard details must load historical read-only context')
   await closeDetails()
   assert.equal(await search().inputValue(),'#012761','Back from preview preserves archive search')
   await searchFor('Old archive recipient',5000)

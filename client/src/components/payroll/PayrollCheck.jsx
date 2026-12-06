@@ -30,6 +30,12 @@ const tdBold = {
   lineHeight: 1.05,
 }
 
+// Measured from the unchanged full hourly template (seven dates/seven taxes).
+// Archive copies keep these anchors even when original section data is absent.
+const archiveStubHeight = '70.466mm'
+const archiveEmployeeTop = '2mm'
+const archiveEmployerTop = '95.461mm'
+
 function formatDate(value) {
   if (!value) return '—'
 
@@ -85,7 +91,7 @@ function addDays(dateStr, days) {
   return `${year}-${month}-${day}`
 }
 
-function buildWeeklyRows(totals, periodStart) {
+function buildWeeklyRows(totals, periodStart, archiveLayout = false) {
   const rowsFromTotals = Array.isArray(totals?.filteredForView)
     ? totals.filteredForView
     : Array.isArray(totals?.weeklyRows)
@@ -111,6 +117,20 @@ function buildWeeklyRows(totals, periodStart) {
   for (let i = 0; i < 7; i += 1) {
     const dateStr = addDays(periodStart, i)
     const sourceRow = byDate[dateStr] || {}
+
+    if (archiveLayout) {
+      const known = value => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value)) ? Number(value) : null
+      result.push({
+        ...sourceRow,
+        work_date:dateStr,
+        time_in:sourceRow.time_in ?? null,
+        time_out:sourceRow.time_out ?? null,
+        lunch_hours:known(sourceRow.lunch_hours),
+        downtime_hours:known(sourceRow.downtime_hours),
+        reg_hours:sourceRow.hoursUnavailable ? null : known(sourceRow.reg_hours),
+      })
+      continue
+    }
 
     result.push({
       work_date: dateStr,
@@ -154,22 +174,45 @@ function getPayeeName(employee, fullName) {
   return fullName || [employee?.first_name, employee?.last_name].filter(Boolean).join(' ') || '—'
 }
 
-function WeeklyTimeReport({ totals, periodStart }) {
-  if (totals?.taxMeta?.historicalTimeRecordsUnavailable) {
+function archivePayeeFontSize(payee) {
+  const maximumPt = 5.1 * 72 / 25.4
+  const context = typeof document === 'undefined' ? null : document.createElement('canvas').getContext('2d')
+  if (context) context.font = `500 ${maximumPt}pt Arial`
+  const measured = context ? context.measureText(payee).width : String(payee).length * maximumPt * 0.8
+  const available = 112 * 96 / 25.4
+  return measured <= available ? '5.1mm' : `${maximumPt * available / Math.max(1, measured)}pt`
+}
+
+const sectionSource = section => section?.source || section?.status
+const knownNumber = value => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value))
+const archiveNumber = value => knownNumber(value) ? Number(value).toFixed(2) : '—'
+const provenanceLabels = { snapshot:'Original', reconstructed:'Restored', unavailable:'Unavailable', 'recorded-total':'Recorded total', 'ledger-reconstruction':'Restored' }
+
+function SectionTitle({ children, archiveLayout, section }) {
+  return <div style={{ marginBottom:'2px', fontSize:'11px', fontWeight:800, lineHeight:1.05, ...(archiveLayout ? { display:'flex', justifyContent:'space-between', gap:'4px' } : {}) }}>
+    <span>{children}</span>
+    {archiveLayout && sectionSource(section) && <span title={section?.reason || ''} style={{ fontSize:'8px', fontWeight:400, whiteSpace:'nowrap', alignSelf:'center' }}>{provenanceLabels[sectionSource(section)] || sectionSource(section)}</span>}
+  </div>
+}
+
+function WeeklyTimeReport({ totals, periodStart, archiveLayout = false }) {
+  if (!archiveLayout && totals?.taxMeta?.historicalTimeRecordsUnavailable) {
     return <p style={{ fontSize: '9px' }}>Original time details were not saved with this payment.</p>
   }
-  const weeklyRows = buildWeeklyRows(totals, periodStart)
-  const showLunch = weeklyRows.some((row) => Number(row.lunch_hours || 0) > 0)
-  const showDowntime = weeklyRows.some((row) => Number(row.downtime_hours || 0) > 0)
-  const totalReg = weeklyRows.reduce((sum, row) => sum + Number(row.reg_hours || 0), 0)
+  const weeklyRows = buildWeeklyRows(totals, periodStart, archiveLayout)
+  const showLunch = archiveLayout || weeklyRows.some((row) => Number(row.lunch_hours || 0) > 0)
+  const showDowntime = archiveLayout || weeklyRows.some((row) => Number(row.downtime_hours || 0) > 0)
+  const allDailyHoursKnown = weeklyRows.every(row => knownNumber(row.reg_hours))
+  const savedHoursKnown = knownNumber(totals?.mainHours) && knownNumber(totals?.overtimeHours)
+  const totalReg = archiveLayout && !allDailyHoursKnown
+    ? savedHoursKnown ? Number(totals.mainHours) + Number(totals.overtimeHours) : null
+    : weeklyRows.reduce((sum, row) => sum + Number(row.reg_hours || 0), 0)
 
   if (!weeklyRows.length) return null
 
   return (
-    <div>
-      <div style={{ marginBottom: '2px', fontSize: '11px', fontWeight: 800, lineHeight: 1.05 }}>
-        WEEKLY TIME REPORT
-      </div>
+    <div data-archive-section={archiveLayout ? 'time' : undefined} data-provenance={archiveLayout ? sectionSource(totals?.archiveRestoration?.time) : undefined}>
+      <SectionTitle archiveLayout={archiveLayout} section={totals?.archiveRestoration?.time}>WEEKLY TIME REPORT</SectionTitle>
 
       <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '9px', lineHeight: 1.02 }}>
         <colgroup>
@@ -198,12 +241,12 @@ function WeeklyTimeReport({ totals, periodStart }) {
             <tr key={row.work_date}>
               <td style={td}>{formatDate(row.work_date)}</td>
               <td style={td}>{getDayShort(row.work_date)}</td>
-              <td style={td}>{formatTime(row.time_in)}</td>
-              <td style={td}>{formatTime(row.time_out)}</td>
+              <td style={td}>{archiveLayout ? formatTime(row.time_in) || '—' : formatTime(row.time_in)}</td>
+              <td style={td}>{archiveLayout ? formatTime(row.time_out) || '—' : formatTime(row.time_out)}</td>
 
               {showLunch ? (
                 <td style={td}>
-                  {Number(row.lunch_hours || 0) > 0
+                  {archiveLayout ? archiveNumber(row.lunch_hours) : Number(row.lunch_hours || 0) > 0
                     ? Number(row.lunch_hours || 0).toFixed(2)
                     : ''}
                 </td>
@@ -211,14 +254,14 @@ function WeeklyTimeReport({ totals, periodStart }) {
 
               {showDowntime ? (
                 <td style={td}>
-                  {Number(row.downtime_hours || 0) > 0
+                  {archiveLayout ? archiveNumber(row.downtime_hours) : Number(row.downtime_hours || 0) > 0
                     ? Number(row.downtime_hours || 0).toFixed(2)
                     : ''}
                 </td>
               ) : null}
 
               <td style={td}>
-                {Number(row.reg_hours || 0) > 0 ? Number(row.reg_hours || 0).toFixed(2) : ''}
+                {archiveLayout ? archiveNumber(row.reg_hours) : Number(row.reg_hours || 0) > 0 ? Number(row.reg_hours || 0).toFixed(2) : ''}
               </td>
             </tr>
           ))}
@@ -230,7 +273,7 @@ function WeeklyTimeReport({ totals, periodStart }) {
             <td style={tdBold}></td>
             {showLunch ? <td style={tdBold}></td> : null}
             {showDowntime ? <td style={tdBold}></td> : null}
-            <td style={tdBold}>{totalReg.toFixed(2)}</td>
+            <td style={tdBold}>{archiveLayout ? archiveNumber(totalReg) : totalReg.toFixed(2)}</td>
           </tr>
         </tbody>
       </table>
@@ -238,18 +281,22 @@ function WeeklyTimeReport({ totals, periodStart }) {
   )
 }
 
-function EmployeeTaxBreakdown({ totals }) {
+function EmployeeTaxBreakdown({ totals, archiveLayout = false }) {
   const employeeTaxes = Array.isArray(totals?.employeeTaxes)
-    ? totals.employeeTaxes.filter((tax) => Number(tax?.amount || 0) !== 0)
+    ? totals.employeeTaxes.filter((tax) => archiveLayout ? knownNumber(tax?.amount) : Number(tax?.amount || 0) !== 0)
     : []
+  if (archiveLayout && !employeeTaxes.length && knownNumber(totals?.employeeTaxNum)) {
+    employeeTaxes.push({ key:'recordedEmployeeTaxes', label:'Employee tax as paid', amount:Number(totals.employeeTaxNum) })
+  }
+  const visibleTaxes = archiveLayout
+    ? [...employeeTaxes, ...Array.from({ length:Math.max(0, 7 - employeeTaxes.length) }, (_, index) => ({ key:`unavailable-${index}`, unavailable:true }))]
+    : employeeTaxes
 
-  if (!employeeTaxes.length) return null
+  if (!archiveLayout && !employeeTaxes.length) return null
 
   return (
-    <div>
-      <div style={{ marginBottom: '2px', fontSize: '11px', fontWeight: 800, lineHeight: 1.05 }}>
-        EMPLOYEE TAXES
-      </div>
+    <div data-archive-section={archiveLayout ? 'taxes' : undefined} data-provenance={archiveLayout ? sectionSource(totals?.archiveRestoration?.taxes) : undefined}>
+      <SectionTitle archiveLayout={archiveLayout} section={totals?.archiveRestoration?.taxes}>EMPLOYEE TAXES</SectionTitle>
 
       <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '9px', lineHeight: 1.02 }}>
         <thead>
@@ -260,11 +307,11 @@ function EmployeeTaxBreakdown({ totals }) {
         </thead>
 
         <tbody>
-          {employeeTaxes.map((tax) => (
+          {visibleTaxes.map((tax) => (
             <tr key={tax.key || tax.label}>
-              <td style={td}>{taxLineLabel(tax)}</td>
+              <td style={td}>{tax.unavailable ? '—' : taxLineLabel(tax)}</td>
               <td style={{ ...td, textAlign: 'right', whiteSpace: 'nowrap' }}>
-                {stubMoneyCents(tax.amount)}
+                {tax.unavailable ? '—' : stubMoneyCents(tax.amount)}
               </td>
             </tr>
           ))}
@@ -272,7 +319,7 @@ function EmployeeTaxBreakdown({ totals }) {
           <tr>
             <td style={tdBold}>TOTAL EMPLOYEE TAXES</td>
             <td style={{ ...tdBold, textAlign: 'right', whiteSpace: 'nowrap' }}>
-              {stubMoneyCents(
+              {archiveLayout && !knownNumber(totals?.employeeTaxNum) ? '—' : stubMoneyCents(archiveLayout ? totals.employeeTaxNum :
                 employeeTaxes.reduce((sum, tax) => sum + Number(tax.amount || 0), 0)
               )}
             </td>
@@ -293,8 +340,11 @@ function PayrollStubCopy({
   checkNumber,
   payDate,
   checkAmount,
+  archiveLayout = false,
 }) {
-  const formatStubMoney = totals?.taxMeta?.jurisdiction === 'PA' ? stubMoneyCents : stubMoney
+  const baseMoney = totals?.taxMeta?.jurisdiction === 'PA' ? stubMoneyCents : stubMoney
+  const formatStubMoney = value => !archiveLayout ? baseMoney(value) : !knownNumber(value) ? '—'
+    : totals?.taxMeta?.jurisdiction === 'PA' || !Number.isInteger(Number(value)) ? stubMoneyCents(value) : stubMoney(value)
   const payeeName = getPayeeName(employee, fullName)
   const displayTotals = {
     ...(totals || {}),
@@ -313,10 +363,14 @@ function PayrollStubCopy({
     { label: 'Clean', value: displayTotals?.cleanNum, ytdValue: displayTotals?.ytdClean },
     { label: 'Transport', value: displayTotals?.transportNum, ytdValue: displayTotals?.ytdTransport },
   ].filter((row) => Number(row.value || 0) !== 0)
+  const dense = archiveLayout && (deductionRows.length > 3 || payeeName.length > 65)
+  const ytdSection = totals?.archiveRestoration?.ytd
+  const ytdUnavailable = archiveLayout && sectionSource(ytdSection) === 'unavailable'
 
   return (
     <div
       className="payroll-stub-copy"
+      data-archive-stub={archiveLayout || undefined}
       style={{
         border: '1px solid #222',
         padding: '5px 8px',
@@ -328,6 +382,7 @@ function PayrollStubCopy({
         background: 'white',
         boxSizing: 'border-box',
         pageBreakInside: 'avoid',
+        ...(archiveLayout ? { minHeight:archiveStubHeight } : {}),
       }}
     >
       <div
@@ -344,7 +399,7 @@ function PayrollStubCopy({
           {title}
         </div>
 
-        <div style={{ textAlign: 'right', fontSize: '11px', lineHeight: 1.35 }}>
+        <div style={{ textAlign: 'right', fontSize:dense ? '9.5px' : '11px', lineHeight: 1.35 }}>
           <div>
             <strong>Check #:</strong> {checkNumberTop}
           </div>
@@ -360,7 +415,7 @@ function PayrollStubCopy({
           gridTemplateColumns: '1fr 1fr',
           gap: '2px 20px',
           marginBottom: '4px',
-          fontSize: '11px',
+          fontSize:dense ? '9.5px' : '11px',
           lineHeight: 1.05,
         }}
       >
@@ -382,7 +437,7 @@ function PayrollStubCopy({
       </div>
 
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '6px' }}>
-        <table style={stubTableStyle}>
+        <table style={{ ...stubTableStyle, ...(dense ? { fontSize:'9.5px' } : {}) }}>
           <thead>
             <tr>
               <th style={th}>EARNINGS</th>
@@ -393,16 +448,16 @@ function PayrollStubCopy({
 
           <tbody>
             <tr>
-              <td style={td}>{displayTotals?.taxMeta?.historicalBreakdownUnavailable ? 'Recorded Earnings' : 'Regular Pay'}</td>
-              <td style={td}>{displayTotals?.taxMeta?.historicalBreakdownUnavailable ? '—' : Number(displayTotals?.mainHours || 0).toFixed(2)}</td>
-              <td style={td}>{formatStubMoney(displayTotals?.mainLabor)}</td>
+              <td style={td}>{!archiveLayout && displayTotals?.taxMeta?.historicalBreakdownUnavailable ? 'Recorded Earnings' : 'Regular Pay'}</td>
+              <td style={td}>{archiveLayout ? archiveNumber(displayTotals?.mainHours) : displayTotals?.taxMeta?.historicalBreakdownUnavailable ? '—' : Number(displayTotals?.mainHours || 0).toFixed(2)}</td>
+              <td style={td}>{archiveLayout && displayTotals?.taxMeta?.historicalBreakdownUnavailable ? '—' : formatStubMoney(displayTotals?.mainLabor)}</td>
             </tr>
 
-            {Number(displayTotals?.overtimeHours || 0) > 0 || Number(displayTotals?.overtimeLabor || 0) > 0 ? (
+            {archiveLayout || Number(displayTotals?.overtimeHours || 0) > 0 || Number(displayTotals?.overtimeLabor || 0) > 0 ? (
               <tr>
                 <td style={td}>Overtime Pay</td>
-                <td style={td}>{Number(displayTotals?.overtimeHours || 0).toFixed(2)}</td>
-                <td style={td}>{formatStubMoney(displayTotals?.overtimeLabor)}</td>
+                <td style={td}>{archiveLayout ? archiveNumber(displayTotals?.overtimeHours) : Number(displayTotals?.overtimeHours || 0).toFixed(2)}</td>
+                <td style={td}>{archiveLayout && displayTotals?.taxMeta?.historicalBreakdownUnavailable ? '—' : formatStubMoney(displayTotals?.overtimeLabor)}</td>
               </tr>
             ) : null}
 
@@ -414,12 +469,12 @@ function PayrollStubCopy({
           </tbody>
         </table>
 
-        <table style={stubTableStyle}>
+        <table style={{ ...stubTableStyle, ...(dense ? { fontSize:'9.5px' } : {}) }}>
           <thead>
             <tr>
               <th style={th}>DEDUCTIONS</th>
               <th style={th}>AMOUNT</th>
-              <th style={th}>YEAR TO DATE</th>
+              <th style={th} data-provenance={archiveLayout ? sectionSource(ytdSection) : undefined} title={archiveLayout ? ytdSection?.reason || '' : undefined}>YEAR TO DATE{archiveLayout && sectionSource(ytdSection) && <span style={{ fontSize:'7.5px', fontWeight:400 }}> · {provenanceLabels[sectionSource(ytdSection)] || sectionSource(ytdSection)}</span>}</th>
             </tr>
           </thead>
 
@@ -429,7 +484,7 @@ function PayrollStubCopy({
                 <td style={td}>{row.label}</td>
                 <td style={td}>{formatStubMoney(row.value)}</td>
                 <td style={td}>
-                  {row.ytdValue === undefined
+                  {archiveLayout && (ytdUnavailable || !knownNumber(row.ytdValue)) ? '—' : row.ytdValue === undefined
                     ? ''
                     : row.label === 'Employee Tax'
                       ? stubMoneyCents(row.ytdValue)
@@ -442,7 +497,7 @@ function PayrollStubCopy({
               <td style={tdBold}>Net Pay</td>
               <td style={tdBold}>{formatStubMoney(displayTotals?.netPay)}</td>
               <td style={tdBold}>
-                {displayTotals?.ytdNetPay === undefined ? '' : formatStubMoney(displayTotals.ytdNetPay)}
+                {archiveLayout && (ytdUnavailable || !knownNumber(displayTotals?.ytdNetPay)) ? '—' : displayTotals?.ytdNetPay === undefined ? '' : formatStubMoney(displayTotals.ytdNetPay)}
               </td>
             </tr>
           </tbody>
@@ -452,7 +507,7 @@ function PayrollStubCopy({
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: Array.isArray(displayTotals?.employeeTaxes) && displayTotals.employeeTaxes.length
+          gridTemplateColumns: archiveLayout || Array.isArray(displayTotals?.employeeTaxes) && displayTotals.employeeTaxes.length
             ? '0.98fr 1.02fr'
             : '1fr',
           gap: '6px',
@@ -460,8 +515,8 @@ function PayrollStubCopy({
           alignItems: 'start',
         }}
       >
-        <WeeklyTimeReport totals={displayTotals} periodStart={periodStart} />
-        <EmployeeTaxBreakdown totals={displayTotals} />
+        <WeeklyTimeReport totals={displayTotals} periodStart={periodStart} archiveLayout={archiveLayout}/>
+        <EmployeeTaxBreakdown totals={displayTotals} archiveLayout={archiveLayout}/>
       </div>
     </div>
   )
@@ -478,14 +533,21 @@ export default function PayrollCheck({
   checkAmount,
   manualFields,
   preloadedMicrFont = false,
+  archiveLayout = false,
   companyName = 'FARMPLAST LLC',
   companyAddress1 = '125 EAST HALSEY ROAD',
   companyAddress2 = 'PARSIPPANY, NJ 07054',
   showEmployeeCopy = true,
   showEmployerCopy = true,
 }) {
+  const employeeCopy = <PayrollStubCopy
+    title="FARMPLAST LLC. EMPLOYEE COPY" employee={employee} fullName={fullName}
+    periodStart={periodStart} periodEnd={periodEnd} totals={totals} checkNumber={checkNumber}
+    payDate={payDate} checkAmount={checkAmount} archiveLayout={archiveLayout}
+  />
   return (
-    <div className="print-payroll-sheet payroll-check-page bg-white">
+    <div className="print-payroll-sheet payroll-check-page bg-white" data-archive-layout={archiveLayout && manualFields == null || undefined}
+      style={archiveLayout ? { '--archive-payee-font-size':archivePayeeFontSize(getPayeeName(employee, fullName)) } : undefined}>
       <style>{`
         ${preloadedMicrFont ? '' : `@font-face {
           font-family: 'MICR E13B';
@@ -499,6 +561,11 @@ export default function PayrollCheck({
           font-family: 'MICR E13B', 'Courier New', monospace !important;
           letter-spacing: 0.35mm;
           white-space: nowrap;
+        }
+
+        .print-payroll-sheet[data-archive-layout] > .print-modal-sheet > .payroll-check-stock > div:nth-child(4) {
+          max-width: 112mm !important;
+          font-size: var(--archive-payee-font-size) !important;
         }
 
         .print-payroll-sheet {
@@ -608,25 +675,13 @@ export default function PayrollCheck({
         />
       </div>)}
 
-      {manualFields == null && <div className="print-report-sheet">
+      {manualFields == null && <div className="print-report-sheet" style={archiveLayout ? { position:'relative', height:'190.5mm' } : undefined}>
         {showEmployeeCopy ? (
-          <>
-            <PayrollStubCopy
-              title="FARMPLAST LLC. EMPLOYEE COPY"
-              employee={employee}
-              fullName={fullName}
-              periodStart={periodStart}
-              periodEnd={periodEnd}
-              totals={totals}
-              checkNumber={checkNumber}
-              payDate={payDate}
-              checkAmount={checkAmount}
-            />
-          </>
+          archiveLayout ? <div style={{ position:'absolute', top:archiveEmployeeTop, left:'4mm', right:'4mm' }}>{employeeCopy}</div> : employeeCopy
         ) : null}
 
         {showEmployerCopy ? (
-  <div style={{ marginTop: '23mm' }}>
+  <div style={archiveLayout ? { position:'absolute', top:archiveEmployerTop, left:'4mm', right:'4mm' } : { marginTop:'23mm' }}>
     <PayrollStubCopy
       title="FARMPLAST LLC. EMPLOYER COPY"
       employee={employee}
@@ -637,6 +692,7 @@ export default function PayrollCheck({
       checkNumber={checkNumber}
       payDate={payDate}
       checkAmount={checkAmount}
+      archiveLayout={archiveLayout}
     />
   </div>
 ) : null}

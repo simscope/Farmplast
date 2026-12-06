@@ -5,6 +5,7 @@ import { Printer, X } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { archivedCheckView } from '../../utils/archivedCheckDetails'
 import { loadPrintedCheckDetails } from '../../utils/printedCheckArchive'
+import { loadArchivedPayrollRestoration } from '../../utils/restoreArchivedPayroll'
 import { loadManualCheck, isManualCheckVoid } from '../../utils/manualCheckPersistence'
 import PayrollCheck from './PayrollCheck'
 import CompanyPayrollCheck from './CompanyPayrollCheck'
@@ -19,7 +20,7 @@ export function ArchivedCheckPreview({ view, preloadedMicrFont = false }) {
   return <div className="archived-check-preview" style={{position:'relative', width:'215.9mm', height:'279.4mm', background:'white', color:'black', overflow:'hidden'}}>
     {view.grouped
       ? <CompanyPayrollCheck {...view.bankProps} preloadedMicrFont={preloadedMicrFont}/>
-      : <PayrollCheck {...view.bankProps} preloadedMicrFont={preloadedMicrFont}/>}
+      : <PayrollCheck {...view.bankProps} archiveLayout={view.archiveLayout} preloadedMicrFont={preloadedMicrFont}/>}
     {label && (view.kind === 'manual' ? [0, 1, 2] : [0]).map(copy => <div key={copy} aria-label={`${label} check preview`} style={{position:'absolute', top:`${copy * 88.9}mm`, left:0, right:0, height:view.kind === 'manual' ? '88.9mm' : '279.4mm', display:'flex', alignItems:'center', justifyContent:'center', pointerEvents:'none'}}>
       <span style={{transform:'rotate(-18deg)', border:`6px solid ${view.voided ? '#b91c1c' : '#64748b'}`, color:view.voided ? '#b91c1c' : '#64748b', opacity:0.65, fontSize:view.pending ? '35px' : '70px', fontWeight:900, padding:'8px 22px', letterSpacing:'3px'}}>{label}</span>
     </div>)}
@@ -46,7 +47,14 @@ export default function ArchivedCheckDetails({ check, onClose, client = supabase
     const controller = new AbortController()
     let active = true
     setLoading(true); setError(''); setView(null)
-    loadPrintedCheckDetails(client, archiveId, {signal:controller.signal}).then(detail => {
+    loadPrintedCheckDetails(client, archiveId, {signal:controller.signal}).then(async detail => {
+      if (detail.row.kind === 'payroll' && detail.check && !detail.reservation?.payload?.display?.row) {
+        try { detail.restoration = await loadArchivedPayrollRestoration(client, detail.check.id, {signal:controller.signal}) }
+        catch {
+          if (controller.signal.aborted) return
+          detail.restorationError = 'Historical details could not be loaded. Stored check amounts are shown.'
+        }
+      }
       if (active) setView(archivedCheckView(detail))
     }).catch(failure => { if (active) setError(failure.message || 'Unable to open this archived check.') })
       .finally(() => { if (active) setLoading(false) })
@@ -136,7 +144,14 @@ export default function ArchivedCheckDetails({ check, onClose, client = supabase
           </dl>
           {view.pending && <p className="border-b border-amber-600/40 bg-amber-950/30 px-4 py-3 text-sm text-amber-100">The print result needs confirmation. Return to the check list to confirm printing and save the check. Its number and details stay reserved until confirmation.</p>}
           {view.voided && <p role="status" className="border-b border-red-600/40 bg-red-950/30 px-4 py-3 text-sm text-red-200">This check is voided. Its number stays in history and will not be reused.</p>}
-          {view.kind === 'payroll' && !view.frozen && <p className="border-b border-slate-700 px-4 py-3 text-xs text-slate-300">The detailed pay stub is unavailable for this older check. Saved amounts are shown.</p>}
+          {view.kind === 'payroll' && !view.frozen && <div aria-label="Restored check details" className="border-b border-slate-700 px-4 py-3 text-xs text-slate-300">
+            <p className="font-semibold">Restored view — original check amounts are preserved.</p>
+            <p className="mt-1">Time report: {({snapshot:'saved snapshot',reconstructed:'reconstructed from saved time entries',unavailable:'historical details unavailable'})[view.restorationSections?.time?.source] || 'unavailable'}.</p>
+            <p>Taxes: {view.restorationSections?.taxes?.source === 'snapshot' ? 'saved itemized snapshot' : 'recorded total only; the original itemized breakdown is unavailable'}.</p>
+            <p>YTD: {view.restorationSections?.ytd?.source === 'ledger-reconstruction' ? 'reconstructed from saved payment history' : 'historical totals unavailable'}.</p>
+            {view.restoration?.warnings?.map(warning => <p key={warning} className="mt-1 text-amber-200">{warning}</p>)}
+            {view.detail.restorationError && <p className="mt-1 text-amber-200">{view.detail.restorationError}</p>}
+          </div>}
           <div className="overflow-x-auto bg-slate-800 p-2 sm:p-4"><div className="mx-auto w-fit"><ArchivedCheckPreview view={view}/></div></div>
         </>}
       </div>
