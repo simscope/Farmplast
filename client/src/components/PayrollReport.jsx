@@ -786,7 +786,7 @@ export default function PayrollReport({ employees = [], onCheckSaved }) {
               <FilePlus2 size={17} className="shrink-0" />Blank check
             </button>
             <button type="button" onClick={()=>setPrintedChecksOpen(true)} className="inline-flex h-10 w-full items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-3 py-2 text-sm font-semibold text-cyan-300 transition hover:bg-cyan-500/20">
-              <Files size={17} className="shrink-0" />Распечатанные чеки
+              <Files size={17} className="shrink-0" />Printed checks
             </button>
           </div>
         </div>

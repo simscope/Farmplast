@@ -15,7 +15,7 @@ const money = value => Number(value).toLocaleString('en-US', {style:'currency', 
 
 export function ArchivedCheckPreview({ view, preloadedMicrFont = false }) {
   const label = view.voided ? 'VOID' : view.pending ? 'PRINT RESULT PENDING' : view.draft ? 'DRAFT' : ''
-  if (!view.payDate) return <p className="p-6 text-slate-200">Исходная дата чека не сохранилась. Сохранённые суммы показаны выше.</p>
+  if (!view.payDate) return <p className="p-6 text-slate-200">The original check date is unavailable. Saved amounts are shown above.</p>
   return <div className="archived-check-preview" style={{position:'relative', width:'215.9mm', height:'279.4mm', background:'white', color:'black', overflow:'hidden'}}>
     {view.grouped
       ? <CompanyPayrollCheck {...view.bankProps} preloadedMicrFont={preloadedMicrFont}/>
@@ -28,7 +28,7 @@ export function ArchivedCheckPreview({ view, preloadedMicrFont = false }) {
 
 async function printFont(target, signal) {
   const response = await fetch(micrFontUrl, {signal})
-  if (!response.ok) throw Error('Не удалось загрузить шрифт чека. Повторите печать.')
+  if (!response.ok) throw Error('Unable to load the check font. Try printing again.')
   const font = await new FontFace('MICR E13B', await response.arrayBuffer(), {weight:'400'}).load()
   if (!target.closed) target.document.fonts.add(font)
 }
@@ -48,7 +48,7 @@ export default function ArchivedCheckDetails({ check, onClose, client = supabase
     setLoading(true); setError(''); setView(null)
     loadPrintedCheckDetails(client, archiveId, {signal:controller.signal}).then(detail => {
       if (active) setView(archivedCheckView(detail))
-    }).catch(failure => { if (active) setError(failure.message || 'Не удалось открыть чек из архива.') })
+    }).catch(failure => { if (active) setError(failure.message || 'Unable to open this archived check.') })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false; controller.abort() }
   }, [client, archiveId, revision])
@@ -70,13 +70,13 @@ export default function ArchivedCheckDetails({ check, onClose, client = supabase
   async function reprint() {
     if (printBusy.current || !view?.canPrint) return
     const target = window.open('', '_blank')
-    if (!target) { setError('Разрешите всплывающие окна для повторной печати.'); return }
+    if (!target) { setError('Allow pop-ups to reprint the check.'); return }
     printBusy.current = true; setPrinting(true); setError('')
     const controller = new AbortController()
     let root, timeout, closedPoll
     try {
       target.document.open()
-      target.document.write('<!doctype html><html><head><meta charset="utf-8"><title>Saved check</title><style>@page{size:215.9mm 279.4mm;margin:0}html,body{margin:0;padding:0;background:white;color:black}</style></head><body><div id="archived-check-print">Подготовка чека...</div></body></html>')
+      target.document.write('<!doctype html><html><head><meta charset="utf-8"><title>Saved check</title><style>@page{size:215.9mm 279.4mm;margin:0}html,body{margin:0;padding:0;background:white;color:black}</style></head><body><div id="archived-check-print">Preparing check...</div></body></html>')
       target.document.close()
       const base = target.document.createElement('base'); base.href = document.baseURI; target.document.head.prepend(base)
       root = createRoot(target.document.getElementById('archived-check-print'))
@@ -89,21 +89,21 @@ export default function ArchivedCheckDetails({ check, onClose, client = supabase
           if (isManualCheckVoid(detail.check)) {
             detail.row = { ...detail.row, status:'void', can_confirm:false }
             setView(archivedCheckView(detail))
-            throw Error('Чек аннулирован. Повторная печать недоступна.')
+            throw Error('This check is voided and cannot be reprinted.')
           }
         }
         return archivedCheckView(detail)
       })()
-      const limit = new Promise((_, reject) => { timeout = setTimeout(() => reject(Error('Подготовка чека заняла слишком много времени. Повторите попытку.')), 20000) })
-      const closed = new Promise((_, reject) => { closedPoll = setInterval(() => { if (target.closed) reject(Error('Окно печати закрыто.')) }, 100) })
+      const limit = new Promise((_, reject) => { timeout = setTimeout(() => reject(Error('The check took too long to prepare. Try again.')), 20000) })
+      const closed = new Promise((_, reject) => { closedPoll = setInterval(() => { if (target.closed) reject(Error('The print window was closed.')) }, 100) })
       const fresh = await Promise.race([prepared, limit, closed])
       setView(fresh)
-      if (!fresh.canPrint || fresh.checkNumber !== view.checkNumber || fresh.amount !== view.amount || fresh.payDate !== view.payDate) throw Error('Статус чека изменился. Проверьте актуальные данные перед повторной печатью.')
+      if (!fresh.canPrint || fresh.checkNumber !== view.checkNumber || fresh.amount !== view.amount || fresh.payDate !== view.payDate) throw Error('The check status changed. Review its current details before reprinting.')
       if (target.closed) return
       flushSync(() => root.render(<ArchivedCheckPreview view={fresh} preloadedMicrFont/>))
       target.focus(); target.print()
     } catch (failure) {
-      setError(failure.message || 'Не удалось повторно распечатать чек.')
+      setError(failure.message || 'Unable to reprint the check.')
       if (!target.closed) { root?.unmount(); target.close() }
     } finally {
       controller.abort(); clearTimeout(timeout); clearInterval(closedPoll)
@@ -115,28 +115,28 @@ export default function ArchivedCheckDetails({ check, onClose, client = supabase
     <style>{'@media print{[data-archived-check-dialog]{display:none!important}}'}</style>
     <section ref={dialog} role="dialog" aria-modal="true" aria-labelledby="archived-check-title" className="flex max-h-[96vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-slate-700 bg-[#07111f] text-white shadow-2xl">
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-slate-800 px-4 py-4">
-        <div><h2 id="archived-check-title" className="text-lg font-bold">Чек №{view?.checkNumber || check?.check_number}</h2>
-          <p className="mt-1 text-xs text-slate-300">{view ? `${view.kind === 'manual' ? 'Ручной чек' : 'Зарплатный чек'} · ${view.voided ? 'Аннулирован' : ({printing:'Печать не подтверждена',printed:'Сохранён',void:'Аннулирован',draft:'Старый черновик',reprint:'Повторная печать'})[view.row.status] || view.row.status}` : 'Загрузка данных чека...'}</p>
+        <div><h2 id="archived-check-title" className="text-lg font-bold">Check #{view?.checkNumber || check?.check_number}</h2>
+          <p className="mt-1 text-xs text-slate-300">{view ? `${view.kind === 'manual' ? 'Manual check' : 'Payroll check'} · ${view.voided ? 'Voided' : ({printing:'Needs confirmation',printed:'Saved',void:'Voided',draft:'Draft',reprint:'Reprint'})[view.row.status] || view.row.status}` : 'Loading check details...'}</p>
         </div>
         <div className="flex gap-2">
-          {view?.canPrint && <button type="button" disabled={printing || loading} onClick={reprint} className="inline-flex items-center gap-2 rounded-lg bg-cyan-600 px-4 py-2 text-sm font-semibold disabled:opacity-50"><Printer size={16}/>{printing ? 'Подготовка...' : 'Распечатать повторно'}</button>}
-          <button type="button" aria-label="Закрыть чек" disabled={printing} onClick={onClose} className="rounded-lg border border-slate-600 px-3 py-2 text-sm disabled:opacity-50"><X size={18}/></button>
+          {view?.canPrint && <button type="button" disabled={printing || loading} onClick={reprint} className="inline-flex items-center gap-2 rounded-lg bg-cyan-600 px-4 py-2 text-sm font-semibold disabled:opacity-50"><Printer size={16}/>{printing ? 'Preparing...' : 'Reprint check'}</button>}
+          <button type="button" aria-label="Close check" disabled={printing} onClick={onClose} className="rounded-lg border border-slate-600 px-3 py-2 text-sm disabled:opacity-50"><X size={18}/></button>
         </div>
       </header>
       <div className="overflow-y-auto">
         {error && <p role="alert" className="border-b border-red-600/40 bg-red-950/30 px-4 py-3 text-sm text-red-200">{error}</p>}
-        {loading && <p role="status" className="p-6 text-sm text-slate-300">Загрузка сохранённых данных...</p>}
-        {!loading && !view && <button type="button" onClick={() => setRevision(value => value + 1)} className="m-4 rounded border border-slate-500 px-4 py-2 text-sm">Загрузить чек повторно</button>}
+        {loading && <p role="status" className="p-6 text-sm text-slate-300">Loading saved details...</p>}
+        {!loading && !view && <button type="button" onClick={() => setRevision(value => value + 1)} className="m-4 rounded border border-slate-500 px-4 py-2 text-sm">Reload check</button>}
         {view && <>
           <dl className="grid grid-cols-2 gap-3 border-b border-slate-700 px-4 py-4 text-sm sm:grid-cols-4">
-            <div><dt className="text-xs text-slate-400">Получатель</dt><dd className="mt-1 font-semibold">{view.payee}</dd></div>
-            <div><dt className="text-xs text-slate-400">Дата чека</dt><dd className="mt-1">{view.payDate || 'Не сохранилась'}</dd></div>
-            <div><dt className="text-xs text-slate-400">Сумма</dt><dd className="mt-1 font-semibold">{money(view.amount)}</dd></div>
-            <div><dt className="text-xs text-slate-400">Номер чека</dt><dd className="mt-1 font-semibold">{view.checkNumber}</dd></div>
+            <div><dt className="text-xs text-slate-400">Payee</dt><dd className="mt-1 font-semibold">{view.payee}</dd></div>
+            <div><dt className="text-xs text-slate-400">Check date</dt><dd className="mt-1">{view.payDate || 'Unavailable'}</dd></div>
+            <div><dt className="text-xs text-slate-400">Amount</dt><dd className="mt-1 font-semibold">{money(view.amount)}</dd></div>
+            <div><dt className="text-xs text-slate-400">Check number</dt><dd className="mt-1 font-semibold">{view.checkNumber}</dd></div>
           </dl>
-          {view.pending && <p className="border-b border-amber-600/40 bg-amber-950/30 px-4 py-3 text-sm text-amber-100">Результат печати ещё не подтверждён. Вернитесь к списку, чтобы подтвердить печать и сохранить чек. Его номер и данные сохранены до подтверждения.</p>}
-          {view.voided && <p role="status" className="border-b border-red-600/40 bg-red-950/30 px-4 py-3 text-sm text-red-200">Чек аннулирован. Его номер остаётся в истории и не используется повторно.</p>}
-          {view.kind === 'payroll' && !view.frozen && <p className="border-b border-slate-700 px-4 py-3 text-xs text-slate-300">Для этого старого чека не сохранилась подробная расчётная часть. Показаны сохранённые суммы.</p>}
+          {view.pending && <p className="border-b border-amber-600/40 bg-amber-950/30 px-4 py-3 text-sm text-amber-100">The print result needs confirmation. Return to the check list to confirm printing and save the check. Its number and details stay reserved until confirmation.</p>}
+          {view.voided && <p role="status" className="border-b border-red-600/40 bg-red-950/30 px-4 py-3 text-sm text-red-200">This check is voided. Its number stays in history and will not be reused.</p>}
+          {view.kind === 'payroll' && !view.frozen && <p className="border-b border-slate-700 px-4 py-3 text-xs text-slate-300">The detailed pay stub is unavailable for this older check. Saved amounts are shown.</p>}
           <div className="overflow-x-auto bg-slate-800 p-2 sm:p-4"><div className="mx-auto w-fit"><ArchivedCheckPreview view={view}/></div></div>
         </>}
       </div>

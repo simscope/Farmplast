@@ -11,7 +11,7 @@ const fields = {
 }
 const money = value => Math.round((Number(value) + Number.EPSILON) * 100) / 100
 const equalMoney = (left, right) => Number.isFinite(Number(left)) && Number.isFinite(Number(right)) && money(left) === money(right)
-const reviewError = () => Error('Не удалось проверить данные чека. Загрузите его повторно перед просмотром или печатью.')
+const reviewError = () => Error('Unable to verify the check details. Reload the check before viewing or printing.')
 
 function legacyTotals(check) {
   const totals = Object.fromEntries(Object.entries(fields).map(([stored, displayed]) => [displayed, Number(check[stored] || 0)]))
@@ -77,7 +77,7 @@ export function archivedCheckView(detail) {
   if (!original || !equalMoney(original.net_pay, row.amount)) throw reviewError()
   const totals = frozen ? mapPayrollRowToCheckTotals(frozen) : legacyTotals(original)
   const employee = frozen?.employee || { ...(detail.employee || {}), ...(row.company ? {company_name:row.company} : {}) }
-  const fullName = frozen?.fullName || row.payee || [employee.first_name, employee.last_name].filter(Boolean).join(' ') || 'Получатель не сохранился'
+  const fullName = frozen?.fullName || row.payee || [employee.first_name, employee.last_name].filter(Boolean).join(' ') || 'Payee unavailable'
   return {
     row, detail, kind:'payroll', checkNumber:row.check_number, payee:employee.employer_form === 'Other' && employee.company_name ? employee.company_name : fullName, payDate,
     amount:Number(original.net_pay), pending, draft, voided, frozen:Boolean(frozen),

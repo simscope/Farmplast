@@ -26,7 +26,7 @@ async function open(scenario) {
 }
 async function reprint(expectedStocks) {
  const pending=page.waitForEvent('popup')
- await page.getByRole('button',{name:'Распечатать повторно',exact:true}).click()
+ await page.getByRole('button',{name:'Reprint check',exact:true}).click()
  const popup=await pending
  await page.waitForFunction(()=>JSON.parse(document.querySelector('[data-testid="archive-record"]').textContent).prints.length===1)
  const value=await record()
@@ -54,8 +54,8 @@ try {
  stories.push('Saved manual check renders and reprints three original copies after its independent fresh VOID read')
  for(const scenario of ['legacy','draft','pending','void','manual-void']) {
   await open(scenario)
-  assert.equal(await page.getByRole('button',{name:'Распечатать повторно',exact:true}).count(),0)
-  if(scenario==='legacy') {await page.getByText(/Для этого старого чека не сохранилась подробная расчётная часть/).waitFor();assert.equal(await page.getByText('Saved original tax',{exact:true}).count(),0)}
+  assert.equal(await page.getByRole('button',{name:'Reprint check',exact:true}).count(),0)
+  if(scenario==='legacy') {await page.getByText(/The detailed pay stub is unavailable for this older check/).waitFor();assert.equal(await page.getByText('Saved original tax',{exact:true}).count(),0)}
   if(scenario==='pending') assert.equal(await page.getByLabel('PRINT RESULT PENDING check preview',{exact:true}).count(),1)
   if(scenario.includes('void')) assert.equal(await page.getByLabel('VOID check preview',{exact:true}).count(),scenario==='manual-void' ? 3 : 1)
   await page.emulateMedia({media:'print'});assert.equal(await page.locator('.archived-check-preview').isVisible(),false);await page.emulateMedia({media:'screen'})
@@ -64,11 +64,11 @@ try {
  stories.push('Legacy payroll, drafts, pending and VOID stay read-only; missing historical tax/time/YTD is explicit and VOID covers the original check copies')
  await open('manual-void-race')
  const racePopup=page.waitForEvent('popup')
- await page.getByRole('button',{name:'Распечатать повторно',exact:true}).click();await racePopup
- await page.getByRole('alert').filter({hasText:'аннулирован'}).waitFor()
+ await page.getByRole('button',{name:'Reprint check',exact:true}).click();await racePopup
+ await page.getByRole('alert').filter({hasText:'voided'}).waitFor()
  assert.equal((await record()).prints.length,0);assert.equal(await page.getByLabel('VOID check preview',{exact:true}).count(),3)
  stories.push('A manual check voided after detail opening is blocked by the final independent read before native printing')
- await open('bad-frozen');assert.match(await page.getByRole('alert').innerText(),/Не удалось проверить/);assert.equal(await stocks().count(),0)
+ await open('bad-frozen');assert.match(await page.getByRole('alert').innerText(),/Unable to verify/);assert.equal(await stocks().count(),0)
  stories.push('An inconsistent frozen amount is rejected instead of displaying or printing an invented bank check')
  assert.deepEqual(errors,[]);assert.deepEqual(unexpected,[])
  const summary={passed:true,mode:'synthetic read-only; no real API or printer',stories}

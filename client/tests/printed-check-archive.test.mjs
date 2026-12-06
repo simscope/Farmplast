@@ -30,9 +30,10 @@ function clientWithFetch(respond) {
 }
 const json = data => new Response(JSON.stringify(data), { headers:{ 'content-type':'application/json' } })
 
-test('archive server pagination includes both check kinds and every legacy/pending status without loading payloads', async () => {
-  const rows = ['printed', 'draft', 'void', 'reprint'].map((status, index) => archiveRow({ archive_id:`payroll:${crypto.randomUUID()}`, kind:'payroll', check_id:crypto.randomUUID(), request_id:null, check_number:17001+index, status }))
+test('archive server pagination includes saved and pending checks of both kinds without loading payloads', async () => {
+  const rows = [archiveRow(), archiveRow({ kind:'payroll', check_id:crypto.randomUUID(), request_id:null, check_number:17002 })]
   rows.forEach(row => { row.archive_id = `payroll:${row.check_id}` })
+  rows[0].archive_id = `manual:${rows[0].check_id}`
   rows.push(pendingRow())
   const { client, calls } = clientWithFetch(() => json({ rows, count:1030 }))
   assert.deepEqual(await loadPrintedChecks(client, { page:40 }), { rows, count:1030 })
@@ -51,19 +52,20 @@ test('name/company and exact number search are passed as RPC values, with litera
   assert.deepEqual(await loadPrintedChecks(client, { search:'99999999999999999999' }), { rows:[], count:0 })
   assert.equal(calls.length, 2)
   for (const args of [{ page:-1 }, { page:1.5 }, { pageSize:101 }, { status:'canceled' }, { page:Number.MAX_SAFE_INTEGER }]) {
-    await assert.rejects(loadPrintedChecks(client, args), /Некорректные/)
+    await assert.rejects(loadPrintedChecks(client, args), /Invalid/)
   }
   assert.equal(calls.length, 2)
 })
 test('malformed list responses, wrong status results, and duplicate rows are rejected', async () => {
   for (const data of [{ rows:[], count:-1 }, { rows:[], count:'1' }, { rows:[archiveRow(), archiveRow()], count:2 },
     { rows:[archiveRow({ check_number:0 })], count:1 }, { rows:[archiveRow({ status:'void', can_confirm:true })], count:1 },
-    { rows:[archiveRow({ archive_id:`manual:${secondId}` })], count:1 }, { rows:[archiveRow()], count:0 }]) {
+    { rows:[archiveRow({ archive_id:`manual:${secondId}` })], count:1 }, { rows:[archiveRow()], count:0 },
+    ...['void', 'draft', 'reprint'].map(status => ({ rows:[archiveRow({ status })], count:1 }))]) {
     const { client } = clientWithFetch(() => json(data))
-    await assert.rejects(loadPrintedChecks(client), /проверить/)
+    await assert.rejects(loadPrintedChecks(client), /verified/)
   }
   const { client } = clientWithFetch(() => json({ rows:[archiveRow()], count:1 }))
-  await assert.rejects(loadPrintedChecks(client, { status:'printing' }), /проверить/)
+  await assert.rejects(loadPrintedChecks(client, { status:'printing' }), /verified/)
 })
 test('archive reads propagate AbortSignal so stale searches can be canceled', async () => {
   const controller = new AbortController()
@@ -82,8 +84,8 @@ test('fresh details restore the full frozen reservation only for the requested i
   assert.deepEqual(calls[0].body, { p_archive_id:`reservation:${secondId}` })
   assert.equal(calls[0].url.pathname, '/rest/v1/rpc/get_printed_check_details')
   data.reservation.check_number = 17002
-  await assert.rejects(loadPrintedCheckDetails(client, data.row.archive_id), /проверить/)
-  await assert.rejects(loadPrintedCheckDetails(client, '../manual_checks'), /Выберите/)
+  await assert.rejects(loadPrintedCheckDetails(client, data.row.archive_id), /verified/)
+  await assert.rejects(loadPrintedCheckDetails(client, '../manual_checks'), /Select/)
 })
 test('only the explicit archive confirmation RPC saves an already printed pending check, including another administrator owner', async () => {
   const data = detail(), receipt = { kind:'manual', check:check(), payments:[] }, calls = []
@@ -125,12 +127,12 @@ test('changed frozen payloads, VOID, and canceled reservations cannot be confirm
   const data = detail(), calls = [], client = { async rpc(name) { calls.push(name); return { data:structuredClone(data) } } }
   const { request } = await recoverArchivedCheckPrint(client, data.row)
   data.reservation.payload.memo = 'Changed memo'
-  await assert.rejects(recoverArchivedCheckPrint(client, data.row, request), /изменились/)
+  await assert.rejects(recoverArchivedCheckPrint(client, data.row, request), /changed/)
   data.reservation = reservation({ status:'canceled' }); data.row = pendingRow({ can_confirm:false })
-  await assert.rejects(recoverArchivedCheckPrint(client, data.row, request), /проверить|больше не ожидает/)
+  await assert.rejects(recoverArchivedCheckPrint(client, data.row, request), /verified|no longer needs/)
   const receipt = { kind:'manual', check:check(), payments:[] }
   data.row = archiveRow({ status:'void' }); data.check = check(); data.reservation = reservation({ status:'confirmed', receipt })
-  await assert.rejects(recoverArchivedCheckPrint(client, pendingRow(), request), /больше не ожидает/)
-  await assert.rejects(recoverArchivedCheckPrint(client, archiveRow({ request_id:null })), /нет ожидающего/)
+  await assert.rejects(recoverArchivedCheckPrint(client, pendingRow(), request), /no longer needs/)
+  await assert.rejects(recoverArchivedCheckPrint(client, archiveRow({ request_id:null })), /no pending/)
   assert.ok(calls.every(name => name === 'get_printed_check_details'))
 })

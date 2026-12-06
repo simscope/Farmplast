@@ -25,9 +25,9 @@ test('frozen payroll view preserves original payee, date, amount and tax/time sn
 
 test('mismatched frozen amount or check date is rejected before printing', () => {
   const badAmount = payroll(); badAmount.reservation.payload.display.row.checkTotals.netPay = 701
-  assert.throws(() => archivedCheckView(badAmount), /Не удалось проверить/)
+  assert.throws(() => archivedCheckView(badAmount), /Unable to verify/)
   const badDate = payroll(); badDate.row.pay_date = '2026-12-06'
-  assert.throws(() => archivedCheckView(badDate), /Не удалось проверить/)
+  assert.throws(() => archivedCheckView(badDate), /Unable to verify/)
 })
 
 test('legacy payroll displays saved financial totals and never invents time records, tax items or YTD from current payroll', () => {
