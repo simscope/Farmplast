@@ -18,7 +18,7 @@ const server = await createServer({ root: client, server: { host: '127.0.0.1', p
 await server.listen()
 const browser = await chromium.launch({ headless: true, channel: 'msedge' })
 const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, timezoneId: 'America/New_York', serviceWorkers: 'block' })
-const state = { errors: [], unexpected: [], mutations: [], requests: [], checks: [], ledger: [], issueCalls: [], historyCalls: [], counter: 15000, loseNextIssue: false, holdNextIssue: false, failNextHistory: false, holdHistorySearch: null }
+const state = { errors: [], unexpected: [], mutations: [], requests: [], checks: [], ledger: [], voids: [], voidCalls: [], printCalls: [], issueCalls: [], historyCalls: [], counter: 15000, loseNextIssue: false, loseNextVoid: false, holdNextIssue: false, failNextHistory: false, holdHistorySearch: null }
 const deferred = () => { let resolve; const promise = new Promise(done => { resolve = done }); return { promise, resolve } }
 let holdNextFont = false
 let heldFontStarted = deferred(), heldFontRelease = deferred(), heldIssueStarted = deferred(), heldIssueRelease = deferred()
@@ -39,9 +39,10 @@ const adminId = '00000000-0000-4000-8000-000000000001', employeeId = '00000000-0
 const user = { id: adminId, aud: 'authenticated', role: 'authenticated', email: 'synthetic@example.invalid', user_metadata: { role: 'admin' } }
 const token = [Buffer.from('{"alg":"HS256"}').toString('base64url'), Buffer.from(JSON.stringify({ sub: adminId, exp: 4102444800 })).toString('base64url'), 'synthetic'].join('.')
 const employee = { id: employeeId, employee_number: 1, first_name: 'Synthetic', last_name: 'Worker', active: true, hire_date: '2026-01-01', plant_location: 'NJ', position: 'worker', pay_type: 'hourly', hourly_rate: 20, employer_form: 'W2', zkt_enabled: false, shift_type: 'day' }
+await context.exposeBinding('__recordSyntheticPrint', ({ page }) => { state.printCalls.push(page.url()) })
 await context.addInitScript(({ token, user }) => {
   window.__syntheticPrintCalls = 0
-  window.print = () => { window.__syntheticPrintCalls++ }
+  window.print = () => { window.__syntheticPrintCalls++; void window.__recordSyntheticPrint() }
   if (location.origin === 'http://127.0.0.1:4191') localStorage.setItem('sb-127-auth-token', JSON.stringify({ access_token: token, refresh_token: 'synthetic', expires_at: 4102444800, expires_in: 3600, token_type: 'bearer', user }))
 }, { token, user })
 context.on('page', page => page.on('pageerror', error => state.errors.push(error.message)))
@@ -76,6 +77,20 @@ await context.route('**/*', async route => {
     if (state.loseNextIssue) { state.loseNextIssue = false; return respond({ message: 'Synthetic response lost after the check was committed.', code: 'FIXTURE_LOST_RESPONSE' }, 503) }
     return respond(row)
   }
+  if (resource === 'void_manual_check' && method === 'POST') {
+    const payload = JSON.parse(request.postData())
+    state.voidCalls.push(structuredClone(payload))
+    const check = state.ledger.find(row => row.id === payload.p_check_id)
+    const reason = String(payload.p_reason || '').trim()
+    if (!check || reason.length > 140) return respond({ message: 'Enter a valid manual check and reason.', code: '22023' }, 400)
+    let event = state.voids.find(row => row.manual_check_id === check.id)
+    if (!event) {
+      event = { manual_check_id: check.id, voided_by: adminId, voided_at: new Date(Date.UTC(2026, 11, 5, 18, 0, state.voids.length)).toISOString(), reason }
+      state.voids.push(event)
+    }
+    if (state.loseNextVoid) { state.loseNextVoid = false; return respond({ message: 'Synthetic response lost after void was committed.', code: 'FIXTURE_VOID_LOST_RESPONSE' }, 503) }
+    return respond(event)
+  }
   const readRpc = ['employee_feature_flags_status', 'employee_archive_capabilities'].includes(resource)
   if (!['GET', 'HEAD'].includes(method) && !readRpc) {
     state.mutations.push({ resource, method })
@@ -94,8 +109,12 @@ await context.route('**/*', async route => {
       state.holdHistorySearch = null; heldHistoryStarted.resolve(); await heldHistoryRelease.promise
     }
     const count = rows.length, offset = Number(url.searchParams.get('offset') || 0), limit = Number(url.searchParams.get('limit') || 1000)
-    rows = rows.slice(offset, offset + limit)
-    try { return await respond(rows, 200, { 'content-range': rows.length ? `${offset}-${offset + rows.length - 1}/${count}` : `*/${count}` }) }
+    rows = rows.slice(offset, offset + limit).map(row => {
+      const event = state.voids.find(event => event.manual_check_id === row.id)
+      return { ...row, void_record: event ? { voided_at: event.voided_at, voided_by: event.voided_by, reason: event.reason } : null }
+    })
+    const data = request.headers().accept?.includes('vnd.pgrst.object') ? rows[0] || null : rows
+    try { return await respond(data, 200, { 'content-range': rows.length ? `${offset}-${offset + rows.length - 1}/${count}` : `*/${count}` }) }
     catch { /* A superseded archive request may be aborted while its fixture is held. */ return }
   }
   let data = []
@@ -431,10 +450,117 @@ try {
   assert.equal(state.issueCalls.length, callsBeforeArchiveReprint)
   await page.screenshot({ path: `${output}/manual-check-archive.png`, fullPage: true })
   state.checks.push('Archive loading errors can be retried; clearing search restores all 1041 records while preserving the selected check and shared number sequence')
+
+  // Voiding appends an audit event. Original payment details and consumed check
+  // numbers remain intact, including when a response is lost after commit.
+  const voidButton = () => dialog().getByRole('button', { name: 'Void check', exact: true })
+  const confirmVoid = () => dialog().getByRole('button', { name: 'Confirm void', exact: true })
+  const voidedButton = () => dialog().getByRole('button', { name: 'Voided check', exact: true })
+  const voidReason = () => formField('Void reason (optional)')
+  const issuedBeforeVoid = state.issueCalls.length
+  const counterBeforeVoid = state.counter
+  await voidButton().click()
+  await voidReason().waitFor()
+  assert.equal(state.voidCalls.length, 0, 'Opening void confirmation must not change a check')
+  await dialog().getByRole('button', { name: 'Cancel void', exact: true }).click()
+  await voidButton().waitFor()
+  assert.equal(state.voidCalls.length, 0, 'Cancelling must leave the check active')
+  await voidButton().click()
+  await voidReason().fill('Created by mistake')
+  const printsBeforeVoidEnter = state.printCalls.length
+  await voidReason().press('Enter')
+  assert.equal(state.voidCalls.length, 0, 'Typing Enter in the void reason must not confirm a void')
+  assert.equal(state.printCalls.length, printsBeforeVoidEnter, 'Typing Enter in the void reason must never print')
+  await confirmVoid().click()
+  await voidedButton().waitFor()
+  assert.equal(await voidedButton().isDisabled(), true)
+  assert.equal(state.voidCalls.length, 1)
+  assert.equal(state.voids.length, 1)
+  assert.equal(state.voids[0].manual_check_id, archiveRows[0].id)
+  assert.equal(state.voids[0].reason, 'Created by mistake')
+  assert.equal(JSON.stringify(archiveRows[0]), oldCheckSnapshot, 'A void must preserve the original financial record')
+  assert.equal(state.counter, counterBeforeVoid, 'A void must not advance or rewind the number sequence')
+  assert.equal(state.issueCalls.length, issuedBeforeVoid)
+  assert.match(await savedOption(archiveRows[0].id).textContent(), /^VOID · #10000/)
+  await dialog().getByLabel('VOID check preview', { exact: true }).waitFor()
+  await dialog().getByText('Created by mistake', { exact: false }).first().waitFor()
+  await page.screenshot({ path: `${output}/manual-check-void.png`, fullPage: true })
+  state.checks.push('Void requires explicit confirmation; cancellation and Enter are safe, while confirming preserves the immutable payment and number and disables active-check printing')
+
+  await dialog().getByRole('button', { name: 'Close', exact: true }).click()
+  await open()
+  await searchArchive('#10000')
+  await savedOption(archiveRows[0].id).waitFor({ state: 'attached' })
+  assert.match(await savedOption(archiveRows[0].id).textContent(), /^VOID · #10000/)
+  await savedChecks().selectOption(archiveRows[0].id)
+  await voidedButton().waitFor()
+  assert.equal(await voidedButton().isDisabled(), true)
+  assert.equal(await formField('Check number').inputValue(), '10000')
+  assert.equal(await formField('Pay to').inputValue(), archiveRows[0].payee)
+  assert.equal(await voidButton().count(), 0, 'An already voided check must not offer another void action')
+  await searchArchive('rIcHaRd CoLe')
+  assert.match(await savedOption(archiveRows[0].id).textContent(), /^VOID · #10000/)
+  state.checks.push('Voided checks remain searchable after reopening, retain their original number and payee, and cannot be reprinted as active checks')
+
+  await searchArchive('#10001')
+  await savedChecks().selectOption(archiveRows[1].id)
+  await voidButton().click()
+  await voidReason().fill('Duplicate manual payment')
+  state.loseNextVoid = true
+  await confirmVoid().click()
+  const retryVoid = dialog().getByRole('button', { name: 'Retry void', exact: true })
+  await retryVoid.waitFor()
+  assert.equal(state.voids.length, 2)
+  const recoveredVoid = structuredClone(state.voids[1])
+  const lostVoidRequest = structuredClone(state.voidCalls.at(-1))
+  const printsBeforeVoidRetry = state.printCalls.length
+  await dialog().getByRole('button', { name: 'Close', exact: true }).click()
+  await open()
+  await retryVoid.waitFor()
+  assert.equal(await formField('Check number').inputValue(), '10001')
+  assert.equal(await voidReason().inputValue(), 'Duplicate manual payment')
+  assert.equal(await dialog().evaluate(element => element.contains(document.activeElement) && !document.activeElement.matches(':disabled')), true, 'Reopening an uncertain void must focus an enabled control inside the dialog')
+  assert.equal(await dialog().getByRole('button', { name: 'Print again', exact: true }).isDisabled(), true, 'An uncertain void cannot allow printing')
+  await retryVoid.click()
+  await voidedButton().waitFor()
+  assert.equal(state.voids.length, 2, 'A retry cannot append another void event')
+  assert.deepEqual(state.voids[1], recoveredVoid, 'Retry must retain the first void timestamp, administrator and reason')
+  assert.deepEqual(state.voidCalls.at(-1), lostVoidRequest)
+  assert.equal(state.printCalls.length, printsBeforeVoidRetry)
+  assert.equal(state.counter, counterBeforeVoid)
+  assert.equal(state.issueCalls.length, issuedBeforeVoid)
+  state.checks.push('A lost void response survives closing and reopening with printing disabled; Retry void recovers the original audit event without changing its number or issuing another check')
+
+  await searchArchive('#10002')
+  await savedChecks().selectOption(archiveRows[2].id)
+  await dialog().getByRole('button', { name: 'Print again', exact: true }).waitFor()
+  // Another administrator voids this selected record after it was loaded. The
+  // mandatory fresh read immediately before printing must detect that change.
+  state.voids.push({ manual_check_id: archiveRows[2].id, voided_by: adminId, voided_at: '2026-12-05T19:00:00.000Z', reason: 'Voided in another session' })
+  const printsBeforeStaleReprint = state.printCalls.length
+  const stalePopup = await openedPopup('Print again')
+  await voidedButton().waitFor()
+  assert.equal(await voidedButton().isDisabled(), true)
+  if (!stalePopup.isClosed()) await stalePopup.waitForEvent('close')
+  assert.equal(state.printCalls.length, printsBeforeStaleReprint, 'A stale active selection must never bypass its current server VOID state')
+  assert.equal(state.issueCalls.length, issuedBeforeVoid)
+  assert.equal(state.counter, counterBeforeVoid)
+  state.checks.push('A check voided in another session is freshly checked before reprint; its print popup closes without printing or allocating a number')
+
+  await newCheck()
+  await fillCheck({ payee: 'After void vendor', amount: '77.77' })
+  const afterVoidPopup = await printPopup()
+  await assertCheckNumber(afterVoidPopup, 15005)
+  await afterVoidPopup.close()
+  issuedNumbers.push(15005)
+  assert.equal(state.counter, counterBeforeVoid + 1, 'The next check advances the shared queue instead of recycling a voided number')
+  assert.equal(state.issueCalls.length, issuedBeforeVoid + 1)
+  assert.equal(state.voids.length, 3)
+  state.checks.push('A new check after voiding receives the next shared sequence number, never a previously voided number')
   assert.deepEqual(state.errors, [])
   assert.deepEqual(state.unexpected, [])
-  assert.deepEqual(state.mutations, [], 'Only the dedicated manual-check issue RPC may write data')
-  const summary = { passed: true, mode: 'local synthetic UI; no physical printing', checks: state.checks, forbiddenBackendMutations: state.mutations.length, allocatedManualChecks: issuedNumbers, syntheticArchiveRecords: archiveRows.length, totalBrowsableRecords: state.ledger.length, issueRequests: state.issueCalls.length }
+  assert.deepEqual(state.mutations, [], 'Only dedicated manual-check issue/void RPCs may write data')
+  const summary = { passed: true, mode: 'local synthetic UI; no physical printing', checks: state.checks, forbiddenBackendMutations: state.mutations.length, allocatedManualChecks: issuedNumbers, syntheticArchiveRecords: archiveRows.length, totalBrowsableRecords: state.ledger.length, issueRequests: state.issueCalls.length, voidRequests: state.voidCalls.length, voidedChecks: state.voids.length }
   await fs.writeFile(`${output}/summary.json`, JSON.stringify(summary, null, 2) + '\n')
   await Promise.all(['failure.json', 'failure.png', 'popup-failure.json'].map(name => fs.rm(`${output}/${name}`, { force: true })))
   console.log(JSON.stringify(summary, null, 2))

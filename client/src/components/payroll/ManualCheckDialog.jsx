@@ -8,7 +8,7 @@ import micrFontUrl from '../../assets/fonts/MICRE13B.ttf'
 import { getPayrollPaymentDate } from '../../utils/payrollYtd'
 import { getManualCheckErrors, parseManualCheckAmount } from '../../utils/manualCheck'
 import { supabase } from '../../lib/supabase'
-import { createManualCheckRequest, issueManualCheck, manualCheckForm } from '../../utils/manualCheckPersistence'
+import { createManualCheckRequest, isManualCheckVoid, issueManualCheck, loadManualCheck, manualCheckForm, voidManualCheck } from '../../utils/manualCheckPersistence'
 
 const inputClass = 'mt-1 w-full rounded-lg border border-slate-700 bg-[#08101c] px-3 py-2 text-sm text-white outline-none focus:border-cyan-500 [color-scheme:dark]'
 
@@ -24,6 +24,10 @@ export default function ManualCheckDialog({ onClose, pendingRequest, onRequestSt
   const [historyVersion, setHistoryVersion] = useState(0)
   const [errors, setErrors] = useState([])
   const [printing, setPrinting] = useState(false)
+  const [voidConfirm, setVoidConfirm] = useState(Boolean(pendingRequest?.voidPending))
+  const [voidReason, setVoidReason] = useState(pendingRequest?.voidPending?.reason || '')
+  const [voidUncertain, setVoidUncertain] = useState(Boolean(pendingRequest?.voidPending))
+  const [voiding, setVoiding] = useState(false)
   const dialog = useRef(null)
   const payeeInput = useRef(null)
   const printButton = useRef(null)
@@ -31,13 +35,19 @@ export default function ManualCheckDialog({ onClose, pendingRequest, onRequestSt
   const busy = useRef(false)
   const request = useRef(pendingRequest || null)
   const amount = parseManualCheckAmount(form.amount)
+  const voided = isManualCheckVoid(savedCheck)
+  const voidRecord = Array.isArray(savedCheck?.void_record) ? savedCheck.void_record[0] : savedCheck?.void_record
+  const working = printing || voiding
   const update = (field, value) => { setForm(previous => ({...previous,[field]:value})); setErrors([]) }
   const check = <PayrollCheck manualFields={{payee:form.payee.trim(),memo:form.memo.trim(),amount}}
     checkNumber={savedCheck ? String(savedCheck.check_number) : ''} payDate={form.payDate} showEmployeeCopy={false} showEmployerCopy={false} />
 
   useEffect(() => {
     const previous = document.activeElement
-    if (payeeInput.current?.matches(':disabled')) printButton.current?.focus()
+    if (payeeInput.current?.matches(':disabled')) {
+      const target = printButton.current?.disabled ? dialog.current?.querySelector('button:enabled') : printButton.current
+      target?.focus()
+    }
     else payeeInput.current?.focus()
     return () => previous?.focus()
   }, [])
@@ -50,19 +60,46 @@ export default function ManualCheckDialog({ onClose, pendingRequest, onRequestSt
   }, [printing])
 
   function closeDialog() {
-    if (!pending || savedCheck) onRequestState(null)
+    if ((!pending || savedCheck) && !voidUncertain) onRequestState(null)
     onClose()
   }
 
   function newCheck() {
     request.current = null; onRequestState(null)
     setSavedCheck(null); setPending(false); setForm(emptyForm()); setErrors([])
+    setVoidConfirm(false); setVoidReason(''); setVoidUncertain(false)
   }
 
   function openSavedCheck(row) {
     if (!row) { newCheck(); return }
     request.current = createManualCheckRequest(row)
     setSavedCheck(row); setPending(false); setForm(manualCheckForm(row)); setErrors([])
+    setVoidConfirm(false); setVoidReason(''); setVoidUncertain(false)
+  }
+
+  function rememberSavedCheck(row) {
+    const currentRequest = request.current ||= createManualCheckRequest(row)
+    currentRequest.saved = row
+    setSavedCheck(row); setPending(false); setForm(manualCheckForm(row))
+    onRequestState(currentRequest)
+  }
+
+  async function confirmVoid() {
+    if (busy.current || !savedCheck || voided) return
+    busy.current = true; setVoiding(true); setErrors([])
+    const currentRequest = request.current ||= createManualCheckRequest(savedCheck)
+    currentRequest.voidPending ||= { reason:voidReason.trim() }
+    onRequestState(currentRequest)
+    try {
+      const event = await voidManualCheck(supabase, savedCheck.id, currentRequest.voidPending.reason)
+      currentRequest.voidPending = null
+      rememberSavedCheck({ ...savedCheck, void_record:event })
+      setVoidConfirm(false); setVoidUncertain(false); setVoidReason('')
+      setHistoryVersion(value => value + 1)
+    } catch (error) {
+      setVoidUncertain(true)
+      setErrors([error.message || 'Unable to confirm the void.', 'Retry void to recover the same check status. Printing is unavailable until its status is confirmed.'])
+    } finally { busy.current = false; setVoiding(false) }
   }
 
   function keyDown(event) {
@@ -76,7 +113,7 @@ export default function ManualCheckDialog({ onClose, pendingRequest, onRequestSt
 
   async function printCheck(event) {
     event.preventDefault()
-    if (busy.current) return
+    if (busy.current || voided || voidUncertain || voidConfirm) return
     const issues = getManualCheckErrors(form)
     if (issues.length) { setErrors(issues); return }
     const target = window.open('', '_blank')
@@ -115,9 +152,18 @@ export default function ManualCheckDialog({ onClose, pendingRequest, onRequestSt
       if (!currentRequest.saved) setPending(true)
       const issuance = issueManualCheck(supabase,currentRequest,form)
       onRequestState(currentRequest)
-      const row = await issuance
-      setSavedCheck(row); setPending(false); setForm(manualCheckForm(row))
+      const issued = await issuance
+      rememberSavedCheck(issued)
+      // Re-read the status even for a cached reprint. Another administrator may
+      // have voided the check since this dialog or history page was opened.
+      const row = await loadManualCheck(supabase, issued.id)
+      rememberSavedCheck(row)
       setHistoryVersion(value => value + 1)
+      if (isManualCheckVoid(row)) {
+        setErrors([`Check #${row.check_number} is VOID and cannot be printed as an active check.`])
+        if (!target.closed) { root.unmount(); target.close() }
+        return
+      }
       if (!target.closed) {
         const snapshot = manualCheckForm(row)
         target.document.fonts.add(outcome)
@@ -138,12 +184,26 @@ export default function ManualCheckDialog({ onClose, pendingRequest, onRequestSt
     <section ref={dialog} role="dialog" aria-modal="true" aria-labelledby="manual-check-title" className="flex max-h-[96vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-slate-700 bg-[#07111f] text-white shadow-2xl">
       <header className="flex items-center justify-between gap-3 border-b border-slate-800 px-4 py-3 sm:px-5">
         <div><h2 id="manual-check-title" className="text-lg font-bold">Blank check</h2><p className="text-xs text-slate-400">Enter the check details. The amount in words updates automatically.</p></div>
-        <button type="button" aria-label="Close blank check" onClick={closeDialog} disabled={printing} className="rounded-lg p-2 text-slate-300 hover:bg-slate-800 disabled:opacity-50"><X size={20}/></button>
+        <button type="button" aria-label="Close blank check" onClick={closeDialog} disabled={working} className="rounded-lg p-2 text-slate-300 hover:bg-slate-800 disabled:opacity-50"><X size={20}/></button>
       </header>
       <div className="overflow-y-auto">
-        <ManualCheckHistory savedCheck={savedCheck} onSelect={openSavedCheck} disabled={printing || pending} refreshKey={historyVersion} />
+        <ManualCheckHistory savedCheck={savedCheck} onSelect={openSavedCheck} disabled={working || pending || voidConfirm || voidUncertain} refreshKey={historyVersion} />
+        {voidConfirm && <div className="border-b border-amber-500/30 bg-amber-500/5 p-4 sm:p-5" aria-label="Confirm manual check void">
+          <p className="text-sm font-semibold text-amber-200">Void check #{savedCheck?.check_number}?</p>
+          <p className="mt-1 text-xs text-slate-300">The check and its number stay in history. It cannot be reactivated or printed as an active check. This marks the check VOID in Farmplast and does not contact the bank.</p>
+          <label className="mt-3 block text-xs text-slate-300">Void reason (optional)<input className={inputClass} value={voidReason} maxLength={140} disabled={voiding || voidUncertain} onChange={event => setVoidReason(event.target.value)} autoComplete="off" /></label>
+          <div className="mt-3 flex flex-wrap justify-end gap-2">
+            <button type="button" disabled={voiding || voidUncertain} onClick={() => { setVoidConfirm(false); setVoidReason(''); setErrors([]) }} className="rounded-lg border border-slate-600 px-4 py-2 text-sm disabled:opacity-50">Cancel void</button>
+            <button type="button" disabled={voiding} onClick={confirmVoid} className="rounded-lg bg-red-700 px-4 py-2 text-sm font-semibold hover:bg-red-600 disabled:opacity-50">{voiding ? 'Voiding…' : voidUncertain ? 'Retry void' : 'Confirm void'}</button>
+          </div>
+        </div>}
         <form onSubmit={printCheck} noValidate className="border-b border-slate-800 p-4 sm:p-5">
-          <fieldset disabled={printing || pending || Boolean(savedCheck)}>
+          {voided && <div className="mb-3 rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-200">
+            <p className="font-bold">VOID — check #{savedCheck.check_number}</p>
+            <p className="mt-1 text-xs">Voided {new Date(voidRecord.voided_at).toLocaleString('en-US', { timeZone:'America/New_York' })} (New York). The original check number stays in history.</p>
+            {voidRecord.reason && <p className="mt-1 text-xs">Reason: {voidRecord.reason}</p>}
+          </div>}
+          <fieldset disabled={working || pending || Boolean(savedCheck)}>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <label className="text-xs text-slate-300 sm:col-span-2">Pay to<input ref={payeeInput} className={inputClass} value={form.payee} onChange={event=>update('payee',event.target.value)} maxLength={100} autoComplete="off" /></label>
             <label className="text-xs text-slate-300">Check number<input className={inputClass} value={savedCheck ? String(savedCheck.check_number) : ''} placeholder="Automatic" readOnly /></label>
@@ -153,17 +213,18 @@ export default function ManualCheckDialog({ onClose, pendingRequest, onRequestSt
             <label className="text-xs text-slate-300 sm:col-span-2 lg:col-span-4">Memo<input className={inputClass} value={form.memo} onChange={event=>update('memo',event.target.value)} maxLength={140} autoComplete="off" /></label>
           </div>
           </fieldset>
-          <p className="mt-2 text-xs text-slate-400">{savedCheck ? `Saved check #${savedCheck.check_number}. Reprinting keeps this number and the original payment details.` : 'The check number is assigned automatically from the shared check sequence when you print.'}</p>
+          <p className="mt-2 text-xs text-slate-400">{voided ? 'This check is VOID. Its number will never be reused.' : savedCheck ? `Saved check #${savedCheck.check_number}. Reprinting keeps this number and the original payment details.` : 'The check number is assigned automatically from the shared check sequence when you print.'}</p>
           {errors.length > 0 && <ul role="alert" className="mt-3 list-inside list-disc rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-200">{errors.map(message=><li key={message}>{message}</li>)}</ul>}
-          <div className="mt-4 flex justify-end gap-2">
-            <button type="button" onClick={newCheck} disabled={printing || pending} className="mr-auto rounded-lg border border-cyan-600 px-4 py-2 text-sm text-cyan-200 disabled:opacity-50">New check</button>
-            <button type="button" onClick={closeDialog} disabled={printing} className="rounded-lg border border-slate-700 px-4 py-2 text-sm hover:border-slate-500 disabled:opacity-50">Close</button>
-            <button ref={printButton} type="submit" disabled={printing} className="inline-flex items-center gap-2 rounded-lg bg-cyan-600 px-4 py-2 text-sm font-semibold hover:bg-cyan-500 disabled:opacity-50"><Printer size={16}/>{printing ? 'Preparing…' : savedCheck ? 'Print again' : pending ? 'Retry print' : 'Print check'}</button>
+          <div className="mt-4 flex flex-wrap justify-end gap-2">
+            <button type="button" onClick={newCheck} disabled={working || pending || voidConfirm || voidUncertain} className="mr-auto rounded-lg border border-cyan-600 px-4 py-2 text-sm text-cyan-200 disabled:opacity-50">New check</button>
+            {savedCheck && !voided && !voidConfirm && <button type="button" onClick={() => { setVoidConfirm(true); setErrors([]) }} disabled={working || pending} className="rounded-lg border border-red-500/60 px-4 py-2 text-sm text-red-200 hover:bg-red-500/10 disabled:opacity-50">Void check</button>}
+            <button type="button" onClick={closeDialog} disabled={working} className="rounded-lg border border-slate-700 px-4 py-2 text-sm hover:border-slate-500 disabled:opacity-50">Close</button>
+            <button ref={printButton} type="submit" disabled={working || voided || voidConfirm || voidUncertain} className="inline-flex items-center gap-2 rounded-lg bg-cyan-600 px-4 py-2 text-sm font-semibold hover:bg-cyan-500 disabled:opacity-50"><Printer size={16}/>{printing ? 'Preparing…' : voided ? 'Voided check' : savedCheck ? 'Print again' : pending ? 'Retry print' : 'Print check'}</button>
           </div>
         </form>
         <div className="bg-slate-900 p-3 sm:p-5"><p className="mb-2 text-xs font-semibold text-slate-400">Check preview</p>
           <div className="overflow-x-auto rounded-lg border border-slate-700 bg-slate-800 p-2">
-            <div className="h-[88.9mm] w-[215.9mm] overflow-hidden bg-white">{check}</div>
+            <div className="relative h-[88.9mm] w-[215.9mm] overflow-hidden bg-white">{check}{voided && <div className="pointer-events-none absolute inset-0 flex items-center justify-center" aria-label="VOID check preview"><span className="-rotate-12 border-8 border-red-700/70 px-10 py-2 text-8xl font-black tracking-widest text-red-700/70">VOID</span></div>}</div>
           </div>
         </div>
       </div>

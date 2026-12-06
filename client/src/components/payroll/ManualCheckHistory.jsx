@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react'
 import { supabase } from '../../lib/supabase'
-import { loadManualChecks } from '../../utils/manualCheckPersistence'
+import { isManualCheckVoid, loadManualChecks } from '../../utils/manualCheckPersistence'
 
 const pageSize = 25
 const inputClass = 'mt-1 w-full rounded-lg border border-slate-700 bg-[#08101c] px-3 py-2 text-sm text-white outline-none focus:border-cyan-500 [color-scheme:dark]'
 const buttonClass = 'rounded-lg border border-slate-700 px-3 py-1.5 text-xs hover:border-slate-500 disabled:opacity-50'
-const checkLabel = row => `#${row.check_number} · ${row.pay_date} · ${row.payee} · $${(Number(row.amount_cents) / 100).toFixed(2)}`
+const checkLabel = row => `${isManualCheckVoid(row) ? 'VOID · ' : ''}#${row.check_number} · ${row.pay_date} · ${row.payee} · $${(Number(row.amount_cents) / 100).toFixed(2)}`
 
 export default function ManualCheckHistory({ savedCheck, onSelect, disabled, refreshKey }) {
   const [search, setSearch] = useState('')
