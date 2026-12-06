@@ -42,7 +42,15 @@ const employee = { id: employeeId, employee_number: 1, first_name: 'Synthetic', 
 await context.exposeBinding('__recordSyntheticPrint', ({ page }) => { state.printCalls.push(page.url()) })
 await context.addInitScript(({ token, user }) => {
   window.__syntheticPrintCalls = 0
-  window.print = () => { window.__syntheticPrintCalls++; void window.__recordSyntheticPrint() }
+  window.__syntheticPrintSnapshot = null
+  window.print = () => {
+    window.__syntheticPrintSnapshot = {
+      stocks:[...document.querySelectorAll('.payroll-check-stock')].map(element => element.innerText),
+      micr:[...document.querySelectorAll('.payroll-micr')].map(element => element.innerText),
+      draftMarks:document.querySelectorAll('[aria-label="Draft check preview"]').length,
+    }
+    window.__syntheticPrintCalls++; void window.__recordSyntheticPrint()
+  }
   if (location.origin === 'http://127.0.0.1:4191') localStorage.setItem('sb-127-auth-token', JSON.stringify({ access_token: token, refresh_token: 'synthetic', expires_at: 4102444800, expires_in: 3600, token_type: 'bearer', user }))
 }, { token, user })
 context.on('page', page => page.on('pageerror', error => state.errors.push(error.message)))
@@ -133,6 +141,9 @@ page.setDefaultTimeout(15000)
 await page.clock.setFixedTime(new Date('2026-12-05T17:00:00Z'))
 const blankButton = () => page.getByRole('button', { name: 'Blank check', exact: true })
 const dialog = () => page.getByRole('dialog', { name: 'Blank check', exact: true })
+const newPrintName = 'Create and print'
+const reprintName = /Reprint check #\d+/
+const checkStatus = () => dialog().getByLabel('Manual check status', { exact:true })
 const formField = label => dialog().getByLabel(label, { exact: true })
 const words = () => formField('Amount in words').evaluate(el => el.value)
 const open = async () => { await blankButton().click(); await dialog().waitFor() }
@@ -143,14 +154,14 @@ async function fillCheck({ payee = 'Vendor <Special> & Co', date = '2026-12-07',
   await formField('Amount ($)').fill(amount)
   await formField('Memo').fill(memo)
 }
-async function openedPopup(name = 'Print check') {
+async function openedPopup(name = newPrintName) {
   const opened = context.waitForEvent('page')
   await dialog().getByRole('button', { name, exact: true }).click()
   const popup = await opened
   popup.setDefaultTimeout(15000)
   return popup
 }
-async function printPopup(name = 'Print check') {
+async function printPopup(name = newPrintName) {
   const popup = await openedPopup(name)
   try {
     await popup.locator('.payroll-check-stock').first().waitFor()
@@ -187,12 +198,34 @@ async function assertCheckNumber(popup, number) {
   micr.forEach(text => assert.ok(text.startsWith(`C${String(number).padStart(6,'0')}C `), 'All copies use the ordinary payroll six-digit MICR number'))
   await checkPageGeometry(popup)
   assert.equal(await formField('Check number').inputValue(), String(number))
+  assert.match(await checkStatus().innerText(),new RegExp(`Saved manual check #${number}`))
+  assert.equal(await dialog().getByLabel('Draft check preview',{ exact:true }).count(),0)
+  const atPrint = await popup.evaluate(() => window.__syntheticPrintSnapshot)
+  assert.equal(atPrint.stocks.length,3,'The actual print call must receive all three numbered copies')
+  assert.equal(atPrint.draftMarks,0,'Draft preview watermarks must never enter the printed check')
+  atPrint.stocks.forEach(text => {
+    assert.ok(text.includes(String(number)))
+    assert.doesNotMatch(text,/\bDRAFT\b|\bAutomatic\b/,'A valid printed copy must show the assigned number, never a draft placeholder')
+  })
+  atPrint.micr.forEach(text => assert.ok(text.startsWith(`C${String(number).padStart(6,'0')}C `)))
 }
 async function assertSingleLetterPdf(popup, filename) {
   const pdf = await popup.pdf({path:`${output}/${filename}`,preferCSSPageSize:true,printBackground:true})
   const raw = pdf.toString('latin1')
   assert.equal((raw.match(/\/Type\s*\/Page\b/g) || []).length,1, 'Three check copies must export as one PDF page')
   assert.match(raw,/\/MediaBox\s*\[\s*0\s+0\s+612\s+792\s*\]/, 'The PDF must retain US Letter stock')
+}
+async function assertDraftState({ scrollToCopies=false } = {}) {
+  await checkStatus().getByText('New manual check — not saved',{ exact:true }).waitFor()
+  assert.equal(await dialog().getByLabel('Draft check preview',{ exact:true }).count(),3,'Each unsaved copy must clearly identify itself as a draft')
+  assert.equal(await dialog().locator('.payroll-check-stock').getByText('Automatic',{ exact:true }).count(),3,'An unsaved copy must explicitly show automatic numbering instead of an unexplained blank')
+  assert.equal(await dialog().getByRole('button',{ name:newPrintName,exact:true }).count(),1)
+  assert.equal(await dialog().getByRole('button',{ name:reprintName }).count(),0)
+  if (scrollToCopies) {
+    await dialog().locator('.payroll-check-stock').last().scrollIntoViewIfNeeded()
+    const status = await checkStatus().boundingBox(), frame = await dialog().boundingBox()
+    assert.ok(status.y >= frame.y && status.y + status.height <= Math.min(frame.y + frame.height,1000),'The current state and number explanation must remain visible while viewing the bottom copy')
+  }
 }
 async function assertUnifiedStockLayouts() {
   const [{default:PayrollCheck},{default:CompanyPayrollCheck}] = await Promise.all([
@@ -254,10 +287,13 @@ async function assertUnifiedStockLayouts() {
   } finally {await fixturePage.close()}
 }
 async function newCheck() {
+  const before = state.issueCalls.length
   await dialog().getByRole('button', { name: 'New check', exact: true }).click()
   assert.equal(await formField('Pay to').inputValue(), '')
   assert.equal(await formField('Amount ($)').inputValue(), '')
   assert.equal(await formField('Check number').inputValue(), '')
+  await assertDraftState()
+  assert.equal(state.issueCalls.length,before,'Choosing New check clears the editor without issuing a number')
 }
 
 try {
@@ -272,19 +308,22 @@ try {
   assert.equal(await formField('Pay to').inputValue(), '')
   assert.equal(await formField('Amount ($)').inputValue(), '')
   assert.equal(await formField('Check number').inputValue(), '')
-  assert.equal(await formField('Check number').getAttribute('placeholder'), 'Automatic')
+  assert.equal(await formField('Check number').getAttribute('placeholder'), 'Assigned on creation')
   assert.equal(await formField('Check number').isEditable(), false)
   assert.equal(await formField('Date').inputValue(), '2026-12-05')
   assert.equal(await words(), '')
   assert.equal(state.issueCalls.length, 0, 'Opening a blank form must not reserve a check number')
   assert.equal(state.counter, 15000)
-  await dialog().getByRole('button', { name: 'Print check', exact: true }).click()
+  await assertDraftState({ scrollToCopies:true })
+  await page.screenshot({ path:`${output}/manual-check-draft-status.png`,fullPage:true })
+  state.checks.push('A new manual check is explicitly not saved: all three preview copies are DRAFT with automatic-number placeholders, and its fixed status remains visible when scrolled to the bottom copy without allocating a number')
+  await dialog().getByRole('button', { name: newPrintName, exact: true }).click()
   await dialog().getByRole('alert').first().waitFor()
   assert.equal(state.issueCalls.length, 0, 'An invalid form must not reserve a check number')
   state.checks.push('Automatic readonly check number; opening or invalid data never allocates a number')
 
   await fillCheck({ amount: '-1' })
-  await dialog().getByRole('button', { name: 'Print check', exact: true }).click()
+  await dialog().getByRole('button', { name: newPrintName, exact: true }).click()
   await dialog().getByRole('alert').first().waitFor()
   await formField('Amount ($)').fill('1234.56')
   const expected = 'One thousand two hundred thirty-four dollars and 56/100'
@@ -309,8 +348,13 @@ try {
   await assertSingleLetterPdf(popup, 'printed-three-copies.pdf')
   await popup.close()
   assert.equal(await formField('Pay to').isEditable(), false, 'Issued check details must remain frozen')
+  await dialog().locator('.payroll-check-stock').last().scrollIntoViewIfNeeded()
+  const savedStatusBox = await checkStatus().boundingBox(), savedDialogBox = await dialog().boundingBox()
+  assert.ok(savedStatusBox.y >= savedDialogBox.y && savedStatusBox.y + savedStatusBox.height <= 1000,'The saved check number must stay visible above all preview copies')
+  assert.match(await checkStatus().innerText(),/Saved manual check #15001 — reprint/)
+  await page.screenshot({ path:`${output}/manual-check-saved-status.png`,fullPage:true })
   const firstIssued = JSON.stringify(state.ledger[0])
-  const reprint = await printPopup('Print again')
+  const reprint = await printPopup(reprintName)
   await assertCheckNumber(reprint, 15001)
   await reprint.close()
   assert.equal(state.issueCalls.length, 1, 'Reprinting a saved check must not call the allocator again')
@@ -323,7 +367,7 @@ try {
   assert.equal(await blankButton().evaluate(el => el === document.activeElement), true)
   await open()
   await dialog().getByLabel('Saved manual checks', { exact: true }).selectOption(state.ledger[0].id)
-  const recovered = await printPopup('Print again')
+  const recovered = await printPopup(reprintName)
   await assertCheckNumber(recovered, 15001)
   await recovered.close()
   assert.equal(state.issueCalls.length, 1)
@@ -358,6 +402,8 @@ try {
   assert.equal(state.counter, 15003, 'The server may commit before the response is lost')
   assert.equal(state.ledger.length, 3)
   assert.equal(await formField('Pay to').isEditable(), false, 'An uncertain request must preserve its original payment data')
+  assert.match(await checkStatus().innerText(),/Check creation not confirmed/)
+  assert.doesNotMatch(await dialog().innerText(),/no check number issued/i,'An uncertain creation may already have committed a number and must not claim that none was issued')
   const uncertainRequest = structuredClone(state.issueCalls.at(-1))
   if (!lostPopup.isClosed()) await lostPopup.close()
   await dialog().getByRole('button', { name: 'Close', exact: true }).click()
@@ -365,6 +411,10 @@ try {
   assert.equal(await formField('Pay to').inputValue(), 'Lost response vendor')
   assert.equal(await formField('Amount ($)').inputValue(), '25.01')
   assert.equal(await formField('Pay to').isEditable(), false, 'Reopening an uncertain check must preserve its locked payment data')
+  assert.match(await checkStatus().innerText(),/Check creation not confirmed/)
+  assert.doesNotMatch(await dialog().innerText(),/no check number issued/i,'Reopening an uncertain creation must continue to describe recovery of the same check')
+  assert.equal(await dialog().getByRole('button',{ name:'Retry print',exact:true }).count(),1)
+  assert.equal(await dialog().getByRole('button',{ name:newPrintName,exact:true }).count(),0,'An uncertain creation must offer recovery of the same request, not another new check')
   const retryPopup = await printPopup('Retry print')
   await assertCheckNumber(retryPopup, 15003)
   await retryPopup.close()
@@ -383,10 +433,10 @@ try {
   await duringSavePopup.close()
   assert.equal(await formField('Pay to').isEditable(), false)
   heldIssueRelease.resolve()
-  await dialog().getByRole('button', { name: 'Print again', exact: true }).waitFor()
+  await dialog().getByRole('button', { name: reprintName, exact: true }).waitFor()
   assert.equal(await formField('Check number').inputValue(), '15004')
   const callsBeforeClosedReprint = state.issueCalls.length
-  const closedReprint = await printPopup('Print again')
+  const closedReprint = await printPopup(reprintName)
   await assertCheckNumber(closedReprint, 15004)
   await closedReprint.close()
   assert.equal(state.issueCalls.length, callsBeforeClosedReprint)
@@ -400,7 +450,7 @@ try {
   await waitUntil(heldFontStarted.promise, 'Font preparation did not start')
   assert.equal(await formField('Pay to').isDisabled(), true)
   await earlyPopup.close()
-  await dialog().getByRole('button', { name: 'Print check', exact: true }).waitFor()
+  await dialog().getByRole('button', { name: newPrintName, exact: true }).waitFor()
   assert.equal(await formField('Pay to').isEditable(), true)
   heldFontRelease.resolve()
   assert.equal(state.counter, 15004, 'Closing before save must not consume a check number')
@@ -420,8 +470,20 @@ try {
   await formField('Amount ($)').fill('0.01')
   assert.equal(await words(), 'Zero dollars and 01/100')
   assert.equal(await formField('Check number').isEditable(), false)
+  await assertDraftState({ scrollToCopies:true })
   await page.screenshot({ path: `${output}/manual-check-mobile.png`, fullPage: true })
   state.checks.push('Mobile entry keeps automatic numbering, fresh blank fields and exact one-cent wording')
+  const mobileHistory = formField('Saved manual checks')
+  await mobileHistory.locator(`option[value="${state.ledger[0].id}"]`).waitFor({ state:'attached' })
+  const mobileIssues = state.issueCalls.length
+  await mobileHistory.selectOption(state.ledger[0].id)
+  await checkStatus().getByText('Saved manual check #15001 — reprint',{ exact:true }).waitFor()
+  await dialog().locator('.payroll-check-stock').last().scrollIntoViewIfNeeded()
+  const mobileSavedStatus = await checkStatus().boundingBox(), mobileSavedDialog = await dialog().boundingBox()
+  assert.ok(mobileSavedStatus.y >= mobileSavedDialog.y && mobileSavedStatus.y + mobileSavedStatus.height <= 844,'The saved number and longer cancellation explanation must remain visible on mobile while viewing the last copy')
+  assert.match(await checkStatus().innerText(),/cancel/i,'The saved state explains that dismissing printing does not cancel the saved check')
+  assert.equal(state.issueCalls.length,mobileIssues,'Inspecting a saved check on mobile cannot allocate another number')
+  await page.screenshot({ path:`${output}/manual-check-mobile-saved-status.png`,fullPage:true })
 
   // Seed only synthetic historical records after all issuance assertions. The
   // oldest check is beyond both the former 20-row limit and PostgREST's 1000-row cap.
@@ -471,9 +533,11 @@ try {
   assert.ok(state.historyCalls.some(query => query.check_number === 'eq.10000' && Number(query.offset || 0) === 0))
   await savedChecks().selectOption(archiveRows[0].id)
   assert.equal(await formField('Pay to').inputValue(), archiveRows[0].payee)
+  assert.match(await checkStatus().innerText(),/Saved manual check #10000 — reprint/)
+  assert.equal(await dialog().getByRole('button',{ name:'Reprint check #10000',exact:true }).count(),1,'Selecting history must clearly offer reprinting that original number')
   const callsBeforeArchiveReprint = state.issueCalls.length
   const oldCheckSnapshot = JSON.stringify(archiveRows[0])
-  const historicalPopup = await printPopup('Print again')
+  const historicalPopup = await printPopup(reprintName)
   await assertCheckNumber(historicalPopup, 10000)
   await historicalPopup.getByText(archiveRows[0].payee, { exact: true }).first().waitFor()
   await historicalPopup.close()
@@ -557,6 +621,7 @@ try {
   await confirmVoid().click()
   await voidedButton().waitFor()
   assert.equal(await voidedButton().isDisabled(), true)
+  assert.match(await checkStatus().innerText(),/VOID manual check #10000/)
   assert.equal(state.voidCalls.length, 1)
   assert.equal(state.voids.length, 1)
   assert.equal(state.voids[0].manual_check_id, archiveRows[0].id)
@@ -604,7 +669,7 @@ try {
   assert.equal(await formField('Check number').inputValue(), '10001')
   assert.equal(await voidReason().inputValue(), 'Duplicate manual payment')
   assert.equal(await dialog().evaluate(element => element.contains(document.activeElement) && !document.activeElement.matches(':disabled')), true, 'Reopening an uncertain void must focus an enabled control inside the dialog')
-  assert.equal(await dialog().getByRole('button', { name: 'Print again', exact: true }).isDisabled(), true, 'An uncertain void cannot allow printing')
+  assert.equal(await dialog().getByRole('button', { name: reprintName, exact: true }).isDisabled(), true, 'An uncertain void cannot allow printing')
   await retryVoid.click()
   await voidedButton().waitFor()
   assert.equal(state.voids.length, 2, 'A retry cannot append another void event')
@@ -617,12 +682,12 @@ try {
 
   await searchArchive('#10002')
   await savedChecks().selectOption(archiveRows[2].id)
-  await dialog().getByRole('button', { name: 'Print again', exact: true }).waitFor()
+  await dialog().getByRole('button', { name: reprintName, exact: true }).waitFor()
   // Another administrator voids this selected record after it was loaded. The
   // mandatory fresh read immediately before printing must detect that change.
   state.voids.push({ manual_check_id: archiveRows[2].id, voided_by: adminId, voided_at: '2026-12-05T19:00:00.000Z', reason: 'Voided in another session' })
   const printsBeforeStaleReprint = state.printCalls.length
-  const stalePopup = await openedPopup('Print again')
+  const stalePopup = await openedPopup(reprintName)
   await voidedButton().waitFor()
   assert.equal(await voidedButton().isDisabled(), true)
   if (!stalePopup.isClosed()) await stalePopup.waitForEvent('close')

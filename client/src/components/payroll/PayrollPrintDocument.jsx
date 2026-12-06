@@ -75,6 +75,8 @@ export default function PayrollPrintDocument({
   const hasRecordedRows = editableRows.length !== displayedRows.length
   const allRecorded = displayedRows.every(item => Boolean(item.recordedCheck))
   const allNumbered = displayedRows.every(item => assignedNumber(item) !== null)
+  const savedCount = displayedRows.filter(item => assignedNumber(item) !== null).length
+  const newCount = displayedRows.length - savedCount
 
   function updateDates(value, rowKey) {
     if (locked) return
@@ -154,6 +156,7 @@ export default function PayrollPrintDocument({
             <div className="text-xs text-slate-400">
               {displayedRows.length} {paRowsReady ? 'ready to print' : 'checks · PA tax setup required'} · {confirmedRows || allRecorded ? 'Saved checks — original numbers' : 'Review dates before saving'}
             </div>
+            <p aria-label="Payroll check status" className="mt-1 text-xs text-cyan-200">{[newCount > 0 ? `New checks to create: ${newCount}` : '', savedCount > 0 ? `Saved checks to reprint: ${savedCount}` : ''].filter(Boolean).join(' · ')}</p>
           </div>
           <div className="flex flex-wrap items-end gap-2">
             <label className="text-xs font-semibold text-slate-300">

@@ -55,11 +55,12 @@ export default function ManualCheckHistory({ savedCheck, onSelect, disabled, ref
     <p id="manual-check-search-help" className="mt-1 text-xs text-slate-400">Search all saved checks by full check number or any part of the payee name.</p>
     <label className="mt-3 block text-xs text-slate-300">Saved manual checks
       <select aria-label="Saved manual checks" className={inputClass} value={savedCheck?.id || ''} disabled={disabled || loading || Boolean(error)} onChange={event => selectCheck(event.target.value)}>
-        <option value="">New check</option>
+        <option value="">New check — empty draft</option>
         {selectedOutsidePage && <option value={savedCheck.id}>{checkLabel(savedCheck)} (selected)</option>}
         {rows.map(row => <option key={row.id} value={row.id}>{checkLabel(row)}</option>)}
       </select>
     </label>
+    <p className="mt-1 text-xs text-slate-400">Choose a saved check to reprint its original number. New check starts an empty draft.</p>
     {error ? <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-amber-200" role="alert">
       <span>Saved checks could not be loaded. {error}</span>
       <button type="button" disabled={disabled} className={buttonClass} onClick={() => setRetry(value => value + 1)}>Retry loading saved checks</button>

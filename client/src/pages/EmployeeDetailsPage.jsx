@@ -426,6 +426,7 @@ function PrintPreviewModal({
   onCheckAmountChange,
 }) {
   if (!open) return null
+  const checkVoided = ['void', 'voided'].includes(checkStatus)
 
   return (
     <div className="fixed inset-0 z-[1000] flex items-center justify-center bg-black/75 p-4">
@@ -433,7 +434,13 @@ function PrintPreviewModal({
         <div className="no-print flex items-center justify-between border-b border-slate-800 px-5 py-4">
           <div>
             <h2 className="text-xl font-bold text-white">Print preview</h2>
-            <p className="mt-1 text-sm text-slate-400">Check + payment report</p>
+            <p aria-label="Employee check status" className="mt-1 text-sm text-slate-300">{checkVoided
+              ? `VOID check #${checkNumber}. This number stays in history and cannot be printed as an active check.`
+              : confirmationPending
+              ? `Check #${checkNumber}: confirmation is not finished. Retry Save and Print keeps this number.`
+              : checkStatus === 'draft'
+                ? `New draft #${checkNumber}. The number is already assigned. Print confirms the check; closing voids the draft.`
+                : `Saved check #${checkNumber}. Printing keeps the original number and payment details.`}</p>
           </div>
 
           <div className="flex flex-wrap items-end justify-end gap-3">
@@ -463,11 +470,11 @@ function PrintPreviewModal({
 
             <button
               onClick={onPrintAndSave}
-              disabled={printing || totals?.taxMeta?.isReady === false}
+              disabled={printing || checkVoided || totals?.taxMeta?.isReady === false}
               className="inline-flex items-center gap-2 rounded-lg bg-cyan-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-cyan-500 disabled:opacity-60"
             >
               <Printer size={16} />
-              {printing ? 'Preparing...' : confirmationPending ? 'Retry Save and Print' : 'Print'}
+              {printing ? 'Preparing...' : checkVoided ? 'Voided check' : confirmationPending ? 'Retry Save and Print' : 'Print'}
             </button>
 
             <button

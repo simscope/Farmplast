@@ -38,6 +38,16 @@ export default function ManualCheckDialog({ onClose, pendingRequest, onRequestSt
   const voided = isManualCheckVoid(savedCheck)
   const voidRecord = Array.isArray(savedCheck?.void_record) ? savedCheck.void_record[0] : savedCheck?.void_record
   const working = printing || voiding
+  const checkStatus = voided ? `VOID manual check #${savedCheck.check_number}`
+    : voidUncertain ? `Void not confirmed for check #${savedCheck.check_number}`
+    : savedCheck ? `Saved manual check #${savedCheck.check_number} — reprint`
+    : pending ? 'Check creation not confirmed' : 'New manual check — not saved'
+  const statusDescription = voided ? 'This check stays in history. Its number cannot be reused.'
+    : voidUncertain ? 'Use Retry void to confirm the saved status before printing.'
+    : savedCheck ? `All three copies use check #${savedCheck.check_number}. Reprinting keeps the same number and payment details. Cancelling the print dialog does not cancel this saved check.`
+    : pending ? 'Use Retry print to recover the same check and number.'
+    : 'No number has been issued. Create and print saves one new check and assigns its number to all three copies.'
+  const unsaved = !savedCheck
   const update = (field, value) => { setForm(previous => ({...previous,[field]:value})); setErrors([]) }
   const check = <PayrollCheck manualFields={{payee:form.payee.trim(),memo:form.memo.trim(),amount}}
     checkNumber={savedCheck ? String(savedCheck.check_number) : ''} payDate={form.payDate} />
@@ -182,8 +192,13 @@ export default function ManualCheckDialog({ onClose, pendingRequest, onRequestSt
 
   return <div className="fixed inset-0 z-[1100] flex items-center justify-center bg-black/75 p-2 sm:p-4" onKeyDown={keyDown}>
     <section ref={dialog} role="dialog" aria-modal="true" aria-labelledby="manual-check-title" className="flex max-h-[96vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-slate-700 bg-[#07111f] text-white shadow-2xl">
-      <header className="flex items-center justify-between gap-3 border-b border-slate-800 px-4 py-3 sm:px-5">
-        <div><h2 id="manual-check-title" className="text-lg font-bold">Blank check</h2><p className="text-xs text-slate-400">Enter the check details. The amount in words updates automatically. Prints three copies of the same check on one page.</p></div>
+      <header className="flex shrink-0 items-start justify-between gap-3 border-b border-slate-800 px-4 py-3 sm:px-5">
+        <div className="min-w-0"><h2 id="manual-check-title" className="text-lg font-bold">Blank check</h2>
+          <div aria-label="Manual check status" aria-live="polite" className="mt-1">
+            <p className={`text-sm font-semibold ${voided ? 'text-red-200' : unsaved ? 'text-amber-200' : 'text-cyan-200'}`}>{checkStatus}</p>
+            <p className="mt-1 text-xs text-slate-300">{statusDescription}</p>
+          </div>
+        </div>
         <button type="button" aria-label="Close blank check" onClick={closeDialog} disabled={working} className="rounded-lg p-2 text-slate-300 hover:bg-slate-800 disabled:opacity-50"><X size={20}/></button>
       </header>
       <div className="overflow-y-auto">
@@ -206,25 +221,25 @@ export default function ManualCheckDialog({ onClose, pendingRequest, onRequestSt
           <fieldset disabled={working || pending || Boolean(savedCheck)}>
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <label className="text-xs text-slate-300 sm:col-span-2">Pay to<input ref={payeeInput} className={inputClass} value={form.payee} onChange={event=>update('payee',event.target.value)} maxLength={100} autoComplete="off" /></label>
-            <label className="text-xs text-slate-300">Check number<input className={inputClass} value={savedCheck ? String(savedCheck.check_number) : ''} placeholder="Automatic" readOnly /></label>
+            <label className="text-xs text-slate-300">Check number<input className={inputClass} value={savedCheck ? String(savedCheck.check_number) : ''} placeholder="Assigned on creation" readOnly /></label>
             <label className="text-xs text-slate-300">Date<input className={inputClass} type="date" value={form.payDate} onChange={event=>update('payDate',event.target.value)} /></label>
             <label className="text-xs text-slate-300">Amount ($)<input className={inputClass} value={form.amount} onChange={event=>update('amount',event.target.value)} inputMode="decimal" placeholder="0.00" autoComplete="off" /></label>
             <label className="text-xs text-slate-300 sm:col-span-2 lg:col-span-3">Amount in words<input className={`${inputClass} text-cyan-100`} value={amount?.words || ''} readOnly tabIndex={-1} /></label>
             <label className="text-xs text-slate-300 sm:col-span-2 lg:col-span-4">Memo<input className={inputClass} value={form.memo} onChange={event=>update('memo',event.target.value)} maxLength={140} autoComplete="off" /></label>
           </div>
           </fieldset>
-          <p className="mt-2 text-xs text-slate-400">{voided ? 'This check is VOID. Its number will never be reused.' : savedCheck ? `Saved check #${savedCheck.check_number}. Reprinting keeps this number and the original payment details.` : 'The check number is assigned automatically from the shared check sequence when you print.'}</p>
+          <p className="mt-2 text-xs text-slate-400">{voided ? 'This check is VOID. Its number will never be reused.' : savedCheck ? `Saved check #${savedCheck.check_number}. Reprinting keeps the original details. Use Void check if it was created by mistake.` : pending ? 'Creation is not confirmed. Retry print recovers the same check and number. Closing this window does not cancel an already saved check.' : 'Create and print assigns a number from the same sequence as payroll checks. Closing an unused draft does not issue a check.'}</p>
           {errors.length > 0 && <ul role="alert" className="mt-3 list-inside list-disc rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-200">{errors.map(message=><li key={message}>{message}</li>)}</ul>}
           <div className="mt-4 flex flex-wrap justify-end gap-2">
-            <button type="button" onClick={newCheck} disabled={working || pending || voidConfirm || voidUncertain} className="mr-auto rounded-lg border border-cyan-600 px-4 py-2 text-sm text-cyan-200 disabled:opacity-50">New check</button>
+            <button type="button" onClick={newCheck} title="Start an empty draft without creating a check or assigning a number" disabled={working || pending || voidConfirm || voidUncertain} className="mr-auto rounded-lg border border-cyan-600 px-4 py-2 text-sm text-cyan-200 disabled:opacity-50">New check</button>
             {savedCheck && !voided && !voidConfirm && <button type="button" onClick={() => { setVoidConfirm(true); setErrors([]) }} disabled={working || pending} className="rounded-lg border border-red-500/60 px-4 py-2 text-sm text-red-200 hover:bg-red-500/10 disabled:opacity-50">Void check</button>}
             <button type="button" onClick={closeDialog} disabled={working} className="rounded-lg border border-slate-700 px-4 py-2 text-sm hover:border-slate-500 disabled:opacity-50">Close</button>
-            <button ref={printButton} type="submit" disabled={working || voided || voidConfirm || voidUncertain} className="inline-flex items-center gap-2 rounded-lg bg-cyan-600 px-4 py-2 text-sm font-semibold hover:bg-cyan-500 disabled:opacity-50"><Printer size={16}/>{printing ? 'Preparing…' : voided ? 'Voided check' : savedCheck ? 'Print again' : pending ? 'Retry print' : 'Print check'}</button>
+            <button ref={printButton} type="submit" disabled={working || voided || voidConfirm || voidUncertain} className="inline-flex items-center gap-2 rounded-lg bg-cyan-600 px-4 py-2 text-sm font-semibold hover:bg-cyan-500 disabled:opacity-50"><Printer size={16}/>{printing ? 'Preparing…' : voided ? 'Voided check' : savedCheck ? `Reprint check #${savedCheck.check_number}` : pending ? 'Retry print' : 'Create and print'}</button>
           </div>
         </form>
-        <div className="bg-slate-900 p-3 sm:p-5"><p className="mb-2 text-xs font-semibold text-slate-400">Check preview · 3 copies on one page</p>
+        <div className="bg-slate-900 p-3 sm:p-5"><p className="mb-2 text-xs font-semibold text-slate-400">{unsaved ? pending ? 'Creation status not confirmed · use Retry print to recover the same check · 3 copies on one page' : 'Draft preview · no check number issued · 3 copies on one page' : `Check #${savedCheck.check_number} · 3 identical copies on one page`}</p>
           <div className="overflow-x-auto rounded-lg border border-slate-700 bg-slate-800 p-2">
-            <div className="relative h-[279.4mm] w-[215.9mm] overflow-hidden bg-white">{check}{voided && [0,1,2].map(copy => <div key={copy} style={{top:`${copy * 88.9}mm`,height:'88.9mm'}} className="pointer-events-none absolute inset-x-0 flex items-center justify-center" aria-label="VOID check preview"><span className="-rotate-12 border-8 border-red-700/70 px-10 py-2 text-8xl font-black tracking-widest text-red-700/70">VOID</span></div>)}</div>
+            <div className="relative h-[279.4mm] w-[215.9mm] overflow-hidden bg-white">{check}{(voided || unsaved) && [0,1,2].map(copy => <div key={copy} style={{top:`${copy * 88.9}mm`,height:'88.9mm'}} className="pointer-events-none absolute inset-x-0 flex items-center justify-center" aria-label={voided ? 'VOID check preview' : 'Draft check preview'}><span className={`-rotate-12 border-8 px-10 py-2 text-8xl font-black tracking-widest ${voided ? 'border-red-700/70 text-red-700/70' : 'border-slate-500/30 text-slate-500/30'}`}>{voided ? 'VOID' : 'DRAFT'}</span></div>)}</div>
           </div>
         </div>
       </div>

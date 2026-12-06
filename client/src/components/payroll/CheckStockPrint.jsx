@@ -195,7 +195,7 @@ export default function CheckStockPrint({
   const amountWords = manual ? manualFields.amount?.words ?? '' : capitalizeFirstLetter(amountToWords(amount))
 
   const rawCheckNumber = Number(checkNumber || employee?.last_check_number || 0)
-  const checkNumberTop = manual ? String(checkNumber || '') : checkNumber === 'pending' ? 'Automatic' : String(rawCheckNumber)
+  const checkNumberTop = manual ? String(checkNumber || 'Automatic') : checkNumber === 'pending' ? 'Automatic' : String(rawCheckNumber)
   const checkNumberMicr = (manual && !checkNumber) || checkNumber === 'pending' ? '' : String(rawCheckNumber).padStart(6, '0')
 
   const memoText =
