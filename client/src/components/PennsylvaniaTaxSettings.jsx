@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { supabase } from '../lib/supabase'
 import { normalizeTaxAddress, taxAddressErrors } from '../utils/taxAddress'
 import {
@@ -29,13 +29,25 @@ function TaxInput({ name, label, value, onChange, help, ...inputProps }) {
 }
 
 export default function PennsylvaniaTaxSettings({ form, setForm }) {
-  const [lookingUp, setLookingUp] = useState(false)
-  const [lookupError, setLookupError] = useState('')
-  const [lookupResult, setLookupResult] = useState(null)
+  const [lookup, setLookup] = useState({ status:'idle' })
+  const previousLookup = useRef(null)
+  const manualRateRevision = useRef(0)
   const address = normalizeTaxAddress(form.residence_address)
+  const addressKey = JSON.stringify(address)
+  const employeeId = form.id
+  const lookupKey = JSON.stringify([employeeId ?? null, addressKey])
+  const lookingUp = lookup.key === lookupKey && lookup.status === 'loading'
+  const lookupError = lookup.key === lookupKey ? lookup.error : ''
+  const lookupResult = lookup.key === lookupKey ? lookup.result : null
   const settings = normalizePaTaxSettings(form.pa_tax_settings)
+  const locationSource = settings.location_source
   const usingMuncySettings = settings.local_rate_preset === 'muncy_2026'
-  const update = (key, value) => setForm(previous => {
+  const update = (key, value) => {
+    if (['resident_psd','resident_eit_rate','work_psd','work_eit_rate','lst_annual','lst_low_income_threshold','lst_nonexempt_annual'].includes(key)) {
+      manualRateRevision.current++
+      setLookup({status:'idle'})
+    }
+    setForm(previous => {
     const nextSettings = {
       ...normalizePaTaxSettings(previous.pa_tax_settings),
       [key]: value,
@@ -50,9 +62,10 @@ export default function PennsylvaniaTaxSettings({ form, setForm }) {
       if (!matchesMuncy) nextSettings.local_rate_preset = ''
     }
     return { ...previous, pa_tax_settings: nextSettings }
-  })
+    })
+  }
   const updateAddress = (key, value) => {
-    setLookupResult(null)
+    setLookup({status:'idle'})
     setForm(previous => {
       const previousAddress = normalizeTaxAddress(previous.residence_address)
       const nextAddress = { ...previousAddress, [key]:value }
@@ -70,25 +83,42 @@ export default function PennsylvaniaTaxSettings({ form, setForm }) {
       } }
     })
   }
-  const findRates = async () => {
-    const errors = taxAddressErrors(address)
-    if (errors.length) { setLookupError(errors.join(' ')); return }
-    setLookingUp(true); setLookupError('')
-    try {
-      const { data } = await supabase.auth.getSession()
-      const response = await fetch('/api/pa-tax-lookup', { method:'POST', headers:{ 'Content-Type':'application/json', Authorization:`Bearer ${data.session?.access_token || ''}` }, body:JSON.stringify({ address }) })
-      const result = await response.json()
-      if (!response.ok) throw Error(result.error || 'Tax lookup failed.')
-      setLookupResult({ ...result, requestAddress:JSON.stringify(address), requestId:form.id })
-      setForm(previous => JSON.stringify(normalizeTaxAddress(previous.residence_address)) !== JSON.stringify(address) || previous.id !== form.id ? previous : ({ ...previous, pa_tax_settings:{ ...normalizePaTaxSettings(previous.pa_tax_settings),
-        resident:address.state === 'PA', residence_state:address.state, resident_psd:result.home.psd,
-        resident_eit_rate:result.home.resident_eit_rate, work_psd:result.work.psd, work_eit_rate:result.work.nonresident_eit_rate,
-        lst_annual:result.work.lst_annual, lst_low_income_threshold:result.work.lst_low_income_threshold,
-        lst_nonexempt_annual:result.work.lst_nonexempt_annual, location_verified:false,
-        location_source:result.source, local_rate_preset:'',
-      } }))
-    } catch (error) { setLookupError(error.message) } finally { setLookingUp(false) }
-  }
+  useEffect(() => {
+    const previous = previousLookup.current
+    previousLookup.current = { key:lookupKey, employeeId }
+    // Reopening a previously looked-up or manually configured address preserves
+    // its rates. An unsourced saved address retries without another edit.
+    if (locationSource && (!previous || previous.key === lookupKey || previous.employeeId !== employeeId)) return
+    const requestAddress = JSON.parse(addressKey)
+    if (taxAddressErrors(requestAddress).length) return
+    let active = true
+    const controller = new AbortController()
+    const revision = manualRateRevision.current
+    const timer = setTimeout(async () => {
+      if (!active || manualRateRevision.current !== revision) return
+      setLookup({key:lookupKey,status:'loading'})
+      try {
+        const { data, error } = await supabase.auth.getSession()
+        if (error) throw error
+        if (!active || manualRateRevision.current !== revision) return
+        const response = await fetch('/api/pa-tax-lookup', { method:'POST', signal:controller.signal, headers:{ 'Content-Type':'application/json', Authorization:`Bearer ${data.session?.access_token || ''}` }, body:JSON.stringify({ address:requestAddress }) })
+        const result = await response.json()
+        if (!response.ok) throw Error(result.error || 'Tax lookup failed.')
+        if (!active || manualRateRevision.current !== revision) return
+        setForm(previousForm => JSON.stringify(normalizeTaxAddress(previousForm.residence_address)) !== addressKey || previousForm.id !== employeeId ? previousForm : ({ ...previousForm, pa_tax_settings:{ ...normalizePaTaxSettings(previousForm.pa_tax_settings),
+          resident:requestAddress.state === 'PA', residence_state:requestAddress.state, resident_psd:result.home.psd,
+          resident_eit_rate:result.home.resident_eit_rate, work_psd:result.work.psd, work_eit_rate:result.work.nonresident_eit_rate,
+          lst_annual:result.work.lst_annual, lst_low_income_threshold:result.work.lst_low_income_threshold,
+          lst_nonexempt_annual:result.work.lst_nonexempt_annual, location_verified:false,
+          location_source:result.source, local_rate_preset:'',
+        } }))
+        setLookup({key:lookupKey,status:'ready',result})
+      } catch (error) {
+        if (active && manualRateRevision.current === revision) setLookup({key:lookupKey,status:'error',error:`Could not automatically update PA tax rates. ${error.message} Current rates are unchanged. Saving and printing remain available.`})
+      }
+    }, 700)
+    return () => { active = false; clearTimeout(timer); controller.abort() }
+  }, [addressKey, employeeId, locationSource, lookupKey, setForm])
   const exemptionLabels = {
     none: 'No exemption',
     low_income: 'Low-income exemption',
@@ -110,10 +140,10 @@ export default function PennsylvaniaTaxSettings({ form, setForm }) {
           <TaxInput name="address-effective" label="Address applies from" value={settings.address_effective_date} onChange={value=>update('address_effective_date',value)} type="date" />
         </div>
         <p className="mt-2 text-xs text-slate-400">Workplace: 100 Sherman Street, Muncy, PA 17756. Verify the home municipality even when the mailing city is Muncy.</p>
-        <button type="button" disabled={lookingUp} onClick={findRates} className="mt-3 rounded-lg border border-cyan-700 px-3 py-2 text-xs text-cyan-200 disabled:opacity-50">{lookingUp ? 'Looking up official rates…' : 'Find official PA tax rates'}</button>
-        <p className="mt-1 text-[11px] text-slate-400">PA addresses are sent to the state DCED lookup. Review the returned location when updating rates. Saving and printing remain available while details are unconfirmed.</p>
+        <p role="status" className="mt-3 text-xs text-cyan-200">{lookingUp ? 'Looking up official PA tax rates automatically…' : lookupResult ? 'Official PA tax rates filled automatically.' : 'PA tax rates update automatically after the home address is complete.'}</p>
+        <p className="mt-1 text-[11px] text-slate-400">PA addresses are sent to the state DCED lookup automatically. Review the returned location when updating rates. Saving and printing remain available while details are unconfirmed.</p>
         {lookupError && <p role="alert" className="mt-2 text-xs text-amber-200">{lookupError}</p>}
-        {lookupResult && lookupResult.requestAddress === JSON.stringify(address) && lookupResult.requestId === form.id && <div className="mt-2 text-xs text-slate-300"><p>Home match: {lookupResult.home.matched_address} — {lookupResult.home.municipality} / {lookupResult.home.school_district} — PSD {lookupResult.home.psd}</p><p>Work match: {lookupResult.work.matched_address} — {lookupResult.work.municipality} — PSD {lookupResult.work.psd}</p><p>Official rates as of {new Date(lookupResult.checked_at).toLocaleDateString('en-US',{timeZone:'America/New_York'})} ({lookupResult.rates_year}).</p></div>}
+        {lookupResult && <div className="mt-2 text-xs text-slate-300"><p>Home match: {lookupResult.home.matched_address} — {lookupResult.home.municipality} / {lookupResult.home.school_district} — PSD {lookupResult.home.psd}</p><p>Work match: {lookupResult.work.matched_address} — {lookupResult.work.municipality} — PSD {lookupResult.work.psd}</p><p>Official rates as of {new Date(lookupResult.checked_at).toLocaleDateString('en-US',{timeZone:'America/New_York'})} ({lookupResult.rates_year}).</p></div>}
         <label className="mt-3 flex items-start gap-2 text-xs text-slate-300"><input type="checkbox" checked={settings.location_verified} disabled={taxAddressErrors(address).length > 0 || lookingUp} onChange={event=>setForm(previous=>({ ...previous, pa_tax_settings:{ ...normalizePaTaxSettings(previous.pa_tax_settings), residence_state:address.state, resident:address.state === 'PA', location_verified:event.target.checked, location_verified_at:event.target.checked ? new Date().toISOString() : '', location_source:settings.location_source || 'manual DCED verification' } }))} />I verified that this home address, municipality, PSD and the local rates below are correct.</label>
       </div>
       <p className="mt-1 text-xs text-slate-400">
@@ -132,10 +162,14 @@ export default function PennsylvaniaTaxSettings({ form, setForm }) {
           <button
             type="button"
             disabled={address.state !== 'PA'}
-            onClick={() => setForm(previous => ({
+            onClick={() => {
+              manualRateRevision.current++
+              setLookup({status:'idle'})
+              setForm(previous => ({
               ...previous,
               pa_tax_settings: getMuncyTaxSettings(previous.pa_tax_settings),
-            }))}
+              }))
+            }}
             className="rounded-lg border border-cyan-700 bg-cyan-950/40 px-3 py-2 text-xs font-semibold text-cyan-200 transition hover:border-cyan-400 disabled:opacity-50"
           >
             Use Muncy — 2026 settings
