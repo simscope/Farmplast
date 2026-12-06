@@ -49,7 +49,7 @@ test('blank, malformed, negative and unsupported numeric inputs never fabricate 
 
 const validForm = { payee: 'Synthetic Payee', payDate: '2026-12-05', checkNumber: '000123', amount: '1234.56', memo: 'Synthetic memo' }
 
-test('manual check validation preserves a typed number and permits blank optional fields', () => {
+test('manual check validation leaves numbering to the server and permits blank memo', () => {
   const form = { ...validForm }
   assert.deepEqual(getManualCheckErrors(form), [])
   assert.equal(form.checkNumber, '000123')
@@ -57,7 +57,7 @@ test('manual check validation preserves a typed number and permits blank optiona
   assert.deepEqual(getManualCheckErrors({ ...validForm, checkNumber: '0'.repeat(12), payee: 'x'.repeat(100), memo: 'x'.repeat(140) }), [])
   assert.ok(getManualCheckErrors({ ...validForm, payee: '   ' }).some(error => /payee name/i.test(error)))
   assert.ok(getManualCheckErrors({ ...validForm, payee: 'x'.repeat(101) }).some(error => /100 characters/.test(error)))
-  for (const checkNumber of ['12a', '12 34', '-1', '1.5', '1'.repeat(13)]) assert.ok(getManualCheckErrors({ ...validForm, checkNumber }).some(error => /Check number/.test(error)))
+  for (const checkNumber of ['Automatic', '12a', '12 34', '-1', '1.5', '1'.repeat(13)]) assert.deepEqual(getManualCheckErrors({ ...validForm, checkNumber }), [])
   assert.ok(getManualCheckErrors({ ...validForm, memo: 'x'.repeat(141) }).some(error => /Memo/.test(error)))
   for (const amount of ['', '0', '0.00', '-0.01', '1.234']) assert.ok(getManualCheckErrors({ ...validForm, amount }).some(error => /amount/.test(error)))
 })

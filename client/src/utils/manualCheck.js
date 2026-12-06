@@ -57,14 +57,12 @@ function isCheckDate(value) {
 export function getManualCheckErrors(form = {}) {
   const payee = String(form.payee ?? '').trim()
   const date = String(form.payDate ?? '').trim()
-  const checkNumber = String(form.checkNumber ?? '').trim()
   const memo = String(form.memo ?? '').trim()
   const amount = parseManualCheckAmount(form.amount)
   const errors = []
   if (!payee) errors.push('Enter the payee name.')
   else if (payee.length > 100) errors.push('Payee name must be 100 characters or fewer.')
   if (!isCheckDate(date)) errors.push('Enter a valid check date (YYYY-MM-DD).')
-  if (checkNumber && !/^\d{1,12}$/.test(checkNumber)) errors.push('Check number must contain 1 to 12 digits, or be blank.')
   if (!amount || amount.cents === 0) errors.push('Enter an amount greater than $0.00, with no more than two decimal places (maximum $999,999,999.99).')
   if (memo.length > 140) errors.push('Memo must be 140 characters or fewer.')
   return errors

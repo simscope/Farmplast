@@ -564,6 +564,7 @@ function buildPayrollReportHtml(week, payrollRows, options = {}) {
 
 export default function PayrollReport({ employees = [] }) {
   const [manualCheckOpen, setManualCheckOpen] = useState(false)
+  const [manualCheckRequest, setManualCheckRequest] = useState(null)
   const weekOptions = getPayrollWeekOptions()
   const defaultWeekStart = weekOptions[0]?.value || getPreviousWeekRange().startText
 
@@ -828,7 +829,7 @@ export default function PayrollReport({ employees = [] }) {
           {error}
         </div>
       ) : null}
-      {manualCheckOpen && <ManualCheckDialog onClose={()=>setManualCheckOpen(false)} />}
+      {manualCheckOpen && <ManualCheckDialog pendingRequest={manualCheckRequest} onRequestState={setManualCheckRequest} onClose={()=>setManualCheckOpen(false)} />}
     </div>
   )
 }
