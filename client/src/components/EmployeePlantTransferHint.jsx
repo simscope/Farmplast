@@ -1,13 +1,5 @@
 export default function EmployeePlantTransferHint({ transfer, saving }) {
-  if (!transfer.available) return null
-  if (!transfer.active) {
-    return (
-      <button type="button" disabled={saving} onClick={transfer.completePreviousTransfer}
-        className="mt-1 text-xs text-cyan-300 underline disabled:opacity-60">
-        Complete a previous plant transfer
-      </button>
-    )
-  }
+  if (!transfer.available || !transfer.active) return null
   return (
     <div className="mt-1 space-y-1 text-xs text-slate-300">
       {transfer.error ? <p role="alert" className="text-amber-300">{transfer.error}</p> : (

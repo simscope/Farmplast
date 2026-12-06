@@ -94,9 +94,6 @@ export default function useEmployeePlantTransfer({ open, allowed, form, setForm 
         ...(previous.id ? { transferNumberEdited: true } : { employee_number_edited: true }),
       }))
     },
-    completePreviousTransfer() {
-      if (available) startTransfer(form.originalAssignment.plant_location)
-    },
     cancelTransfer,
   }
 }
