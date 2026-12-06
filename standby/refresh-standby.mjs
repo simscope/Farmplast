@@ -1,16 +1,16 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import crypto from 'node:crypto'
-import {pathToFileURL} from 'node:url'
+import {pathToFileURL,fileURLToPath} from 'node:url'
 import {ROOT,BACKUPS,ident,literal,readJson,writeJson,run,docker,sql,assertCluster,cleanupWork} from './runtime-utils.mjs'
-const snapshotArg=process.argv[process.argv.indexOf('--snapshot')+1]
-async function main(){
-let lock,work,previousStatus,previousCompose
+async function writeMarker(file,value){const temporary=file+'.next';await writeJson(temporary,value);await fs.rename(temporary,file)}
+export async function refreshStandby({snapshotDirectory}={}){
+let lock,work,previousStatus,previousCompose,previousCurrent
 try{
  const config=await readJson(path.join(ROOT,'config.json'))
  if(config.project!=='eeobivvwjzakbweluwtm'||config.clusterName!=='farmplast-payroll-standby')throw Error('Unexpected standby configuration')
  if(config.mode!=='standby'){console.log(JSON.stringify({status:'skipped_active_standby',mode:config.mode}));return}
- const snapshot=path.resolve(snapshotArg||'')
+ const snapshot=path.resolve(snapshotDirectory||'')
  if(path.dirname(snapshot)!==path.resolve(BACKUPS,'snapshots')||!/^(?:\d{4}-(?:W\d{2}|\d{2})|manual-[A-Za-z0-9-]+)$/.test(path.basename(snapshot)))throw Error('Unexpected snapshot directory')
  const manifest=await readJson(path.join(snapshot,'manifest.json'))
  if(manifest.project!==config.project||manifest.status!=='verified'||!manifest.verification?.rowDigestsMatch)throw Error('Snapshot is not verified')
@@ -19,6 +19,7 @@ try{
  const lockedConfig=await readJson(path.join(ROOT,'config.json'))
  if(lockedConfig.mode!=='standby'){console.log(JSON.stringify({status:'skipped_active_standby',mode:lockedConfig.mode}));return}
  previousStatus=await readJson(path.join(ROOT,'runtime','status.json'))
+ try{previousCurrent=await readJson(path.join(ROOT,'private','current-generation.json'))}catch(error){if(error.code!=='ENOENT')throw error}
  const newerSnapshot=previousStatus.ready&&Date.parse(previousStatus.snapshotAt)>Date.parse(manifest.createdAt)
  if(previousStatus.ready&&previousStatus.storageReady&&(previousStatus.snapshotHash===manifest.encryptedSha256||newerSnapshot)){
   await assertCluster()
@@ -58,6 +59,7 @@ try{
  roleSql+='GRANT anon,authenticated,service_role TO supabase_storage_admin;\n'
  await sql('payroll_base',roleSql)
  const generation='payroll_'+new Date().toISOString().replace(/[^0-9]/g,'').slice(0,14)+'_'+crypto.randomBytes(3).toString('hex')
+ await writeJson(path.join(work,'candidate.json'),{generation,release:path.join(ROOT,'releases',generation),work,snapshotDirectory:snapshot,createdAt:new Date().toISOString()})
  await sql('payroll_base','CREATE DATABASE '+ident(generation)+' TEMPLATE template0 ENCODING '+literal('UTF8')+';')
  await sql(generation,'CREATE SCHEMA extensions;CREATE EXTENSION pgcrypto WITH SCHEMA extensions;CREATE EXTENSION "uuid-ossp" WITH SCHEMA extensions;')
  const bin='E:/SimScopeData/Backups/FarmplastPayroll/tools/pgsql/bin/pg_restore.exe'
@@ -121,11 +123,11 @@ try{
   const check=await fetch('http://127.0.0.1:18624/object/public/employee-photos/'+photo.name.split('/').map(encodeURIComponent).join('/'),{signal:AbortSignal.timeout(60000)})
   if(!check.ok||crypto.createHash('sha256').update(Buffer.from(await check.arrayBuffer())).digest('hex')!==photo.sha256)throw Error('Local Storage photo integrity check failed')
  }
- const state={mode:'standby',ready:true,source:'Supabase',snapshotAt:manifest.createdAt,snapshotHash:manifest.encryptedSha256,generation,release,
+ const state={mode:'standby',ready:true,source:'Supabase',snapshotAt:manifest.createdAt,snapshotHash:manifest.encryptedSha256,snapshotDirectory:snapshot,sourceFingerprint:manifest.sourceFingerprint,generation,release,
   tables:manifest.verification.tables,photos:photos.length,protectedTables:before.filter(t=>helpers.PAYROLL_BUSINESS_SCHEMAS.includes(t.relation.split('.')[0])).length,
   rowDigestsMatch:true,sequenceStatesVerified:expectedSequences!==null,sequences:sequences.length,databaseWriteGuard:true,storageReady:true,refreshedAt:new Date().toISOString()}
- await writeJson(path.join(ROOT,'runtime','status.json'),state)
- await writeJson(path.join(ROOT,'private','current-generation.json'),state)
+ await writeMarker(path.join(ROOT,'runtime','status.json'),state)
+ await writeMarker(path.join(ROOT,'private','current-generation.json'),state)
  await cleanupWork(work);work=null
  console.log(JSON.stringify({status:'updated',snapshotAt:state.snapshotAt,tables:state.tables,photos:state.photos,databaseWriteGuard:true,generation}))
 }catch(error){
@@ -135,8 +137,12 @@ try{
   await fs.writeFile(path.join(ROOT,'private','compose.json'),previousCompose)
   if(previousStatus?.ready)await docker(['compose','-p','farmplast-payroll-standby','-f',path.join(ROOT,'private','compose.json'),'up','-d','--no-deps','--pull','never','auth','rest','storage']).catch(()=>{rollbackHealthy=false})
  }
- if(previousStatus&&lock)await writeJson(path.join(ROOT,'runtime','status.json'),{...previousStatus,ready:previousStatus.ready&&rollbackHealthy,lastRefreshError:error.message})
+ if(previousStatus&&lock)await writeMarker(path.join(ROOT,'runtime','status.json'),{...previousStatus,ready:previousStatus.ready&&rollbackHealthy,lastRefreshError:error.message})
+ if(previousCurrent&&lock&&rollbackHealthy)await writeMarker(path.join(ROOT,'private','current-generation.json'),previousCurrent)
  console.error(JSON.stringify({status:'failed',message:error.message}));process.exitCode=1
 }finally{if(lock){await lock.close();await fs.unlink(path.join(ROOT,'private','refresh.lock'))}}
 }
-await main()
+if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
+ const snapshotIndex=process.argv.indexOf('--snapshot')
+ await refreshStandby({snapshotDirectory:snapshotIndex>=0?process.argv[snapshotIndex+1]:undefined})
+}

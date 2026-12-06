@@ -1,9 +1,10 @@
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+import {releaseMetadataPlugin} from './build/releaseMetadata.mjs'
 
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [react(), tailwindcss(), releaseMetadataPlugin()],
   // React is CommonJS in these packages. Explicit externalization also keeps
   // SSR correct when local dependencies live behind a Windows junction.
   ssr: { external: ['react', 'react/jsx-runtime', 'react/jsx-dev-runtime', 'react-dom', 'react-dom/server', 'lucide-react'] },

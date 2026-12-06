@@ -125,6 +125,43 @@ export function assertBackupCompatibility(manifest,requiredSchemas,contextSchema
   throw Error('Existing backup predates the required Payroll schema/sequence scope; use --fresh to create a new copy without replacing the old archive')
  }
 }
+export function schemaFingerprintSql(schemas){
+ const scope=schemas.map(literal).join(',')
+ return "select md5(jsonb_build_object("+
+ "'schemas',(select jsonb_agg(jsonb_build_array(nspname,nspacl::text) order by nspname) from pg_namespace where nspname in ("+scope+")),"+
+ "'relations',(select jsonb_agg(jsonb_build_array(n.nspname,c.relname,c.relkind,c.relowner::regrole::text,c.relacl::text,c.relrowsecurity,c.relforcerowsecurity,c.reloptions) order by n.nspname,c.relname) from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname in ("+scope+") and c.relkind in ('r','p','v','m','S','c')),"+
+ "'columns',(select jsonb_agg(jsonb_build_array(n.nspname,c.relname,a.attnum,a.attname,format_type(a.atttypid,a.atttypmod),a.attnotnull,a.attidentity,a.attgenerated,pg_get_expr(d.adbin,d.adrelid)) order by n.nspname,c.relname,a.attnum) from pg_attribute a join pg_class c on c.oid=a.attrelid join pg_namespace n on n.oid=c.relnamespace left join pg_attrdef d on d.adrelid=c.oid and d.adnum=a.attnum where n.nspname in ("+scope+") and a.attnum>0 and not a.attisdropped),"+
+ "'constraints',(select jsonb_agg(jsonb_build_array(n.nspname,c.conname,c.conrelid::regclass::text,c.convalidated,pg_get_constraintdef(c.oid)) order by n.nspname,c.conrelid::regclass::text,c.conname) from pg_constraint c join pg_namespace n on n.oid=c.connamespace where n.nspname in ("+scope+")),"+
+ "'indexes',(select jsonb_agg(indexdef order by schemaname,tablename,indexname) from pg_indexes where schemaname in ("+scope+")),"+
+ "'functions',(select jsonb_agg(jsonb_build_array(n.nspname,p.proname,pg_get_function_identity_arguments(p.oid),p.proowner::regrole::text,p.proacl::text,pg_get_functiondef(p.oid)) order by n.nspname,p.proname,pg_get_function_identity_arguments(p.oid)) from pg_proc p join pg_namespace n on n.oid=p.pronamespace where n.nspname in ("+scope+") and p.prokind in ('f','p','w')),"+
+ "'triggers',(select jsonb_agg(pg_get_triggerdef(t.oid) order by n.nspname,c.relname,t.tgname) from pg_trigger t join pg_class c on c.oid=t.tgrelid join pg_namespace n on n.oid=c.relnamespace where n.nspname in ("+scope+") and not t.tgisinternal),"+
+ "'policies',(select jsonb_agg(to_jsonb(p) order by schemaname,tablename,policyname) from pg_policies p where schemaname in ("+scope+")),"+
+ "'views',(select jsonb_agg(jsonb_build_array(n.nspname,c.relname,pg_get_viewdef(c.oid)) order by n.nspname,c.relname) from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname in ("+scope+") and c.relkind in ('v','m')),"+
+ "'types',(select jsonb_agg(jsonb_build_array(n.nspname,t.typname,t.typtype,t.typowner::regrole::text,t.typnotnull,t.typdefault,t.typacl::text) order by n.nspname,t.typname) from pg_type t join pg_namespace n on n.oid=t.typnamespace where n.nspname in ("+scope+")),"+
+ "'enums',(select jsonb_agg(jsonb_build_array(n.nspname,t.typname,e.enumlabel,e.enumsortorder) order by n.nspname,t.typname,e.enumsortorder) from pg_enum e join pg_type t on t.oid=e.enumtypid join pg_namespace n on n.oid=t.typnamespace where n.nspname in ("+scope+")),"+
+ "'sequenceDefinitions',(select jsonb_agg(to_jsonb(s)-'last_value' order by schemaname,sequencename) from pg_sequences s where schemaname in ("+scope+")),"+
+ "'defaultPrivileges',(select jsonb_agg(jsonb_build_array(d.defaclrole::regrole::text,n.nspname,d.defaclobjtype,d.defaclacl::text) order by d.defaclrole::regrole::text,n.nspname,d.defaclobjtype) from pg_default_acl d left join pg_namespace n on n.oid=d.defaclnamespace where n.nspname in ("+scope+") or d.defaclnamespace=0)"+
+ ")::text)"
+}
+export function sourceFingerprint({schemas,tables,sequences,schema}){
+ const sort=values=>[...values].sort((a,b)=>a.relation.localeCompare(b.relation))
+ return crypto.createHash('sha256').update(JSON.stringify({schemas:[...schemas].sort(),tables:sort(tables),sequences:sort(sequences),schema})).digest('hex')
+}
+export async function getSourceFingerprint(){
+ if(process.platform!=='win32')throw Error('The source fingerprint requires the configured MSI Windows host')
+ const config=JSON.parse(await fs.readFile(path.join(ROOT,'config.json'),'utf8'));config.schemas=backupSchemas(config.schemas)
+ if(config.project!=='eeobivvwjzakbweluwtm'||config.host!=='db.eeobivvwjzakbweluwtm.supabase.co'||config.user!=='farmplast_msi_backup')throw Error('Unexpected backup source')
+ const env=commonEnv(config),snapshot=await openSnapshot(config,env)
+ try{
+  // The dedicated read-only backup role allows only two connections: the
+  // exported snapshot owner plus one reader. Keep its readers sequential.
+  const tables=await sqlJson(config,env,inSnapshot(snapshot.snapshotId,tableDigestSql(config.schemas)))
+  const sequences=await sqlJson(config,env,inSnapshot(snapshot.snapshotId,sequenceStatesSql(config.schemas)))
+  const schema=(await sqlClient(config,env,inSnapshot(snapshot.snapshotId,schemaFingerprintSql(config.schemas)))).trim()
+  assertPayrollSnapshotScope(tables)
+  return {fingerprint:sourceFingerprint({schemas:config.schemas,tables,sequences,schema}),observedAt:new Date().toISOString(),schemas:config.schemas,tables:tables.length,sequences:sequences.length}
+ }finally{await snapshot.close()}
+}
 export function standbyWriteGuardSql(snapshotAt){
  if(!Number.isFinite(Date.parse(snapshotAt)))throw Error('Invalid standby snapshot date')
  return [
@@ -187,17 +224,38 @@ async function fetchPhotos(config,stage,objects){
  const target=path.join(stage,'payload','storage','employee-photos')
  await fs.mkdir(target,{recursive:true})
  const downloaded=[]
+ let photoCache=null
+ try{
+  const state=JSON.parse(await fs.readFile('E:/SimScopeData/Farmplast/PayrollStandby/runtime/status.json','utf8'))
+  const releases=path.resolve('E:/SimScopeData/Farmplast/PayrollStandby/releases'),release=path.resolve(state.release||'')
+  if(state.mode==='standby'&&state.ready&&path.dirname(release)===releases&&!((await fs.lstat(release)).isSymbolicLink())){
+   photoCache={release,map:JSON.parse(await fs.readFile(path.join(release,'photos.json'),'utf8'))}
+  }
+ }catch{/* Cache misses never prevent an authenticated download. */}
  for(const object of objects){
   if(object.bucket_id!=='employee-photos'||!/^[0-9a-f-]{36}$/i.test(object.id))throw Error('Unexpected storage object identity')
   const url=config.source+'/storage/v1/object/public/employee-photos/'+object.name.split('/').map(encodeURIComponent).join('/')
-  const response=await fetch(url,{redirect:'error',cache:'no-store',signal:AbortSignal.timeout(60000)})
-  if(!response.ok||!response.body)throw Error('Employee photo download failed: HTTP '+response.status)
   const output=safeChild(target,object.id+'.blob'),md5=crypto.createHash('md5')
-  await pipeline(response.body,new Transform({transform(chunk,_,next){md5.update(chunk);next(null,chunk)}}),createWriteStream(output,{flags:'wx'}))
+  const expected=String(object.metadata?.eTag||object.metadata?.etag||'').replaceAll('"','')
+  let cached=false
+  try{
+   const entry=photoCache?.map?.[object.name],cacheFile=entry&&safeChild(path.join(photoCache.release,'photos'),entry.file)
+   if(cacheFile&&!((await fs.lstat(cacheFile)).isSymbolicLink())&&(await fs.stat(cacheFile)).size===Number(object.metadata?.size)){
+    const digest=crypto.createHash('md5');await pipeline(createReadStream(cacheFile),new Writable({write(chunk,_,next){digest.update(chunk);next()}}))
+    if(digest.digest('hex').toLowerCase()===expected.toLowerCase()){await fs.copyFile(cacheFile,output,fs.constants?.COPYFILE_EXCL||1);cached=true}
+   }
+  }catch{/* Missing or changed cached data is downloaded again. */}
+  if(!cached){
+   const response=await fetch(url,{redirect:'error',cache:'no-store',signal:AbortSignal.timeout(60000)})
+   if(!response.ok||!response.body)throw Error('Employee photo download failed: HTTP '+response.status)
+   await pipeline(response.body,new Transform({transform(chunk,_,next){md5.update(chunk);next(null,chunk)}}),createWriteStream(output,{flags:'wx'}))
+  }
   const bytes=(await fs.stat(output)).size
   if(Number(object.metadata?.size)!==bytes)throw Error('Employee photo size differs from source snapshot')
-  const expected=String(object.metadata?.eTag||object.metadata?.etag||'').replaceAll('"','')
-  if(!/^[0-9a-f]{32}$/i.test(expected)||md5.digest('hex').toLowerCase()!==expected.toLowerCase())throw Error('Employee photo checksum differs from source snapshot')
+  let outputMd5
+  if(cached){const copied=crypto.createHash('md5');await pipeline(createReadStream(output),new Writable({write(chunk,_,next){copied.update(chunk);next()}}));outputMd5=copied.digest('hex')}
+  else outputMd5=md5.digest('hex')
+  if(!/^[0-9a-f]{32}$/i.test(expected)||outputMd5.toLowerCase()!==expected.toLowerCase())throw Error('Employee photo checksum differs from source snapshot')
   downloaded.push({...object,file:'storage/employee-photos/'+object.id+'.blob',bytes,sha256:await sha256(output)})
  }
  return downloaded
@@ -243,7 +301,7 @@ export async function ensureBackup(cadence='monthly',{fresh=false}={}){
    const sequences=JSON.parse(await run('C:/Windows/System32/tar.exe',['-xOf',tar,'./sequence-states.json'],process.env))
    assertBackupCompatibility(manifest,config.schemas,context.schemas,sequences)
   }finally{await removeStage(verifyStage)}
-  return {status:'already_verified',...periodFields,createdAt:manifest.createdAt,archive,verification:manifest.verification,photos:manifest.photos}
+  return {status:'already_verified',...periodFields,sourceFingerprint:manifest.sourceFingerprint,createdAt:manifest.createdAt,archive,verification:manifest.verification,photos:manifest.photos}
  }catch(error){if(error.code!=='ENOENT')throw error}
  const lockFile=path.join(ROOT,'private','backup.lock'),lock=await fs.open(lockFile,'wx')
  let stage,snapshot
@@ -258,6 +316,9 @@ export async function ensureBackup(cadence='monthly',{fresh=false}={}){
   snapshot=await openSnapshot(config,env)
   const before=await sqlJson(config,env,inSnapshot(snapshot.snapshotId,tableDigestSql(config.schemas)))
   assertPayrollSnapshotScope(before)
+  const fingerprintSequences=await sqlJson(config,env,inSnapshot(snapshot.snapshotId,sequenceStatesSql(config.schemas)))
+  const fingerprintSchema=(await sqlClient(config,env,inSnapshot(snapshot.snapshotId,schemaFingerprintSql(config.schemas)))).trim()
+  const actualSourceFingerprint=sourceFingerprint({schemas:config.schemas,tables:before,sequences:fingerprintSequences,schema:fingerprintSchema})
   await writeJson(path.join(payload,'table-checksums.json'),before)
   const roles=await sqlJson(config,env,inSnapshot(snapshot.snapshotId,"select jsonb_agg(jsonb_build_object('rolname',rolname,'rolsuper',rolsuper,'rolcanlogin',rolcanlogin,'rolbypassrls',rolbypassrls,'rolinherit',rolinherit) order by rolname) from pg_roles"))
   await writeJson(path.join(payload,'roles.json'),roles)
@@ -275,15 +336,15 @@ export async function ensureBackup(cadence='monthly',{fresh=false}={}){
   await run('C:/Windows/System32/tar.exe',['-cf',tar,'-C',payload,'.'],process.env)
   const plaintextSha256=await sha256(tar),encrypted=path.join(stage,'payroll.tar.enc')
   await encryptArchive(tar,encrypted,key);await verifyArchive(encrypted,key,plaintextSha256)
-  const manifest={format:1,status:'verified',project:config.project,...periodFields,schemas:config.schemas,createdAt:new Date().toISOString(),algorithm:'aes-256-gcm',keyId:secret.keyId,
-   plaintextSha256,encryptedSha256:await sha256(encrypted),encryptedBytes:(await fs.stat(encrypted)).size,verification,photos:photos.length,retention:'keep_all',
+  const manifest={format:1,status:'verified',project:config.project,...periodFields,schemas:config.schemas,sourceFingerprint:actualSourceFingerprint,createdAt:new Date().toISOString(),algorithm:'aes-256-gcm',keyId:secret.keyId,
+   plaintextSha256,encryptedSha256:await sha256(encrypted),encryptedBytes:(await fs.stat(encrypted)).size,verification,photos:photos.length,retention:'keep_current_verified_after_acceptance',
    employees:before.find(t=>t.relation==='public.employees').rows,payments:before.find(t=>t.relation==='public.employee_payments').rows,
    checks:before.find(t=>t.relation==='public.payroll_checks').rows,postgresTools:(await run(path.join(config.pgBin,'pg_dump.exe'),['--version'],process.env)).trim()}
   const publish=path.join(stage,'complete');await fs.mkdir(publish)
   await fs.rename(encrypted,path.join(publish,'payroll.tar.enc'));await writeJson(path.join(publish,'manifest.json'),manifest)
   await fs.rename(publish,final)
   await removeStage(stage);stage=null
-  return {status:'created_and_verified',...periodFields,createdAt:manifest.createdAt,archive:path.join(final,'payroll.tar.enc'),verification,photos:photos.length,encryptedBytes:manifest.encryptedBytes}
+  return {status:'created_and_verified',...periodFields,sourceFingerprint:actualSourceFingerprint,createdAt:manifest.createdAt,archive:path.join(final,'payroll.tar.enc'),verification,photos:photos.length,encryptedBytes:manifest.encryptedBytes}
  }catch(error){
   if(stage)await writeJson(path.join(stage,'failure.json'),{failedAt:new Date().toISOString(),message:error.message})
   if(error.diagnostic&&stage)await fs.writeFile(path.join(stage,'diagnostic-private.log'),error.diagnostic)
