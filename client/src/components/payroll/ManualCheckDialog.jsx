@@ -40,7 +40,7 @@ export default function ManualCheckDialog({ onClose, pendingRequest, onRequestSt
   const working = printing || voiding
   const update = (field, value) => { setForm(previous => ({...previous,[field]:value})); setErrors([]) }
   const check = <PayrollCheck manualFields={{payee:form.payee.trim(),memo:form.memo.trim(),amount}}
-    checkNumber={savedCheck ? String(savedCheck.check_number) : ''} payDate={form.payDate} showEmployeeCopy={false} showEmployerCopy={false} />
+    checkNumber={savedCheck ? String(savedCheck.check_number) : ''} payDate={form.payDate} />
 
   useEffect(() => {
     const previous = document.activeElement
@@ -183,7 +183,7 @@ export default function ManualCheckDialog({ onClose, pendingRequest, onRequestSt
   return <div className="fixed inset-0 z-[1100] flex items-center justify-center bg-black/75 p-2 sm:p-4" onKeyDown={keyDown}>
     <section ref={dialog} role="dialog" aria-modal="true" aria-labelledby="manual-check-title" className="flex max-h-[96vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-slate-700 bg-[#07111f] text-white shadow-2xl">
       <header className="flex items-center justify-between gap-3 border-b border-slate-800 px-4 py-3 sm:px-5">
-        <div><h2 id="manual-check-title" className="text-lg font-bold">Blank check</h2><p className="text-xs text-slate-400">Enter the check details. The amount in words updates automatically.</p></div>
+        <div><h2 id="manual-check-title" className="text-lg font-bold">Blank check</h2><p className="text-xs text-slate-400">Enter the check details. The amount in words updates automatically. Prints three copies of the same check on one page.</p></div>
         <button type="button" aria-label="Close blank check" onClick={closeDialog} disabled={working} className="rounded-lg p-2 text-slate-300 hover:bg-slate-800 disabled:opacity-50"><X size={20}/></button>
       </header>
       <div className="overflow-y-auto">
@@ -222,9 +222,9 @@ export default function ManualCheckDialog({ onClose, pendingRequest, onRequestSt
             <button ref={printButton} type="submit" disabled={working || voided || voidConfirm || voidUncertain} className="inline-flex items-center gap-2 rounded-lg bg-cyan-600 px-4 py-2 text-sm font-semibold hover:bg-cyan-500 disabled:opacity-50"><Printer size={16}/>{printing ? 'Preparing…' : voided ? 'Voided check' : savedCheck ? 'Print again' : pending ? 'Retry print' : 'Print check'}</button>
           </div>
         </form>
-        <div className="bg-slate-900 p-3 sm:p-5"><p className="mb-2 text-xs font-semibold text-slate-400">Check preview</p>
+        <div className="bg-slate-900 p-3 sm:p-5"><p className="mb-2 text-xs font-semibold text-slate-400">Check preview · 3 copies on one page</p>
           <div className="overflow-x-auto rounded-lg border border-slate-700 bg-slate-800 p-2">
-            <div className="relative h-[88.9mm] w-[215.9mm] overflow-hidden bg-white">{check}{voided && <div className="pointer-events-none absolute inset-0 flex items-center justify-center" aria-label="VOID check preview"><span className="-rotate-12 border-8 border-red-700/70 px-10 py-2 text-8xl font-black tracking-widest text-red-700/70">VOID</span></div>}</div>
+            <div className="relative h-[279.4mm] w-[215.9mm] overflow-hidden bg-white">{check}{voided && [0,1,2].map(copy => <div key={copy} style={{top:`${copy * 88.9}mm`,height:'88.9mm'}} className="pointer-events-none absolute inset-x-0 flex items-center justify-center" aria-label="VOID check preview"><span className="-rotate-12 border-8 border-red-700/70 px-10 py-2 text-8xl font-black tracking-widest text-red-700/70">VOID</span></div>)}</div>
           </div>
         </div>
       </div>

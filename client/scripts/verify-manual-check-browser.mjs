@@ -153,7 +153,7 @@ async function openedPopup(name = 'Print check') {
 async function printPopup(name = 'Print check') {
   const popup = await openedPopup(name)
   try {
-    await popup.locator('.payroll-check-stock').waitFor()
+    await popup.locator('.payroll-check-stock').first().waitFor()
     await popup.waitForFunction(() => window.__syntheticPrintCalls === 1, null, { timeout: 25000 })
   } catch (error) {
     const detail = popup.isClosed() ? { closed: true, appBody: await page.locator('body').innerText() } : await popup.evaluate(() => ({ body: document.body.innerText, baseURI: document.baseURI, printCalls: window.__syntheticPrintCalls, fonts: [...document.fonts].map(font => ({ family: font.family, status: font.status })) }))
@@ -164,15 +164,94 @@ async function printPopup(name = 'Print check') {
 }
 async function checkPageGeometry(popup) {
   const geometry = await popup.locator('.print-payroll-sheet').evaluate(el => ({ width: el.getBoundingClientRect().width, height: el.getBoundingClientRect().height }))
-  const stock = await popup.locator('.payroll-check-stock').evaluate(el => ({ width: el.getBoundingClientRect().width, height: el.getBoundingClientRect().height }))
+  const stocks = await popup.locator('.payroll-check-stock').evaluateAll(elements => elements.map(el => {
+    const rectangle = el.getBoundingClientRect(), sheet = el.closest('.print-payroll-sheet').getBoundingClientRect()
+    return { width:rectangle.width, height:rectangle.height, x:rectangle.x - sheet.x, y:rectangle.y - sheet.y, text:el.innerText }
+  }))
   assert.ok(Math.abs(geometry.width - 816) < 1 && Math.abs(geometry.height - 1056) < 1)
-  assert.ok(Math.abs(stock.width - 816) < 1 && Math.abs(stock.height - 336) < 1)
+  assert.equal(stocks.length, 3, 'A manual check prints three copies on one Letter sheet')
+  stocks.forEach((stock,index) => {
+    assert.ok(Math.abs(stock.width - 816) < 1 && Math.abs(stock.height - 336) < 1)
+    assert.ok(Math.abs(stock.x) < 1 && Math.abs(stock.y - index * 336) < 1, 'Copies must align with the three 88.9 mm sections')
+    assert.ok(stock.y + stock.height <= geometry.height, 'Every copy must fit on the same page')
+    assert.equal(stock.text, stocks[0].text, 'All three copies must contain the same saved check')
+  })
+  assert.equal(await popup.locator('.print-payroll-sheet').count(), 1)
   assert.equal(await popup.locator('input,button,textarea,select').count(), 0)
 }
 async function assertCheckNumber(popup, number) {
-  await popup.getByText(String(number), { exact: true }).waitFor()
-  assert.ok((await popup.locator('.payroll-micr').innerText()).includes(String(number)))
+  await popup.getByText(String(number), { exact: true }).first().waitFor()
+  assert.equal(await popup.getByText(String(number), { exact: true }).count(), 3)
+  const micr = await popup.locator('.payroll-micr').allTextContents()
+  assert.equal(micr.length, 3)
+  micr.forEach(text => assert.ok(text.startsWith(`C${String(number).padStart(6,'0')}C `), 'All copies use the ordinary payroll six-digit MICR number'))
+  await checkPageGeometry(popup)
   assert.equal(await formField('Check number').inputValue(), String(number))
+}
+async function assertSingleLetterPdf(popup, filename) {
+  const pdf = await popup.pdf({path:`${output}/${filename}`,preferCSSPageSize:true,printBackground:true})
+  const raw = pdf.toString('latin1')
+  assert.equal((raw.match(/\/Type\s*\/Page\b/g) || []).length,1, 'Three check copies must export as one PDF page')
+  assert.match(raw,/\/MediaBox\s*\[\s*0\s+0\s+612\s+792\s*\]/, 'The PDF must retain US Letter stock')
+}
+async function assertUnifiedStockLayouts() {
+  const [{default:PayrollCheck},{default:CompanyPayrollCheck}] = await Promise.all([
+    server.ssrLoadModule('/src/components/payroll/PayrollCheck.jsx'),
+    server.ssrLoadModule('/src/components/payroll/CompanyPayrollCheck.jsx'),
+  ])
+  const {createElement} = require('react'), {renderToStaticMarkup} = require('react-dom/server')
+  const {parseManualCheckAmount} = await import(new URL('../src/utils/manualCheck.js',import.meta.url))
+  const stylesheet = await fs.readFile(`${client}/src/components/payroll/PayrollCheck.css`,'utf8')
+  const props = {fullName:'Unified Payee',employee:{first_name:'Unified',last_name:'Payee'},totals:{netPay:123.45,totalLabor:150},periodStart:'2026-12-01',periodEnd:'2026-12-07',checkNumber:12771,payDate:'2026-12-08'}
+  const fixtures = [
+    ['ordinary',createElement(PayrollCheck,props)],
+    ['company',createElement(CompanyPayrollCheck,{...props,companyName:'Unified Payee'})],
+    ['manual',createElement(PayrollCheck,{...props,manualFields:{payee:'Unified Payee',memo:'12/01/2026 - 12/07/2026',amount:parseManualCheckAmount('123.45')}})],
+    ['company-fallback',createElement(CompanyPayrollCheck,{companyName:'Fallback Payee',totals:{totalLabor:78.90},periodStart:props.periodStart,periodEnd:props.periodEnd,checkNumber:12772,payDate:props.payDate})],
+    ['company-payer',createElement(CompanyPayrollCheck,{...props,companyName:'Distinct Payee',payerName:'Override Payer',payerAddress1:'123 Payer Street',payerAddress2:'Payer City, PA 17756'})],
+  ]
+  const fixturePage = await context.newPage()
+  try {
+    await fixturePage.setContent(`<!doctype html><html><head><base href="${appOrigin}/"><style>html,body{margin:0;padding:0}${stylesheet}</style></head><body><main class="payroll-print-host">${fixtures.map(([id,element])=>`<section id="${id}">${renderToStaticMarkup(element)}</section>`).join('')}</main></body></html>`)
+    await fixturePage.emulateMedia({media:'print'})
+    await fixturePage.evaluate(()=>document.fonts.ready)
+    const geometry = await fixturePage.locator('section').evaluateAll(sections=>Object.fromEntries(sections.map(section=>[section.id,{
+      stock:[...section.querySelectorAll('.payroll-check-stock')].map(stock=>{
+        const bounds=stock.getBoundingClientRect(),sheet=stock.closest('.print-payroll-sheet').getBoundingClientRect()
+        return {text:stock.innerText,width:bounds.width,height:bounds.height,y:bounds.y-sheet.y,fields:[...stock.children].map(element=>{
+          const rectangle=element.getBoundingClientRect(),style=getComputedStyle(element)
+          return {text:element.innerText,x:rectangle.x-bounds.x,y:rectangle.y-bounds.y,width:rectangle.width,height:rectangle.height,fontSize:parseFloat(style.fontSize),border:style.borderTopStyle}
+        })}
+      }),stubs:section.querySelectorAll('.payroll-stub-copy').length,
+    }])))
+    assert.equal(geometry.ordinary.stubs,2,'Ordinary payroll keeps both original payroll stubs')
+    assert.equal(geometry.company.stubs,2,'Company payroll keeps both grouped payroll stubs')
+    assert.equal(geometry.manual.stubs,0,'Manual checks use check copies in place of payroll stubs')
+    assert.equal(geometry.ordinary.stock.length,1);assert.equal(geometry.company.stock.length,1);assert.equal(geometry.manual.stock.length,3)
+    const ordinary=geometry.ordinary.stock[0]
+    const forLabel=ordinary.fields.find(field=>field.text==='FOR')
+    assert.ok(Math.abs(forLabel.y-67*96/25.4)<0.1,'The common stock retains ordinary payroll FOR at67mm')
+    const memo=ordinary.fields.find(field=>field.text==='12/01/2026 - 12/07/2026')
+    assert.ok(Math.abs(memo.y-66*96/25.4)<0.1,'The common stock retains ordinary payroll Memo at66mm')
+    for(const [kind,stocks] of [['company',geometry.company.stock],['manual',geometry.manual.stock]]) stocks.forEach((stock,index)=>{
+      assert.equal(stock.text,ordinary.text,`${kind} bankcheck data and labels match the canonical ordinary check`)
+      assert.equal(stock.fields.length,ordinary.fields.length)
+      assert.ok(Math.abs(stock.y-index*336)<1,`${kind} copy retains its correct paper section under shared print CSS`)
+      stock.fields.forEach((field,position)=>{
+        const original=ordinary.fields[position]
+        assert.equal(field.text,original.text)
+        for(const coordinate of ['x','y','width','height','fontSize']) assert.ok(Math.abs(field[coordinate]-original[coordinate])<0.1,`${kind} field ${position} ${coordinate} matches ordinary payroll`)
+        assert.equal(field.border,original.border)
+      })
+    })
+    const fallback=geometry['company-fallback'].stock[0].text.replace(/\s+/g,'')
+    assert.match(fallback,/\$7890/,'Company bankchecks keep the legacy totalLabor amount fallback')
+    assert.match(geometry['company-payer'].stock[0].text,/Override Payer/)
+    assert.match(geometry['company-payer'].stock[0].text,/123 Payer Street/)
+    assert.match(geometry['company-payer'].stock[0].text,/Distinct Payee/,'Payer and payee must remain separate company values')
+    await fs.writeFile(`${output}/unified-stock-geometry.json`,JSON.stringify(geometry,null,2)+'\n')
+    state.checks.push('Ordinary, company and all three manual copies share canonical field coordinates, labels, six-digit MICR and paper size under the common print CSS; payroll stubs, payer values and company amount fallback are preserved')
+  } finally {await fixturePage.close()}
 }
 async function newCheck() {
   await dialog().getByRole('button', { name: 'New check', exact: true }).click()
@@ -182,6 +261,7 @@ async function newCheck() {
 }
 
 try {
+  await assertUnifiedStockLayouts()
   await page.goto(`${appOrigin}/dashboard`)
   await page.getByRole('heading', { name: 'Payroll report', exact: true }).waitFor()
   await blankButton().waitFor()
@@ -211,21 +291,22 @@ try {
   assert.equal(await words(), expected)
   await page.screenshot({ path: `${output}/manual-check-desktop.png`, fullPage: true })
   const popup = await printPopup()
-  await popup.getByText(expected, { exact: true }).waitFor()
-  await popup.getByText('Vendor <Special> & Co', { exact: true }).waitFor()
-  await popup.getByText('Equipment reimbursement', { exact: true }).waitFor()
+  await popup.getByText(expected, { exact: true }).first().waitFor()
+  await popup.getByText('Vendor <Special> & Co', { exact: true }).first().waitFor()
+  await popup.getByText('Equipment reimbursement', { exact: true }).first().waitFor()
   await assertCheckNumber(popup, 15001)
   assert.equal(state.issueCalls.length, 1)
   assert.equal(state.ledger.length, 1)
   assert.equal(state.ledger[0].amount_cents, 123456)
   assert.match(await popup.locator('body').innerText(), /12\/7\/26/)
   assert.equal(await popup.locator('special').count(), 0)
-  const numeric = await popup.locator('.payroll-check-stock').innerText()
+  const numeric = await popup.locator('.payroll-check-stock').first().innerText()
   assert.match(numeric.replace(/\s+/g, ''), /\$1,?23456/)
   assert.equal(/EMPLOYEE COPY|EMPLOYER COPY|Gross Pay|Federal Income Tax/.test(numeric), false)
   await checkPageGeometry(popup)
   await popup.emulateMedia({ media: 'print' })
   await popup.screenshot({ path: `${output}/printed-check.png`, fullPage: true })
+  await assertSingleLetterPdf(popup, 'printed-three-copies.pdf')
   await popup.close()
   assert.equal(await formField('Pay to').isEditable(), false, 'Issued check details must remain frozen')
   const firstIssued = JSON.stringify(state.ledger[0])
@@ -235,7 +316,7 @@ try {
   assert.equal(state.issueCalls.length, 1, 'Reprinting a saved check must not call the allocator again')
   assert.equal(JSON.stringify(state.ledger[0]), firstIssued)
   state.checks.push('First print stores canonical number 15001 and payment; reprint keeps the same immutable record and number')
-  state.checks.push('Letter page and 88.9 mm check stock retain amount words, date, memo and escaping without payroll stubs')
+  state.checks.push('One Letter page contains three identical 88.9 mm check copies with the same saved number and six-digit MICR, exact words, date and memo; PDF stays one Letter page')
 
   await page.keyboard.press('Escape')
   await dialog().waitFor({ state: 'hidden' })
@@ -259,11 +340,13 @@ try {
   await assertCheckNumber(maximumPopup, 15002)
   assert.equal(state.ledger.length, 2)
   for (const text of [longPayee, maximumWords]) {
-    const fit = await maximumPopup.getByText(text, { exact: true }).evaluate(el => ({ scroll: el.scrollWidth, width: el.clientWidth }))
-    assert.ok(fit.scroll <= fit.width + 1)
+    const fits = await maximumPopup.getByText(text, { exact: true }).evaluateAll(elements => elements.map(el => ({ scroll: el.scrollWidth, width: el.clientWidth })))
+    assert.equal(fits.length,3)
+    fits.forEach(fit => assert.ok(fit.scroll <= fit.width + 1))
   }
   await maximumPopup.emulateMedia({ media: 'print' })
   await maximumPopup.screenshot({ path: `${output}/printed-maximum.png`, fullPage: true })
+  await assertSingleLetterPdf(maximumPopup, 'printed-maximum-three-copies.pdf')
   await maximumPopup.close()
   state.checks.push('New check receives next number 15002; comma decimals and maximum amount/name fit the print stock')
 
@@ -392,7 +475,7 @@ try {
   const oldCheckSnapshot = JSON.stringify(archiveRows[0])
   const historicalPopup = await printPopup('Print again')
   await assertCheckNumber(historicalPopup, 10000)
-  await historicalPopup.getByText(archiveRows[0].payee, { exact: true }).waitFor()
+  await historicalPopup.getByText(archiveRows[0].payee, { exact: true }).first().waitFor()
   await historicalPopup.close()
   assert.equal(state.issueCalls.length, callsBeforeArchiveReprint)
   assert.equal(JSON.stringify(archiveRows[0]), oldCheckSnapshot)
@@ -482,7 +565,8 @@ try {
   assert.equal(state.counter, counterBeforeVoid, 'A void must not advance or rewind the number sequence')
   assert.equal(state.issueCalls.length, issuedBeforeVoid)
   assert.match(await savedOption(archiveRows[0].id).textContent(), /^VOID · #10000/)
-  await dialog().getByLabel('VOID check preview', { exact: true }).waitFor()
+  await dialog().getByLabel('VOID check preview', { exact: true }).first().waitFor()
+  assert.equal(await dialog().getByLabel('VOID check preview', { exact: true }).count(),3, 'Every preview copy of a voided check must be marked VOID')
   await dialog().getByText('Created by mistake', { exact: false }).first().waitFor()
   await page.screenshot({ path: `${output}/manual-check-void.png`, fullPage: true })
   state.checks.push('Void requires explicit confirmation; cancellation and Enter are safe, while confirming preserves the immutable payment and number and disables active-check printing')
