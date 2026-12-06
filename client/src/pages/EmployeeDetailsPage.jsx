@@ -60,6 +60,7 @@ import {
   loadPayrollPaymentHistory,
 } from '../utils/payrollYtd'
 import { calculatePaystubDetails, paPayrollCheckFields, assertPaPayrollReady, assertPaCheckAmount, findRecordedPaCheck, samePayrollSnapshot } from '../utils/payrollTaxSnapshot'
+import { hydrateSavedPayrollRows, revalidateRecordedPayrollRow } from '../utils/savedPayrollChecks'
 import PayrollCheck from '../components/payroll/PayrollCheck'
 import PennsylvaniaTaxSettings from '../components/PennsylvaniaTaxSettings'
 import '../components/payroll/PayrollCheck.css'
@@ -545,6 +546,7 @@ function ActiveEmployeeDetailsPage() {
   const [printCheckAmount, setPrintCheckAmount] = useState('')
   const [printAmountEdited, setPrintAmountEdited] = useState(false)
   const pendingPrintedPayment = useRef(null)
+  const recordedNjPrintRow = useRef(null)
   const [printConfirmationPending, setPrintConfirmationPending] = useState(false)
   const [editEmployeeOpen, setEditEmployeeOpen] = useState(false)
   const [editEmployeeForm, setEditEmployeeForm] = useState(() => buildEmployeeEditForm())
@@ -1508,6 +1510,7 @@ function ActiveEmployeeDetailsPage() {
       setPrintCheckStatus(null)
       setConfirmedPaPrintTotals(null)
       setPrintConfirmationPending(false)
+      recordedNjPrintRow.current = null
       setPrintAmountEdited(false)
       setPrintPayDate(getPayrollPaymentDate(new Date()))
       setPrintCheckAmount(String(Number(totals.netPay || 0).toFixed(2)))
@@ -1526,6 +1529,32 @@ function ActiveEmployeeDetailsPage() {
         })
         setSuccess(`Reprinting saved check #${savedCheck.check_number}.`)
         return
+      }
+
+      // Reopening an issued NJ check must use the saved period's number and
+      // amounts instead of issuing another draft. Grouped company checks need
+      // their complete member list, which is supplied by the dashboard flow.
+      const groupedCompanyEmployee = employee?.employer_form === 'Other' &&
+        (employee.company_id || employee.company_name)
+      if (totals.taxMeta?.jurisdiction !== 'PA' && !groupedCompanyEmployee) {
+        const [savedRow] = await hydrateSavedPayrollRows(supabase, {
+          startText:periodStart, endText:periodEnd,
+        }, [{ employee, fullName, checkTotals:totals, paymentDate:getPayrollPaymentDate(new Date()) }], payments)
+        const savedCheck = savedRow.recordedCheck
+        if (savedCheck) {
+          recordedNjPrintRow.current = savedRow
+          flushSync(() => {
+            setPrintCheckId(savedCheck.id)
+            setPrintCheckNumber(savedCheck.check_number)
+            setPrintCheckStatus('printed')
+            setConfirmedPaPrintTotals(savedRow.checkTotals)
+            setPrintPayDate(savedRow.paymentDate)
+            setPrintCheckAmount(String(Number(savedCheck.net_pay).toFixed(2)))
+            setPrintModalOpen(true)
+          })
+          setSuccess(`Reprinting saved check #${savedCheck.check_number}.`)
+          return
+        }
       }
 
       const netPay = Number(totals.netPay || 0)
@@ -1620,6 +1649,7 @@ function ActiveEmployeeDetailsPage() {
       setPrintCheckStatus(null)
       setPrintCheckAmount('')
       setConfirmedPaPrintTotals(null)
+      recordedNjPrintRow.current = null
     }
   }
 
@@ -1637,6 +1667,11 @@ function ActiveEmployeeDetailsPage() {
       let confirmation = pendingPrintedPayment.current
       const retryingUncertainConfirmation = Boolean(confirmation && !confirmation.confirmed)
       if (printCheckStatus === 'printed' && !confirmation) {
+        if (recordedNjPrintRow.current) {
+          await revalidateRecordedPayrollRow(supabase, {
+            startText:periodStart, endText:periodEnd,
+          }, recordedNjPrintRow.current)
+        }
         if (document?.fonts?.ready) await document.fonts.ready
         await waitForNextPaint()
         window.print()

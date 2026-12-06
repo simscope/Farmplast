@@ -303,7 +303,7 @@ function PayrollStubCopy({
 
   const payDateText = payDate ? formatDate(payDate) : new Date().toLocaleDateString('en-US')
   const rawCheckNumber = Number(checkNumber || employee?.last_check_number || 0)
-  const checkNumberTop = checkNumber === 'pending' ? '—' : String(rawCheckNumber)
+  const checkNumberTop = checkNumber === 'pending' ? 'Automatic' : String(rawCheckNumber)
 
   const deductionRows = [
     { label: 'Employee Tax', value: displayTotals?.employeeTaxNum, ytdValue: displayTotals?.ytdEmployeeTaxes },

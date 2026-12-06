@@ -97,7 +97,7 @@ function CompanyStubCopy({
   }
   const payDateText = payDate ? formatDate(payDate) : new Date().toLocaleDateString('en-US')
   const rawCheckNumber = Number(checkNumber || 0)
-  const checkNumberTop = checkNumber === 'pending' ? '—' : String(rawCheckNumber)
+  const checkNumberTop = checkNumber === 'pending' ? 'Automatic' : String(rawCheckNumber)
   const companyRows = getCompanyRows(groupedItems)
 
   const totalHours = companyRows.reduce((sum, row) => sum + Number(row.hours || 0), 0)

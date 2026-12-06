@@ -1,6 +1,7 @@
 import { getPayrollPaymentDate, getPayrollPaymentTimestamp } from './payrollYtd.js'
 import { saveEmployeePayment, assertNewPaPaymentPeriod } from './paymentHistory.js'
 import { assertPaPayrollReady, findRecordedPaCheck } from './payrollTaxSnapshot.js'
+import { revalidateRecordedPayrollRow, validateRecordedPayrollRow } from './savedPayrollChecks.js'
 
 export function getPrintRowKey(item) {
   return String(item?.employee?.id || item?.fullName || 'employee')
@@ -52,6 +53,10 @@ export async function savePrintedPayrollRows(supabase, week, printRows) {
   // must not leave an otherwise-valid mixed batch partly paid.
   const savedChecks = new Map()
   for (const item of printRows) {
+    if (item.recordedCheck) {
+      await revalidateRecordedPayrollRow(supabase, week, item)
+      continue
+    }
     const sources = item.grouped_company ? item.grouped_items : [item]
     for (const source of sources) {
       const totals = source.checkTotals || source.totals || mapPayrollRowToCheckTotals(source)
@@ -67,6 +72,10 @@ export async function savePrintedPayrollRows(supabase, week, printRows) {
   for (const item of printRows) {
     const employee = item.employee
     const totals = item.checkTotals || item.totals || mapPayrollRowToCheckTotals(item)
+    if (item.recordedCheck) {
+      item.print_check_number = validateRecordedPayrollRow(item, week).check_number
+      continue
+    }
     if (totals.taxMeta?.recorded) {
       item.print_check_number = savedChecks.get(employee.id).check_number
       continue
