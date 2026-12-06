@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
+import {usePayrollReserveReadOnly, getPayrollReserveReadOnly} from '../context/usePayrollReserveReadOnly'
 import { Link } from 'react-router-dom'
 import {
   LayoutDashboard,
@@ -311,6 +312,7 @@ function buildTaxProfilePayload(form, employeeId, addressVersion) {
 }
 
 export default function DashboardPage() {
+  const reserveReadOnly = usePayrollReserveReadOnly()
   const { signOut, role } = useAuth()
   const { flags } = useEmployeeFeatureFlags()
 
@@ -1293,6 +1295,7 @@ export default function DashboardPage() {
   }
 
   function openSelectedChecksPrintWindow(week, payrollRows, printWindow, { recalculateRow, onSaved }) {
+    if (getPayrollReserveReadOnly()) { printWindow?.close(); return }
     renderPayrollPrintWindow(printWindow || createPayrollPrintWindow(), {
       rows:payrollRows,week,defaultPayDate:payrollRows[0]?.paymentDate || getPayrollPaymentDate(new Date()),
       getFullName,recalculateRow,client:supabase,onSaved,
@@ -1526,6 +1529,7 @@ export default function DashboardPage() {
   }
 
   async function handlePrintSingleCheck(employee) {
+    if (getPayrollReserveReadOnly()) return
     try {
       setReportLoading(true)
       setReportError('')
@@ -1577,6 +1581,7 @@ export default function DashboardPage() {
   }
 
   async function handlePrintSelectedChecks() {
+    if (getPayrollReserveReadOnly()) return
     try {
       setReportLoading(true)
       setReportError('')
@@ -2147,6 +2152,7 @@ export default function DashboardPage() {
           openEditModal={openEditModal}
           reportError={reportError}
           reportLoading={reportLoading}
+          checksReadOnly={reserveReadOnly}
           search={search}
           selectedCheckIds={selectedCheckIds}
           setSearch={setSearch}

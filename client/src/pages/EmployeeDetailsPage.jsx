@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
+import {usePayrollReserveReadOnly, getPayrollReserveReadOnly} from '../context/usePayrollReserveReadOnly'
 import { Link, useParams } from 'react-router-dom'
 import {
   ArrowLeft,
@@ -499,6 +500,7 @@ function calculateEmployeePayrollTotals({employee,filteredLogs,taxProfile,rent,e
 }
 
 function ActiveEmployeeDetailsPage() {
+  const reserveReadOnly = usePayrollReserveReadOnly()
   const { id } = useParams()
   const { role } = useAuth()
   const { flags, loading: flagsLoading } = useEmployeeFeatureFlags()
@@ -1354,7 +1356,7 @@ function ActiveEmployeeDetailsPage() {
     [employee?.first_name, employee?.last_name].filter(Boolean).join(' ') || '—'
 
   async function handleOpenPrintModal() {
-    if (archiveReadOnly || paying) return
+    if (archiveReadOnly || paying || getPayrollReserveReadOnly()) return
     let preview
     try {
       // Open synchronously while the user click can authorize a browser window.
@@ -1379,6 +1381,7 @@ function ActiveEmployeeDetailsPage() {
         employee,filteredLogs,taxProfile,rent,electric,water,clean,transport,
         periodStart,periodEnd,payments,id,selectedPaymentDate:paymentDate,useRecordedPayment:false,
       })})
+      if (getPayrollReserveReadOnly()) { preview.close(); return }
       renderPayrollPrintWindow(preview,{
         rows:printRows,week,defaultPayDate:paymentDate,client:supabase,
         getFullName:person=>[person?.first_name,person?.last_name].filter(Boolean).join(' ') || '—',
@@ -1524,7 +1527,7 @@ function ActiveEmployeeDetailsPage() {
 
           <button
             onClick={handleOpenPrintModal}
-            disabled={archiveReadOnly || paying}
+            disabled={reserveReadOnly || archiveReadOnly || paying}
             className="inline-flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-sm font-semibold text-amber-300 transition hover:bg-amber-500/20"
           >
             <Printer size={16} />

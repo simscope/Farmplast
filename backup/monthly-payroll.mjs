@@ -9,6 +9,17 @@ import {Writable, Transform} from 'node:stream'
 
 const ROOT=path.resolve('E:/SimScopeData/Backups/FarmplastPayroll')
 const MAGIC=Buffer.from('FPPAY01\n')
+export const PAYROLL_BUSINESS_SCHEMAS=Object.freeze(['public','employee_presence_private','farmplast_zkt_private','farmplast_check_print_private'])
+export const PAYROLL_BACKUP_SCHEMAS=Object.freeze([...PAYROLL_BUSINESS_SCHEMAS,'auth','storage','supabase_migrations','extensions'])
+export function backupSchemas(configured){
+ if(!Array.isArray(configured)||configured.some(schema=>typeof schema!=='string'||!/^[a-z_][a-z0-9_]*$/.test(schema)))throw Error('Invalid Payroll backup schema scope')
+ return [...new Set([...configured,...PAYROLL_BACKUP_SCHEMAS])]
+}
+export function assertPayrollSnapshotScope(tables){
+ const names=new Set(tables.map(table=>table.relation))
+ if(!tables.some(table=>table.relation==='public.employees'&&table.rows>0)||!names.has('public.employee_payments')||!names.has('auth.users'))throw Error('Incomplete Payroll snapshot scope')
+ if(names.has('public.check_print_reservations')&&(!names.has('farmplast_check_print_private.free_numbers')||!names.has('farmplast_check_print_private.payroll_claims')))throw Error('Payroll check reservations require their private number pool and payroll claims in the same snapshot')
+}
 export function safeChild(root,child){
  const result=path.resolve(root,child)
  if(result===path.resolve(root)||!result.startsWith(path.resolve(root)+path.sep))throw Error('Path escapes backup directory')
@@ -90,6 +101,49 @@ function inSnapshot(snapshotId,sql){return 'BEGIN ISOLATION LEVEL REPEATABLE REA
 export function tableDigestSql(schemas){
  return "with rels as(select n.nspname,c.relname from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname in ("+schemas.map(literal).join(',')+") and c.relkind in('r','p')), calculated as(select nspname,relname,query_to_xml(format('select count(*)::text as rows,md5(coalesce(string_agg(md5(to_jsonb(t)::text),'''' order by md5(to_jsonb(t)::text)),'''')) as digest from %I.%I t',nspname,relname),false,true,'') as x from rels) select coalesce(jsonb_agg(jsonb_build_object('relation',nspname||'.'||relname,'rows',((xpath('/row/rows/text()',x))[1]::text)::bigint,'digest',(xpath('/row/digest/text()',x))[1]::text) order by nspname,relname),'[]'::jsonb) from calculated"
 }
+export function sequenceStatesSql(schemas){
+ return "with seqs as(select n.nspname,c.relname from pg_class c join pg_namespace n on n.oid=c.relnamespace where n.nspname in ("+schemas.map(literal).join(',')+") and c.relkind='S'), states as(select nspname,relname,query_to_xml(format('select last_value::text as value,is_called::text as called from %I.%I',nspname,relname),false,true,'') as x from seqs) select coalesce(jsonb_agg(jsonb_build_object('relation',nspname||'.'||relname,'lastValue',(xpath('/row/value/text()',x))[1]::text,'isCalled',((xpath('/row/called/text()',x))[1]::text)::boolean) order by nspname,relname),'[]'::jsonb) from states"
+}
+export function payrollSequenceSafetySql(tables){
+ const available=new Set(tables.map(table=>table.relation))
+ const checks=['public.payroll_checks','public.manual_checks','public.check_print_reservations'].filter(name=>available.has(name))
+ if(!checks.includes('public.payroll_checks'))throw Error('Payroll check table is missing from snapshot')
+ return "select jsonb_build_object('lastValue',last_value::text,'isCalled',is_called,'maxUsed',greatest("+checks.map(name=>'(select coalesce(max(check_number),0) from '+name+')').join(',')+")::text) from public.payroll_checks_check_number_seq"
+}
+export function assertPayrollSequenceSafe(state){
+ if(!state||!/^[0-9]+$/.test(state.lastValue)||!/^[0-9]+$/.test(state.maxUsed)||typeof state.isCalled!=='boolean')throw Error('Invalid Payroll check sequence state')
+ if(BigInt(state.lastValue)+(state.isCalled?1n:0n)<=BigInt(state.maxUsed))throw Error('Restored Payroll check sequence could reuse an existing or reserved check number')
+}
+export function assertSequenceStatesMatch(expected,actual){
+ const normalized=value=>value.map(row=>({relation:row.relation,lastValue:String(row.lastValue),isCalled:row.isCalled})).sort((a,b)=>a.relation.localeCompare(b.relation))
+ if(JSON.stringify(normalized(expected))!==JSON.stringify(normalized(actual)))throw Error('Restored sequence states differ from the verified archive')
+}
+export function assertBackupCompatibility(manifest,requiredSchemas,contextSchemas=manifest.schemas,sequenceStates=null){
+ const covers=schemas=>Array.isArray(schemas)&&requiredSchemas.every(schema=>schemas.includes(schema))
+ if(!covers(manifest.schemas)||!covers(contextSchemas)||manifest.verification?.sequencesVerified!==true||!Number.isSafeInteger(manifest.verification.sequences)||manifest.verification.sequences<1||
+   (sequenceStates!==null&&(!Array.isArray(sequenceStates)||sequenceStates.length!==manifest.verification.sequences||!sequenceStates.some(state=>state.relation==='public.payroll_checks_check_number_seq')))){
+  throw Error('Existing backup predates the required Payroll schema/sequence scope; use --fresh to create a new copy without replacing the old archive')
+ }
+}
+export function standbyWriteGuardSql(snapshotAt){
+ if(!Number.isFinite(Date.parse(snapshotAt)))throw Error('Invalid standby snapshot date')
+ return [
+  'CREATE SCHEMA _farmplast_reserve AUTHORIZATION postgres;',
+  'REVOKE ALL ON SCHEMA _farmplast_reserve FROM PUBLIC,anon,authenticated,service_role;',
+  "CREATE TABLE _farmplast_reserve.state(id boolean PRIMARY KEY DEFAULT true CHECK(id),mode text NOT NULL CHECK(mode IN('standby','active')),snapshot_at timestamptz NOT NULL);",
+  "INSERT INTO _farmplast_reserve.state VALUES(true,'standby',"+literal(snapshotAt)+');',
+  'CREATE TABLE _farmplast_reserve.original_functions(signature text PRIMARY KEY,definition text NOT NULL);',
+  'ALTER TABLE _farmplast_reserve.original_functions ENABLE ROW LEVEL SECURITY;',
+  'REVOKE ALL ON ALL TABLES IN SCHEMA _farmplast_reserve FROM PUBLIC,anon,authenticated,service_role;',
+  "CREATE FUNCTION _farmplast_reserve.assert_writable() RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$BEGIN IF (SELECT mode FROM _farmplast_reserve.state WHERE id) IS DISTINCT FROM 'active' THEN RAISE EXCEPTION 'Payroll reserve is read-only until activation' USING ERRCODE='25006';END IF;END$$;",
+  "CREATE FUNCTION _farmplast_reserve.block_writes() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$BEGIN PERFORM _farmplast_reserve.assert_writable();IF TG_OP='DELETE' THEN RETURN OLD;ELSIF TG_LEVEL='STATEMENT' THEN RETURN NULL;ELSE RETURN NEW;END IF;END$$;",
+  'REVOKE ALL ON ALL FUNCTIONS IN SCHEMA _farmplast_reserve FROM PUBLIC,anon,authenticated,service_role;',
+  "DO $$DECLARE r record;BEGIN FOR r IN SELECT n.nspname,c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN("+PAYROLL_BUSINESS_SCHEMAS.map(literal).join(',')+") AND c.relkind IN('r','p') LOOP EXECUTE format('CREATE TRIGGER farmplast_reserve_ro_row BEFORE INSERT OR UPDATE OR DELETE ON %I.%I FOR EACH ROW EXECUTE FUNCTION _farmplast_reserve.block_writes()',r.nspname,r.relname);EXECUTE format('CREATE TRIGGER farmplast_reserve_ro_truncate BEFORE TRUNCATE ON %I.%I FOR EACH STATEMENT EXECUTE FUNCTION _farmplast_reserve.block_writes()',r.nspname,r.relname);END LOOP;END$$;",
+  // Preserve the exact originals locally. Adding the gate inside the original
+  // definition keeps its owner, ACL, search_path and active-mode semantics.
+  "DO $gate$DECLARE signature text;function_oid regprocedure;definition text;guarded text;BEGIN FOREACH signature IN ARRAY ARRAY['public.next_payroll_check_number()','farmplast_check_print_private.lock_printing()'] LOOP function_oid:=to_regprocedure(signature);IF function_oid IS NULL THEN IF signature='public.next_payroll_check_number()' THEN RAISE EXCEPTION 'Payroll allocator is missing';END IF;CONTINUE;END IF;IF (SELECT lanname FROM pg_proc p JOIN pg_language l ON l.oid=p.prolang WHERE p.oid=function_oid)<>'plpgsql' THEN RAISE EXCEPTION 'Unexpected Payroll allocator language';END IF;definition:=pg_get_functiondef(function_oid);guarded:=regexp_replace(definition,E'(\\n[\\t ]*begin[\\t ]*\\n)',chr(92)||'1 PERFORM _farmplast_reserve.assert_writable();'||chr(10),'i');IF guarded=definition THEN RAISE EXCEPTION 'Payroll allocator definition requires review before installing the standby gate';END IF;INSERT INTO _farmplast_reserve.original_functions VALUES(signature,definition);EXECUTE guarded;END LOOP;END$gate$;",
+ ].join('\n')
+}
 async function writeJson(file,value){await fs.writeFile(file,JSON.stringify(value,null,2)+'\n')}
 export function restoreListWithoutBootstrapSchemas(list){
  return list.split(/\r?\n/).filter(line=>!/^\d+;\s+\d+\s+\d+\s+SCHEMA\s+-\s+(?:public|extensions)\s/.test(line)).join('\n')
@@ -121,7 +175,12 @@ async function restoreAndCompare(config,stage,before){
   await run(exe('pg_restore'),['--exit-on-error','--no-owner','--use-list='+list,'--dbname=postgres',dump],env)
   const after=await sqlJson(config,env,tableDigestSql(config.schemas))
   if(JSON.stringify(after)!==JSON.stringify(before))throw Error('Offline restore table contents do not match source snapshot')
-  return {restored:true,tables:after.length,rows:after.reduce((sum,t)=>sum+t.rows,0),rowDigestsMatch:true}
+  const sequences=await sqlJson(config,env,sequenceStatesSql(config.schemas))
+  assertPayrollSequenceSafe(await sqlJson(config,env,payrollSequenceSafetySql(after)))
+  // Sequence values are not MVCC snapshots. Capture the values actually in the
+  // verified dump, then compare them exactly on every standby restoration.
+  await writeJson(path.join(stage,'payload','sequence-states.json'),sequences)
+  return {restored:true,tables:after.length,rows:after.reduce((sum,t)=>sum+t.rows,0),rowDigestsMatch:true,sequencesVerified:true,sequences:sequences.length}
  }finally{if(started)await run(exe('pg_ctl'),['-D',data,'-w','-t','30','-m','fast','stop'],env)}
 }
 async function fetchPhotos(config,stage,objects){
@@ -158,6 +217,7 @@ export function backupPeriod(date,cadence='monthly',timeZone='America/New_York')
 export async function ensureBackup(cadence='monthly',{fresh=false}={}){
  if(process.platform!=='win32')throw Error('This backup runner requires the configured MSI Windows host')
  const config=JSON.parse(await fs.readFile(path.join(ROOT,'config.json'),'utf8'))
+ config.schemas=backupSchemas(config.schemas)
  if(config.project!=='eeobivvwjzakbweluwtm'||config.host!=='db.eeobivvwjzakbweluwtm.supabase.co'||config.user!=='farmplast_msi_backup')throw Error('Unexpected backup source')
  const secret=JSON.parse(await fs.readFile(path.join(ROOT,'private','archive-key.json'),'utf8')),key=Buffer.from(secret.key,'base64')
  if(key.length!==32)throw Error('Invalid archive key')
@@ -171,6 +231,18 @@ export async function ensureBackup(cadence='monthly',{fresh=false}={}){
   if(manifest.status!=='verified'||(manifest.period||manifest.month)!==period||manifest.project!==config.project||manifest.keyId!==secret.keyId||!manifest.verification?.restored||!manifest.verification?.rowDigestsMatch)throw Error('Existing backup is not verified')
   if(await sha256(archive)!==manifest.encryptedSha256)throw Error('Existing encrypted archive checksum failed')
   await verifyArchive(archive,key,manifest.plaintextSha256)
+  assertBackupCompatibility(manifest,config.schemas)
+  // A manifest flag alone is insufficient: inspect the authenticated payload
+  // metadata too. Keep the old archive untouched and remove the temporary tar.
+  const verifyStage=path.join(snapshots,'.partial-'+crypto.randomUUID())
+  await fs.mkdir(verifyStage)
+  try{
+   const tar=path.join(verifyStage,'verified.tar')
+   await decryptArchive(archive,tar,key)
+   const context=JSON.parse(await run('C:/Windows/System32/tar.exe',['-xOf',tar,'./context.json'],process.env))
+   const sequences=JSON.parse(await run('C:/Windows/System32/tar.exe',['-xOf',tar,'./sequence-states.json'],process.env))
+   assertBackupCompatibility(manifest,config.schemas,context.schemas,sequences)
+  }finally{await removeStage(verifyStage)}
   return {status:'already_verified',...periodFields,createdAt:manifest.createdAt,archive,verification:manifest.verification,photos:manifest.photos}
  }catch(error){if(error.code!=='ENOENT')throw error}
  const lockFile=path.join(ROOT,'private','backup.lock'),lock=await fs.open(lockFile,'wx')
@@ -185,7 +257,7 @@ export async function ensureBackup(cadence='monthly',{fresh=false}={}){
   if(identity.user!==config.user||identity.readOnly!=='on'||!identity.bypassRls||identity.appWriteGrants)throw Error('Backup connection is not the expected read-only identity')
   snapshot=await openSnapshot(config,env)
   const before=await sqlJson(config,env,inSnapshot(snapshot.snapshotId,tableDigestSql(config.schemas)))
-  if(!before.some(t=>t.relation==='public.employees'&&t.rows>0)||!before.some(t=>t.relation==='public.employee_payments')||!before.some(t=>t.relation==='auth.users'))throw Error('Incomplete Payroll snapshot scope')
+  assertPayrollSnapshotScope(before)
   await writeJson(path.join(payload,'table-checksums.json'),before)
   const roles=await sqlJson(config,env,inSnapshot(snapshot.snapshotId,"select jsonb_agg(jsonb_build_object('rolname',rolname,'rolsuper',rolsuper,'rolcanlogin',rolcanlogin,'rolbypassrls',rolbypassrls,'rolinherit',rolinherit) order by rolname) from pg_roles"))
   await writeJson(path.join(payload,'roles.json'),roles)
@@ -203,7 +275,7 @@ export async function ensureBackup(cadence='monthly',{fresh=false}={}){
   await run('C:/Windows/System32/tar.exe',['-cf',tar,'-C',payload,'.'],process.env)
   const plaintextSha256=await sha256(tar),encrypted=path.join(stage,'payroll.tar.enc')
   await encryptArchive(tar,encrypted,key);await verifyArchive(encrypted,key,plaintextSha256)
-  const manifest={format:1,status:'verified',project:config.project,...periodFields,createdAt:new Date().toISOString(),algorithm:'aes-256-gcm',keyId:secret.keyId,
+  const manifest={format:1,status:'verified',project:config.project,...periodFields,schemas:config.schemas,createdAt:new Date().toISOString(),algorithm:'aes-256-gcm',keyId:secret.keyId,
    plaintextSha256,encryptedSha256:await sha256(encrypted),encryptedBytes:(await fs.stat(encrypted)).size,verification,photos:photos.length,retention:'keep_all',
    employees:before.find(t=>t.relation==='public.employees').rows,payments:before.find(t=>t.relation==='public.employee_payments').rows,
    checks:before.find(t=>t.relation==='public.payroll_checks').rows,postgresTools:(await run(path.join(config.pgBin,'pg_dump.exe'),['--version'],process.env)).trim()}

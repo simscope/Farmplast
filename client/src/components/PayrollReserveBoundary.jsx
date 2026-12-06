@@ -1,5 +1,6 @@
 import {useEffect,useState} from 'react'
 import {Navigate,useLocation} from 'react-router-dom'
+import {updatePayrollReserveStatus} from '../context/usePayrollReserveReadOnly'
 
 const reserveBuild=import.meta.env.VITE_PAYROLL_STANDBY==='1'
 export default function PayrollReserveBoundary({children}){
@@ -9,9 +10,9 @@ export default function PayrollReserveBoundary({children}){
   if(!reserveBuild)return
   let stopped=false
   const controller=new AbortController()
-  const update=()=>fetch('/api/standby-status',{cache:'no-store',signal:controller.signal}).then(r=>r.ok?r.json():null).then(value=>{if(!stopped)setStatus(value)}).catch(()=>{})
+  const update=()=>fetch('/api/standby-status',{cache:'no-store',signal:controller.signal}).then(r=>r.ok?r.json():null).then(value=>{if(!stopped){updatePayrollReserveStatus(value);setStatus(value)}}).catch(()=>{if(!stopped){updatePayrollReserveStatus(null);setStatus(null)}})
   update();const timer=setInterval(update,60000)
-  return()=>{stopped=true;controller.abort();clearInterval(timer)}
+  return()=>{stopped=true;controller.abort();clearInterval(timer);updatePayrollReserveStatus(null)}
  },[])
  if(!reserveBuild)return children
  if(location.pathname==='/'||location.pathname.startsWith('/monitoring'))return <Navigate to="/dashboard" replace/>

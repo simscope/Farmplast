@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client'
 import { flushSync } from 'react-dom'
 import { Printer, X } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
+import { getPayrollReserveReadOnly, usePayrollReserveReadOnly } from '../../context/usePayrollReserveReadOnly'
 import { archivedCheckView } from '../../utils/archivedCheckDetails'
 import { loadPrintedCheckDetails } from '../../utils/printedCheckArchive'
 import { loadArchivedPayrollRestoration } from '../../utils/restoreArchivedPayroll'
@@ -35,6 +36,7 @@ async function printFont(target, signal) {
 }
 
 export default function ArchivedCheckDetails({ check, onClose, client = supabase }) {
+  const readOnly = usePayrollReserveReadOnly()
   const [view, setView] = useState(null)
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
@@ -76,7 +78,7 @@ export default function ArchivedCheckDetails({ check, onClose, client = supabase
   }
 
   async function reprint() {
-    if (printBusy.current || !view?.canPrint) return
+    if (readOnly || getPayrollReserveReadOnly() || printBusy.current || !view?.canPrint) return
     const target = window.open('', '_blank')
     if (!target) { setError('Allow pop-ups to reprint the check.'); return }
     printBusy.current = true; setPrinting(true); setError('')
@@ -106,9 +108,11 @@ export default function ArchivedCheckDetails({ check, onClose, client = supabase
       const closed = new Promise((_, reject) => { closedPoll = setInterval(() => { if (target.closed) reject(Error('The print window was closed.')) }, 100) })
       const fresh = await Promise.race([prepared, limit, closed])
       setView(fresh)
+      if (getPayrollReserveReadOnly()) throw Error('Payroll reserve is read only. Printing is unavailable until activation.')
       if (!fresh.canPrint || fresh.checkNumber !== view.checkNumber || fresh.amount !== view.amount || fresh.payDate !== view.payDate) throw Error('The check status changed. Review its current details before reprinting.')
       if (target.closed) return
       flushSync(() => root.render(<ArchivedCheckPreview view={fresh} preloadedMicrFont/>))
+      if (getPayrollReserveReadOnly()) throw Error('Payroll reserve is read only. Printing is unavailable until activation.')
       target.focus(); target.print()
     } catch (failure) {
       setError(failure.message || 'Unable to reprint the check.')
@@ -127,7 +131,7 @@ export default function ArchivedCheckDetails({ check, onClose, client = supabase
           <p className="mt-1 text-xs text-slate-300">{view ? `${view.kind === 'manual' ? 'Manual check' : 'Payroll check'} · ${view.voided ? 'Voided' : ({printing:'Needs confirmation',printed:'Saved',void:'Voided',draft:'Draft',reprint:'Reprint'})[view.row.status] || view.row.status}` : 'Loading check details...'}</p>
         </div>
         <div className="flex gap-2">
-          {view?.canPrint && <button type="button" disabled={printing || loading} onClick={reprint} className="inline-flex items-center gap-2 rounded-lg bg-cyan-600 px-4 py-2 text-sm font-semibold disabled:opacity-50"><Printer size={16}/>{printing ? 'Preparing...' : 'Reprint check'}</button>}
+          {view?.canPrint && <button type="button" disabled={readOnly || printing || loading} onClick={reprint} className="inline-flex items-center gap-2 rounded-lg bg-cyan-600 px-4 py-2 text-sm font-semibold disabled:opacity-50"><Printer size={16}/>{printing ? 'Preparing...' : 'Reprint check'}</button>}
           <button type="button" aria-label="Close check" disabled={printing} onClick={onClose} className="rounded-lg border border-slate-600 px-3 py-2 text-sm disabled:opacity-50"><X size={18}/></button>
         </div>
       </header>

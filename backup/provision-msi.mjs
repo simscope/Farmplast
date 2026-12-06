@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import crypto from 'node:crypto'
+import {PAYROLL_BACKUP_SCHEMAS} from './monthly-payroll.mjs'
 
 const root = path.resolve(process.argv[2] || 'E:/SimScopeData/Backups/FarmplastPayroll')
 if (root !== path.resolve('E:/SimScopeData/Backups/FarmplastPayroll')) throw Error('Unexpected backup root')
@@ -24,7 +25,7 @@ await fs.writeFile(path.join(root, 'config.json'), JSON.stringify({
   project:'eeobivvwjzakbweluwtm',source:'https://eeobivvwjzakbweluwtm.supabase.co',
   host:'db.eeobivvwjzakbweluwtm.supabase.co',port:5432,database:'postgres',user:'farmplast_msi_backup',
   pgBin:path.join(root,'tools','pgsql','bin'),timeZone:'America/New_York',
-  schemas:['public','employee_presence_private','farmplast_zkt_private','auth','storage','supabase_migrations','extensions'],
+  schemas:[...PAYROLL_BACKUP_SCHEMAS],
   storageBuckets:['employee-photos'],retention:'keep_all_verified_monthly_snapshots'
 }, null, 2), {flag:'wx'})
 console.log(JSON.stringify({provisioned:true,keyId:key.keyId,...(process.argv.includes('--emit-scram-verifier')?{verifier}:{})}))

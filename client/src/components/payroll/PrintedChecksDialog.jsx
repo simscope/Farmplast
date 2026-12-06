@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Check, Eye, RefreshCw, Search, X } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { confirmArchivedCheckPrinted, loadPrintedChecks, recoverArchivedCheckPrint } from '../../utils/printedCheckArchive'
+import { getPayrollReserveReadOnly, usePayrollReserveReadOnly } from '../../context/usePayrollReserveReadOnly'
 
 const pageSize = 25
 const controlClass = 'w-full rounded-lg border border-slate-700 bg-[#08101c] px-3 py-2 text-sm text-white outline-none focus:border-cyan-500 [color-scheme:dark] disabled:opacity-50'
@@ -13,6 +14,7 @@ const dateLabel = value => value ? `${value.slice(5, 7)}/${value.slice(8, 10)}/$
 const money = new Intl.NumberFormat('en-US', { style:'currency', currency:'USD' })
 
 export default function PrintedChecksDialog({ onClose, onOpenCheck, onSaved, refreshKey = 0, active = true, client = supabase }) {
+  const readOnly = usePayrollReserveReadOnly()
   const [search, setSearch] = useState('')
   const [query, setQuery] = useState({ search:'', status:'all', page:0 })
   const [refresh, setRefresh] = useState(0)
@@ -29,6 +31,7 @@ export default function PrintedChecksDialog({ onClose, onOpenCheck, onSaved, ref
   const count = history.key === key ? history.count : 0
   const error = history.key === key ? history.error : ''
   const working = Boolean(saving || opening)
+
 
   useEffect(() => {
     const previous = document.activeElement
@@ -55,12 +58,13 @@ export default function PrintedChecksDialog({ onClose, onOpenCheck, onSaved, ref
   }, [client, key, searchTerm, status, page])
 
   async function confirmPrinted(row) {
-    if (busy.current || !row.can_confirm) return
+    if (readOnly || getPayrollReserveReadOnly() || busy.current || !row.can_confirm) return
     busy.current = true; setSaving(row.archive_id); setActionError(''); setNotice('')
     try {
       const previous = requests.current.get(row.request_id)
       const { request } = await recoverArchivedCheckPrint(client, row, previous)
       requests.current.set(row.request_id, request)
+      if (getPayrollReserveReadOnly()) return
       const receipt = await confirmArchivedCheckPrinted(client, request)
       setNotice(`Check #${receipt.check.check_number} saved.`)
       setRefresh(value => value + 1)
@@ -126,7 +130,7 @@ export default function PrintedChecksDialog({ onClose, onOpenCheck, onSaved, ref
                   <td className="px-4 py-3"><span className={`inline-block rounded-md border px-2 py-1 text-xs ${statusClass[row.status]}`}>{statusLabels[row.status]}</span></td>
                   <td className="px-4 py-3"><div className="flex flex-col items-stretch gap-2">
                     <button type="button" aria-label={`Open check #${row.check_number}`} onClick={() => openCheck(row)} disabled={working || !onOpenCheck} className={`${buttonClass} inline-flex items-center justify-center gap-2`}><Eye size={14}/>{opening === row.archive_id ? 'Opening…' : 'Open'}</button>
-                    {row.can_confirm && <button type="button" aria-label={`Printed — save check #${row.check_number}`} onClick={() => confirmPrinted(row)} disabled={working} className="inline-flex items-center justify-center gap-2 rounded-lg bg-cyan-600 px-3 py-2 text-xs font-semibold text-white hover:bg-cyan-500 disabled:opacity-50"><Check size={14}/>{saving === row.archive_id ? 'Saving…' : 'Printed — save'}</button>}
+                    {row.can_confirm && <button type="button" aria-label={`Printed — save check #${row.check_number}`} onClick={() => confirmPrinted(row)} disabled={working || readOnly} className="inline-flex items-center justify-center gap-2 rounded-lg bg-cyan-600 px-3 py-2 text-xs font-semibold text-white hover:bg-cyan-500 disabled:opacity-50"><Check size={14}/>{saving === row.archive_id ? 'Saving…' : 'Printed — save'}</button>}
                   </div></td>
                 </tr>)}</tbody>
               </table>}

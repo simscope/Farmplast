@@ -6,17 +6,26 @@ import {fileURLToPath,pathToFileURL} from 'node:url'
 import {pipeline} from 'node:stream/promises'
 
 const ROOT='E:/SimScopeData/Farmplast/PayrollStandby'
-const READ_RPCS=new Set(['employee_archive_admin','employee_archive_capabilities','employee_feature_flags_status','can_use_sacs_sso','list_former_employees','employee_termination_preview','preview_restore_former_employee','next_available_employee_number'])
+// Explicitly audited read operations, not a name/volatility-based permission.
+const READ_RPCS=new Set(['employee_archive_admin','employee_archive_capabilities','employee_feature_flags_status','can_use_sacs_sso','list_former_employees','employee_termination_preview','preview_restore_former_employee','next_available_employee_number','preview_employee_plant_transfer','list_printed_checks','get_printed_check_details','get_archived_check_reconstruction'])
 const CACHED_RPCS=new Set(['refresh_employee_presence','process_zkt_attendance_to_work_logs'])
 const CONTENT_TYPES={'.html':'text/html; charset=utf-8','.js':'text/javascript; charset=utf-8','.css':'text/css; charset=utf-8','.json':'application/json','.svg':'image/svg+xml','.png':'image/png','.jpg':'image/jpeg','.jpeg':'image/jpeg','.ico':'image/x-icon','.ttf':'font/ttf','.woff2':'font/woff2'}
 export function restDecision(method,pathname,mode){
- if(['GET','HEAD'].includes(method))return 'proxy'
  if(mode==='active')return 'proxy'
- const rpc=pathname.match(/^\/rest\/v1\/rpc\/([a-z0-9_]+)$/)?.[1]
- if(method==='POST'&&CACHED_RPCS.has(rpc))return 'snapshot'
- if(method==='POST'&&READ_RPCS.has(rpc))return 'proxy'
- return 'blocked'
+ // GET/HEAD can invoke RPCs too. Never rely on PostgREST volatility checks or
+ // a misleading function name to keep a SECURITY DEFINER function read-only.
+ // The client uses literal ASCII resource names; reject encoded/aliased paths.
+ if(/[%\\]/.test(pathname)||pathname.includes('//'))return 'blocked'
+ const rpcRoute=/^\/rest\/v1\/rpc(?:\/|$)/i.test(pathname)
+ if(rpcRoute){
+  const rpc=pathname.match(/^\/rest\/v1\/rpc\/([a-z0-9_]+)$/)?.[1]
+  if(!['GET','HEAD','POST'].includes(method))return 'blocked'
+  if(CACHED_RPCS.has(rpc))return 'snapshot'
+  return READ_RPCS.has(rpc)?'proxy':'blocked'
+ }
+ return ['GET','HEAD'].includes(method)?'proxy':'blocked'
 }
+
 function claims(token){try{return JSON.parse(Buffer.from(token.split('.')[1],'base64url').toString('utf8'))}catch{return null}}
 function tokenFrom(req){return req.headers.authorization?.match(/^Bearer (\S+)$/i)?.[1]||req.headers.cookie?.match(/(?:^|;\s*)fp_payroll_reserve=([^;]+)/)?.[1]}
 async function readBody(req,max=262144){
@@ -70,7 +79,7 @@ export function createGateway({readStatus,readBuild,readPhotos,webRoot,apiHandle
    const parsed=new URL(req.url,'http://127.0.0.1'),state=await readStatus()
    let pathname=parsed.pathname
    if(pathname.startsWith('/farmplast-payroll/'))pathname=pathname.slice('/farmplast-payroll'.length)
-   if(pathname==='/healthz'||pathname==='/api/standby-status')return send(res,200,{mode:state.mode,ready:state.ready,snapshotAt:state.snapshotAt,refreshing:!!state.refreshing,lastRefreshError:state.lastRefreshError||null})
+   if(pathname==='/healthz'||pathname==='/api/standby-status')return send(res,200,{mode:state.mode,ready:state.ready,snapshotAt:state.snapshotAt,refreshing:!!state.refreshing,lastRefreshError:state.lastRefreshError||null,...(typeof build.applicationCommit==='string'?{applicationCommit:build.applicationCommit}:{}),...(typeof build.applicationUpdatedAt==='string'?{applicationUpdatedAt:build.applicationUpdatedAt}:{})})
    if(pathname==='/api/reserve/bridge-health'){
     const user=await caller(req);if(user?.kind!=='service')return send(res,401,{message:'Bridge authorization required'})
     return send(res,200,{ready:state.ready,mode:state.mode,commandsEnabled:state.mode==='active',snapshotAt:state.snapshotAt})

@@ -98,6 +98,7 @@ export default function WorkersList({
   openEditModal,
   reportError,
   reportLoading,
+  checksReadOnly = false,
   search,
   selectedCheckIds,
   setSearch,
@@ -160,7 +161,7 @@ export default function WorkersList({
           />
           <button
             onClick={handlePrintSelectedChecks}
-            disabled={reportLoading || selectedCheckIds.length === 0}
+            disabled={checksReadOnly || reportLoading || selectedCheckIds.length === 0}
             className="inline-flex items-center justify-center gap-2 rounded-lg border border-blue-500/30 bg-blue-500/10 px-3 py-2 text-sm font-medium text-blue-300 transition hover:bg-blue-500/20 disabled:cursor-not-allowed disabled:opacity-60"
             title={selectedCheckIds.length === 0 ? 'Select employees first' : `Print ${selectedCheckIds.length} selected checks`}
           >
@@ -363,7 +364,7 @@ export default function WorkersList({
                         <button
                           type="button"
                           onClick={() => handlePrintSingleCheck(employee)}
-                          disabled={reportLoading}
+                          disabled={checksReadOnly || reportLoading}
                           className="inline-flex items-center justify-center rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2 py-1.5 text-cyan-300 transition hover:bg-cyan-500/20 disabled:cursor-not-allowed disabled:opacity-60"
                           title="Print this check"
                         >

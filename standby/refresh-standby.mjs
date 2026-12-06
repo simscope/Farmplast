@@ -43,6 +43,7 @@ try{
  await helpers.decryptArchive(archive,tar,Buffer.from(key.key,'base64'))
  await run('C:/Windows/System32/tar.exe',['-xf',tar,'-C',payload])
  const roles=await readJson(path.join(payload,'roles.json')),before=await readJson(path.join(payload,'table-checksums.json')),context=await readJson(path.join(payload,'context.json'))
+ helpers.assertPayrollSnapshotScope(before)
  const credentials=await readJson(path.join(ROOT,'private','credentials.json'))
  if(!credentials.storagePassword){credentials.storagePassword=crypto.randomBytes(36).toString('base64url');await writeJson(path.join(ROOT,'private','credentials.json'),credentials)}
  let roleSql=''
@@ -69,16 +70,12 @@ try{
  finally{await docker(['exec','farmplast-payroll-db','rm','-f','/tmp/'+importName+'.dump','/tmp/'+importName+'.list'])}
  const restored=JSON.parse((await sql(generation,helpers.tableDigestSql(context.schemas)+';')).trim())
  if(JSON.stringify(before)!==JSON.stringify(restored))throw Error('Standby restored contents differ from snapshot')
- await sql(generation,[
-  'CREATE SCHEMA _farmplast_reserve AUTHORIZATION postgres;',
-  'REVOKE ALL ON SCHEMA _farmplast_reserve FROM PUBLIC,anon,authenticated,service_role;',
-  'CREATE TABLE _farmplast_reserve.state(id boolean PRIMARY KEY DEFAULT true CHECK(id),mode text NOT NULL CHECK(mode IN(\'standby\',\'active\')),snapshot_at timestamptz NOT NULL);',
-  'INSERT INTO _farmplast_reserve.state VALUES(true,\'standby\','+literal(manifest.createdAt)+');',
-  "CREATE FUNCTION _farmplast_reserve.block_writes() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$BEGIN IF (SELECT mode FROM _farmplast_reserve.state WHERE id) <> 'active' THEN RAISE EXCEPTION 'Payroll reserve is read-only until activation' USING ERRCODE='25006';END IF;IF TG_OP='DELETE' THEN RETURN OLD;ELSIF TG_LEVEL='STATEMENT' THEN RETURN NULL;ELSE RETURN NEW;END IF;END$$;",
-  'REVOKE ALL ON FUNCTION _farmplast_reserve.block_writes() FROM PUBLIC,anon,authenticated,service_role;',
-  "DO $$DECLARE r record;BEGIN FOR r IN SELECT n.nspname,c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname IN('public','employee_presence_private','farmplast_zkt_private') AND c.relkind IN('r','p') LOOP EXECUTE format('CREATE TRIGGER farmplast_reserve_ro_row BEFORE INSERT OR UPDATE OR DELETE ON %I.%I FOR EACH ROW EXECUTE FUNCTION _farmplast_reserve.block_writes()',r.nspname,r.relname);EXECUTE format('CREATE TRIGGER farmplast_reserve_ro_truncate BEFORE TRUNCATE ON %I.%I FOR EACH STATEMENT EXECUTE FUNCTION _farmplast_reserve.block_writes()',r.nspname,r.relname);END LOOP;END$$;",
-  'GRANT CONNECT ON DATABASE '+ident(generation)+' TO authenticator,supabase_auth_admin,supabase_storage_admin;'
- ].join('\n'))
+ const sequences=JSON.parse((await sql(generation,helpers.sequenceStatesSql(context.schemas)+';')).trim())
+ let expectedSequences=null
+ try{expectedSequences=await readJson(path.join(payload,'sequence-states.json'))}catch(error){if(error.code!=='ENOENT')throw error}
+ if(expectedSequences)helpers.assertSequenceStatesMatch(expectedSequences,sequences)
+ helpers.assertPayrollSequenceSafe(JSON.parse((await sql(generation,helpers.payrollSequenceSafetySql(restored)+';')).trim()))
+ await sql(generation,helpers.standbyWriteGuardSql(manifest.createdAt)+'\nGRANT CONNECT ON DATABASE '+ident(generation)+' TO authenticator,supabase_auth_admin,supabase_storage_admin;')
  const admin=JSON.parse((await sql(generation,"select jsonb_build_object('user',(select id from public.profiles where role='admin' order by id limit 1),'employee',(select id from public.employees order by id limit 1));")).trim())
  let blocked=false
  try{await sql(generation,"BEGIN;SET LOCAL ROLE authenticated;SELECT set_config('request.jwt.claims',"+literal(JSON.stringify({sub:admin.user,role:'authenticated'}))+",true);UPDATE public.employees SET first_name=first_name WHERE id="+literal(admin.employee)+"::uuid;ROLLBACK;")}
@@ -125,8 +122,8 @@ try{
   if(!check.ok||crypto.createHash('sha256').update(Buffer.from(await check.arrayBuffer())).digest('hex')!==photo.sha256)throw Error('Local Storage photo integrity check failed')
  }
  const state={mode:'standby',ready:true,source:'Supabase',snapshotAt:manifest.createdAt,snapshotHash:manifest.encryptedSha256,generation,release,
-  tables:manifest.verification.tables,photos:photos.length,protectedTables:before.filter(t=>/^(public|employee_presence_private|farmplast_zkt_private)\./.test(t.relation)).length,
-  rowDigestsMatch:true,databaseWriteGuard:true,storageReady:true,refreshedAt:new Date().toISOString()}
+  tables:manifest.verification.tables,photos:photos.length,protectedTables:before.filter(t=>helpers.PAYROLL_BUSINESS_SCHEMAS.includes(t.relation.split('.')[0])).length,
+  rowDigestsMatch:true,sequenceStatesVerified:expectedSequences!==null,sequences:sequences.length,databaseWriteGuard:true,storageReady:true,refreshedAt:new Date().toISOString()}
  await writeJson(path.join(ROOT,'runtime','status.json'),state)
  await writeJson(path.join(ROOT,'private','current-generation.json'),state)
  await cleanupWork(work);work=null

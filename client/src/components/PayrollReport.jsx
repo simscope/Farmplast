@@ -1,6 +1,7 @@
 import React, { useState } from 'react'
 import { FileText, FilePlus2, Files } from 'lucide-react'
 import ManualCheckDialog from './payroll/ManualCheckDialog'
+import {usePayrollReserveReadOnly, getPayrollReserveReadOnly} from '../context/usePayrollReserveReadOnly'
 import PrintedChecksDialog from './payroll/PrintedChecksDialog'
 import ArchivedCheckDetails from './payroll/ArchivedCheckDetails'
 import { supabase } from '../lib/supabase'
@@ -565,6 +566,7 @@ function buildPayrollReportHtml(week, payrollRows, options = {}) {
 }
 
 export default function PayrollReport({ employees = [], onCheckSaved }) {
+  const reserveReadOnly = usePayrollReserveReadOnly()
   const [manualCheckOpen, setManualCheckOpen] = useState(false)
   const [manualCheckRequest, setManualCheckRequest] = useState(null)
   const [printedChecksOpen, setPrintedChecksOpen] = useState(false)
@@ -782,7 +784,7 @@ export default function PayrollReport({ employees = [], onCheckSaved }) {
           </div>
           <h2 className="text-lg font-bold text-white">Payroll report</h2>
           <div className="flex w-52 max-w-full flex-col gap-2" data-testid="check-actions">
-            <button type="button" onClick={()=>setManualCheckOpen(true)} className="inline-flex h-10 w-full items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-3 py-2 text-sm font-semibold text-cyan-300 transition hover:bg-cyan-500/20">
+            <button type="button" onClick={()=>{if(!getPayrollReserveReadOnly())setManualCheckOpen(true)}} disabled={reserveReadOnly} title={reserveReadOnly ? 'Payroll reserve is read-only' : undefined} className="inline-flex h-10 w-full items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-3 py-2 text-sm font-semibold text-cyan-300 transition hover:bg-cyan-500/20">
               <FilePlus2 size={17} className="shrink-0" />Blank check
             </button>
             <button type="button" onClick={()=>setPrintedChecksOpen(true)} className="inline-flex h-10 w-full items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-3 py-2 text-sm font-semibold text-cyan-300 transition hover:bg-cyan-500/20">

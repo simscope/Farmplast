@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
+import {usePayrollReserveReadOnly, getPayrollReserveReadOnly} from '../../context/usePayrollReserveReadOnly'
 import { flushSync } from 'react-dom'
 import { Printer, X } from 'lucide-react'
 import PayrollCheck from './PayrollCheck'
@@ -68,6 +69,7 @@ export default function PayrollPrintDocument({
   rows: initialRows, week, defaultPayDate, getFullName, printWindow,
   recalculateRow, client, onSaved, onClose,
 }) {
+  const reserveReadOnly = usePayrollReserveReadOnly()
   const [rows, setRows] = useState(initialRows)
   const [edits, setEdits] = useState({})
   const [loading, setLoading] = useState(true)
@@ -80,6 +82,7 @@ export default function PayrollPrintDocument({
   const journalRef = useRef(null)
   const busyRef = useRef(false)
   useEffect(() => {
+    if (reserveReadOnly) { setLoading(false); return }
     let active = true
     preparationRef.current ||= preparePayrollReservations(client,week,initialRows,{storage:(printWindow || window).sessionStorage})
     preparationRef.current.then(result => {
@@ -91,10 +94,10 @@ export default function PayrollPrintDocument({
     }).catch(err => { if (active) { setError(err.message || 'Could not reserve check numbers.'); if(err.preparedRows) setRows(err.preparedRows); if(err.otherPending) setOtherPending(err.otherPending.map(reservation=>({reservation,request:createCheckPrintRequest('payroll',reservation)}))); journalRef.current=err.journal || journalRef.current; preparationRef.current = null } })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
-  }, [client,week,initialRows,preparation,printWindow])
+  }, [client,week,initialRows,preparation,printWindow,reserveReadOnly])
   const displayedRows = rows
   const pendingRows = rows.filter(item => item.printRequest && (item.printRequest.payload || item.printRequest.reservation?.status === 'printing'))
-  const locked = loading || printing || pendingRows.length > 0
+  const locked = reserveReadOnly || loading || printing || pendingRows.length > 0
   const dates = rows.map(item => recordedDate(item) ?? edits[getPrintRowKey(item)]?.payDate ?? item.paymentDate ?? defaultPayDate)
   const editableRows = rows.filter(item => !item.recordedCheck && !item.printRequest?.payload)
   const commonDates = editableRows.map(item => edits[getPrintRowKey(item)]?.payDate ?? item.paymentDate ?? defaultPayDate)
@@ -140,18 +143,19 @@ export default function PayrollPrintDocument({
   }
 
   async function handlePrint() {
-    if (busyRef.current || loading || pendingRows.length || !rows.length || !datesValid || !paRowsReady || !allNumbered) return
+    if (getPayrollReserveReadOnly() || busyRef.current || loading || pendingRows.length || !rows.length || !datesValid || !paRowsReady || !allNumbered) return
     busyRef.current=true; setPrinting(true); setError('')
     const target=printWindow || window
     try {
       await prepareMicrFont(target)
       if (target.closed) return
+      if (getPayrollReserveReadOnly()) return
       const datedRows=rows.map((item,index)=>({...item,paymentDate:dates[index]}))
       const staged=await stagePayrollRows(client,week,datedRows,edits)
       if (target.closed) return
       flushSync(()=>{setRows(staged);setMicrPreloaded(true)})
       await new Promise(resolve=>target.requestAnimationFrame(()=>target.requestAnimationFrame(resolve)))
-      if (!target.closed) target.print()
+      if (!target.closed && !getPayrollReserveReadOnly()) target.print()
     } catch (err) {
       // Shared requests retain both the frozen payload and UUID after uncertain responses.
       setRows(previous=>[...previous])
@@ -160,7 +164,7 @@ export default function PayrollPrintDocument({
   }
 
   async function resolveResult(ids,printed) {
-    if (busyRef.current) return
+    if (getPayrollReserveReadOnly() || busyRef.current) return
     busyRef.current=true; setPrinting(true); setError('')
     let current=rows.map(item=>!printed && ids.includes(item.printRequest?.requestId) ? {...item,nativePrintBlocked:true} : item)
     if (!printed) flushSync(()=>setRows(current))
@@ -182,7 +186,7 @@ export default function PayrollPrintDocument({
   }
 
   async function resolveOther(ids,printed) {
-    if (busyRef.current) return
+    if (getPayrollReserveReadOnly() || busyRef.current) return
     busyRef.current=true; setPrinting(true); setError('')
     let remaining=[...otherPending]
     try {
@@ -199,6 +203,7 @@ export default function PayrollPrintDocument({
   }
 
   async function closePreview() {
+    if (getPayrollReserveReadOnly()) { if (onClose) onClose(); else (printWindow || window).close(); return }
     if (busyRef.current || loading) return
     if (pendingRows.length) { setError('Confirm Printed or Canceled for every attempted check before closing.'); return }
     busyRef.current=true; setPrinting(true); setError('')
@@ -252,15 +257,16 @@ export default function PayrollPrintDocument({
           </div>
         </div>
         {!allNumbered && <p className="mx-auto mt-2 max-w-[215.9mm] text-xs text-slate-300">The check number is reserved before preview. Printing does not save a payment until you confirm Printed — save.</p>}
-        {!loading && !allNumbered && <button type="button" className="mt-2 rounded border border-slate-500 px-3 py-1 text-sm" onClick={()=>{setLoading(true);setPreparation(value=>value+1)}}>Retry reserving numbers</button>}
+        {!loading && !allNumbered && <button type="button" className="mt-2 rounded border border-slate-500 px-3 py-1 text-sm" disabled={reserveReadOnly} onClick={()=>{if(getPayrollReserveReadOnly())return;setLoading(true);setPreparation(value=>value+1)}}>Retry reserving numbers</button>}
+        {reserveReadOnly && <p role="status" className="mx-auto mt-2 max-w-[215.9mm] text-sm text-amber-200">Payroll reserve is read-only. Open Printed checks to view saved checks.</p>}
         {error ? <p role="alert" className="mx-auto mt-2 max-w-[215.9mm] text-sm text-red-300">{error}</p> : null}
       </div>
 
       <div className="no-print mx-auto max-w-[215.9mm]">
-        <PrintResultPanel items={pendingRows.map(item=>({requestId:item.printRequest.requestId,checkNumber:assignedNumber(item),label:item.fullName || getFullName(item.employee),outcome:item.printRequest.outcome,canConfirm:item.printRequest.reservation?.status==='printing'}))} busy={printing} error={pendingRows.length ? error : ''} onPrinted={ids=>resolveResult(ids,true)} onCanceled={ids=>resolveResult(ids,false)} />
+        <PrintResultPanel items={pendingRows.map(item=>({requestId:item.printRequest.requestId,checkNumber:assignedNumber(item),label:item.fullName || getFullName(item.employee),outcome:item.printRequest.outcome,canConfirm:item.printRequest.reservation?.status==='printing'}))} busy={printing || reserveReadOnly} error={pendingRows.length ? error : ''} onPrinted={ids=>resolveResult(ids,true)} onCanceled={ids=>resolveResult(ids,false)} />
         {otherPending.length > 0 && <details className="m-3 rounded border border-amber-500/50 p-3 text-white"><summary>Other unfinished payroll checks ({otherPending.length})</summary>
-          <PrintResultPanel items={otherPending.filter(item=>item.reservation.status==='printing').map(item=>({requestId:item.request.requestId,checkNumber:item.reservation.check_number,label:`${item.reservation.payload?.display?.row?.fullName || 'Payroll check'} · ${item.reservation.payload?.pay_period_start || ''}`,outcome:item.request.outcome}))} busy={printing} error={error} onPrinted={ids=>resolveOther(ids,true)} onCanceled={ids=>resolveOther(ids,false)} />
-          {otherPending.filter(item=>item.reservation.status==='reserved').map(item=><div key={item.request.requestId} className="mt-2 flex justify-between gap-3 text-sm"><span>Unprinted reservation #{item.reservation.check_number}</span><button disabled={printing} className="rounded border border-amber-500 px-2 py-1" onClick={()=>resolveOther([item.request.requestId],false)}>Release unprinted number</button></div>)}
+          <PrintResultPanel items={otherPending.filter(item=>item.reservation.status==='printing').map(item=>({requestId:item.request.requestId,checkNumber:item.reservation.check_number,label:`${item.reservation.payload?.display?.row?.fullName || 'Payroll check'} · ${item.reservation.payload?.pay_period_start || ''}`,outcome:item.request.outcome}))} busy={printing || reserveReadOnly} error={error} onPrinted={ids=>resolveOther(ids,true)} onCanceled={ids=>resolveOther(ids,false)} />
+          {otherPending.filter(item=>item.reservation.status==='reserved').map(item=><div key={item.request.requestId} className="mt-2 flex justify-between gap-3 text-sm"><span>Unprinted reservation #{item.reservation.check_number}</span><button disabled={printing || reserveReadOnly} className="rounded border border-amber-500 px-2 py-1" onClick={()=>resolveOther([item.request.requestId],false)}>Release unprinted number</button></div>)}
         </details>}
       </div>
       {!loading && !rows.length && <p role="status" className="no-print p-6 text-center text-white">All checks in this preview were canceled. Their numbers are available for new checks.</p>}
@@ -278,7 +284,7 @@ export default function PayrollPrintDocument({
         const taxWarnings = paTaxWarnings(item)
         const fullName = item.fullName || getFullName(employee)
         return (
-          <div key={rowKey} className="dashboard-selected-check-page" data-check-number-pending={checkNumber === 'pending' ? 'true' : undefined} data-print-request-id={item.printRequest?.requestId} data-native-print-ready={!item.nativePrintBlocked && item.printRequest?.outcome !== 'canceled' && (item.recordedCheck || item.printRequest?.reservation?.status === 'printing') ? 'true' : 'false'}>
+          <div key={rowKey} className="dashboard-selected-check-page" data-check-number-pending={checkNumber === 'pending' ? 'true' : undefined} data-print-request-id={item.printRequest?.requestId} data-native-print-ready={!reserveReadOnly && !item.nativePrintBlocked && item.printRequest?.outcome !== 'canceled' && (item.recordedCheck || item.printRequest?.reservation?.status === 'printing') ? 'true' : 'false'}>
             <div className="no-print mx-auto my-4 grid max-w-[215.9mm] gap-3 rounded-lg border border-slate-700 bg-[#07111f] p-3 text-white md:grid-cols-[1fr_160px_160px]">
               <div className="min-w-0 self-center truncate text-sm font-semibold">
                 {checkNumber === 'pending' ? 'Check' : `Check #${checkNumber}`} · {fullName}
