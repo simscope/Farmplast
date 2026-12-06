@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import fs from 'node:fs/promises'
+import {fileURLToPath,pathToFileURL} from 'node:url'
 
 const require = createRequire(process.env.PLAYWRIGHT_MODULE
   ? import.meta.url
@@ -9,7 +10,14 @@ const require = createRequire(process.env.PLAYWRIGHT_MODULE
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright')
 const appOrigin = 'http://127.0.0.1:4187'
 const apiOrigin = 'http://127.0.0.1:4188'
-const outputDir = new URL('../../../reports/nj-payroll-20261109/browser-ytd/', import.meta.url)
+const outputDir = new URL('../../.private-work/payroll-ytd-browser/', import.meta.url)
+const clientRoot=fileURLToPath(new URL('../',import.meta.url))
+const appRequire=createRequire(`${clientRoot}/package.json`)
+process.env.VITE_SUPABASE_URL=apiOrigin
+process.env.VITE_SUPABASE_ANON_KEY='synthetic-public-key'
+const {createServer}=await import(pathToFileURL(appRequire.resolve('vite')).href)
+const server=await createServer({root:clientRoot,server:{host:'127.0.0.1',port:4187,strictPort:true}})
+await server.listen()
 await fs.mkdir(outputDir, { recursive: true })
 const adminId = '00000000-0000-4000-8000-000000000001'
 const employeeId = '00000000-0000-4000-8000-000000000101'
@@ -51,7 +59,7 @@ function logsFor(start) {
 function filtered(rows, url) {
   return rows.filter((row) => {
     for (const [field, raw] of url.searchParams) {
-      if (!['id', 'employee_id', 'period_start', 'period_end', 'pay_period_start', 'voided_at', 'work_date', 'active', 'status'].includes(field)) continue
+      if (!['id', 'employee_id', 'period_start', 'period_end', 'pay_period_start', 'pay_period_end', 'request_id', 'kind', 'created_by', 'voided_at', 'work_date', 'active', 'status'].includes(field)) continue
       const dot = raw.indexOf('.')
       const operator = raw.slice(0, dot), value = raw.slice(dot + 1)
       const actual = String(row[field])
@@ -74,8 +82,9 @@ const browser = await chromium.launch({
 const results = []
 async function fixture({ clock, logs, payments, checks = [], failFirstPayment = false, loseFirstConfirmation = false }) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, timezoneId: 'America/New_York', serviceWorkers: 'block' })
-  const state = { payments: structuredClone(payments), logs: structuredClone(logs), drafts: [], updates: [], confirmations: [], checkReads: [], paymentWrites: [], unexpected: [], pageErrors: [], clock }
+  const state = { checks:structuredClone(checks),reservations:[],payments: structuredClone(payments), logs: structuredClone(logs), drafts: [], updates: [], confirmations: [], checkReads: [], paymentWrites: [], unexpected: [], pageErrors: [], clock }
   const page = await context.newPage()
+  context.on('page',tab=>tab.on('pageerror',error=>state.pageErrors.push(error.message)))
   page.on('pageerror', (error) => state.pageErrors.push(error.message))
   await page.clock.setFixedTime(new Date(clock))
   await context.addInitScript(({ token, user }) => {
@@ -120,26 +129,31 @@ async function fixture({ clock, logs, payments, checks = [], failFirstPayment = 
         state.payments.push({ ...payload, id: '00000000-0000-4000-8000-000000000299', created_at: clock })
         data = []
       } else throw new Error(`Unexpected payment mutation: ${method}`)
-    } else if (resource === 'create_payroll_check') {
-      const payload = JSON.parse(request.postData())
-      state.drafts.push(payload)
-      state.draft = { ...Object.fromEntries(Object.entries(payload).map(([key, value]) => [key.replace(/^p_/, ''), value])), id: checkId, check_number: 12345, status: 'draft', created_at: clock }
-      data = state.draft
-    } else if (resource === 'payroll_checks' && method === 'GET') {
-      state.checkReads.push(url.search)
-      data = filtered(state.draft ? [...checks, state.draft] : checks, url)
-    } else if (resource === 'payroll_checks' && method === 'PATCH') {
-      assert.equal(url.searchParams.get('status'), 'eq.draft')
-      const payload = JSON.parse(request.postData())
-      state.updates.push(payload)
-      state.draft = { ...state.draft, ...payload }
-      data = [{ id: checkId }]
-    } else if (resource === 'mark_payroll_check_printed') {
-      state.confirmations.push(JSON.parse(request.postData()))
-      state.draft = { ...state.draft, status: 'printed', printed_at: clock, printed_confirmed_at: clock }
-      if (loseFirstConfirmation && state.confirmations.length === 1) return route.fulfill({ status: 503, headers, contentType: 'application/json', body: JSON.stringify({ message: 'Synthetic lost response after confirmation commit', code: 'FIXTURE_LOST_RESPONSE' }) })
-      data = state.draft
-    } else if (resource === 'void_payroll_check') throw new Error('Confirmed check must not be voided by retry/print')
+    } else if(resource==='check_print_reservations') data=filtered(state.reservations,url)
+    else if(resource==='reserve_check_number') {
+      const args=JSON.parse(request.postData())
+      let reservation=state.reservations.find(row=>row.request_id===args.p_request_id)
+      if(!reservation) {reservation={request_id:args.p_request_id,kind:args.p_kind,check_number:12345,status:'reserved',payload:null,receipt:null,created_by:adminId,created_at:clock};state.reservations.push(reservation);state.drafts.push(args)}
+      data=reservation
+    } else if(resource==='stage_check_print') {
+      const args=JSON.parse(request.postData()),reservation=state.reservations.find(row=>row.request_id===args.p_request_id)
+      reservation.payload ||= structuredClone(args.p_payload);reservation.status='printing';state.updates.push(structuredClone(reservation.payload));data=reservation
+    } else if(resource==='confirm_check_printed') {
+      const args=JSON.parse(request.postData()),reservation=state.reservations.find(row=>row.request_id===args.p_request_id)
+      state.confirmations.push(args)
+      if(failFirstPayment&&state.confirmations.length===1) return route.fulfill({status:503,headers,contentType:'application/json',body:JSON.stringify({message:'Synthetic atomic confirmation failure',code:'FIXTURE_FAILURE'})})
+      if(!reservation.receipt) {
+        const {payments,display,...payload}=reservation.payload
+        void display
+        const check={...payload,id:checkId,check_number:12345,status:'printed',voided_at:null,created_at:clock,printed_at:`${payload.pay_date}T17:00:00Z`}
+        const saved=payments.map((payment,index)=>({...payment,id:`synthetic-payment-${index}`,period_start:payload.pay_period_start,period_end:payload.pay_period_end,paid_at:`${payload.pay_date}T17:00:00Z`,created_at:clock}))
+        state.checks.push(check);state.payments.push(...saved);state.paymentWrites.push(...saved)
+        reservation.status='confirmed';reservation.receipt={kind:'payroll',check,payments:saved}
+      }
+      if(loseFirstConfirmation&&state.confirmations.length===1) return route.fulfill({status:503,headers,contentType:'application/json',body:JSON.stringify({message:'Synthetic lost response after confirmation commit',code:'FIXTURE_LOST_RESPONSE'})})
+      data=reservation.receipt
+    } else if(resource==='payroll_checks'&&method==='GET') {state.checkReads.push(url.search);data=filtered(state.checks,url)}
+    else if(['create_payroll_check','mark_payroll_check_printed','void_payroll_check'].includes(resource)||resource==='payroll_checks'&&method!=='GET') throw Error(`Unexpected legacy mutation ${resource}`)
     if (request.headers().accept?.includes('vnd.pgrst.object') && Array.isArray(data)) data = data[0] || null
     return route.fulfill({ status: 200, headers, contentType: 'application/json', body: JSON.stringify(data) })
   })
@@ -188,80 +202,70 @@ try {
     results.push({ check: 'paystub: first January payment uses recorded gross; missing split is not estimated', passed: true, priorYtdGross: 0, ytdAfterCheck: 950 })
     await context.close()
   }
-  {
-    const { context, page, state } = await fixture({ clock: '2026-12-31T15:00:00Z', logs: logsFor('2026-12-21'), payments: [oldPayment], failFirstPayment: true })
+  for(const lost of [false,true]) {
+    const {context,page,state}=await fixture({clock:'2026-12-31T15:00:00Z',logs:logsFor('2026-12-21'),payments:[oldPayment],failFirstPayment:!lost,loseFirstConfirmation:lost})
     await page.goto(`${appOrigin}/employees/${employeeId}`)
-    await page.getByRole('heading', { name: 'Synthetic Payroll', exact: true }).waitFor()
-    await page.getByRole('button', { name: 'Pay & Print', exact: true }).click()
-    await page.getByRole('heading', { name: 'Print preview', exact: true }).waitFor()
-    const modal = page.locator('div.fixed.inset-0').filter({ has: page.getByRole('heading', { name: 'Print preview', exact: true }) })
-    const date = modal.getByLabel('Date', { exact: true })
-    const amount = modal.getByLabel('Amount', { exact: true })
-    assert.equal(await amount.inputValue(), '629.00')
+    await page.getByRole('heading',{name:'Synthetic Payroll',exact:true}).waitFor()
+    const popupPromise=page.waitForEvent('popup')
+    await page.getByRole('button',{name:'Pay & Print',exact:true}).click()
+    const popup=await popupPromise
+    await popup.waitForFunction(()=>[...document.querySelectorAll('button')].some(button=>button.textContent.trim()==='Print'&&!button.disabled))
+    const date=popup.getByLabel('Date for Synthetic Payroll',{exact:true}),amount=popup.getByRole('spinbutton')
+    assert.equal(await amount.inputValue(),'629.00')
     await date.fill('2027-01-04')
-    await page.waitForFunction(() => [...document.querySelectorAll('input[type="number"]')].some((input) => input.value === '586.00'))
-    assert.equal(await amount.inputValue(), '586.00')
-    await modal.getByRole('button', { name: 'Print', exact: true }).click()
-    const retry = modal.getByRole('button', { name: 'Retry Save and Print', exact: true })
-    await retry.waitFor()
-    await page.getByRole('alert').filter({ hasText: 'Check confirmed, but payment history was not saved.' }).waitFor()
-    assert.equal(await date.isDisabled(), true)
-    assert.equal(await amount.isDisabled(), true)
-    assert.equal(await modal.getByRole('button', { name: 'Close', exact: true }).isDisabled(), true)
-    assert.equal(state.updates.length, 1)
-    assert.equal(state.confirmations.length, 1)
-    assert.equal(state.paymentWrites.length, 1)
-    assert.equal(state.drafts[0].p_employee_tax, 71.08)
-    assert.equal(state.updates[0].employee_tax, 114.09)
-    assert.equal(state.updates[0].net_pay, 586)
-    assert.equal(state.paymentWrites[0].paid_at, '2027-01-04T17:00:00.000Z')
-    await retry.click()
-    await page.waitForFunction(() => window.__syntheticPrintCalls === 1)
-    assert.equal(state.paymentWrites.length, 2)
-    assert.deepEqual(state.paymentWrites[1], state.paymentWrites[0])
-    assert.equal(state.confirmations.length, 1)
-    assert.equal(state.updates.length, 1)
-    const snapshot = JSON.stringify(state.payments)
-    await modal.getByRole('button', { name: 'Print', exact: true }).click()
-    await page.waitForFunction(() => window.__syntheticPrintCalls === 2)
-    assert.equal(state.paymentWrites.length, 2)
-    assert.equal(state.confirmations.length, 1)
-    assert.equal(state.updates.length, 1)
-    assert.equal(JSON.stringify(state.payments), snapshot)
-    assert.deepEqual(state.pageErrors, [])
-    assert.deepEqual(state.unexpected, [])
-    await page.screenshot({ path: new URL('details-cross-year-retry.png', outputDir).pathname.replace(/^\/([A-Za-z]:)/, '$1'), fullPage: true })
-    results.push({ check: 'Details: selected pay year refreshes draft tax/net; failed save retries identical payload; repeat Print writes no history', passed: true, taxBefore: 71.08, taxAfter: 114.09, netAfter: 586, confirmations: 1, paymentWriteAttempts: 2 })
+    await popup.waitForFunction(()=>[...document.querySelectorAll('input[type="number"]')].some(input=>input.value==='586.00'))
+    assert.equal(await amount.inputValue(),'586.00')
+    assert.equal(state.payments.length,1);assert.equal(state.confirmations.length,0)
+    await popup.getByRole('button',{name:'Print',exact:true}).click()
+    await popup.waitForFunction(()=>window.__syntheticPrintCalls===1)
+    assert.equal(state.paymentWrites.length,0,'Native print must not save payroll before explicit confirmation')
+    assert.equal(state.updates.length,1);assert.equal(state.updates[0].employee_tax,114.09);assert.equal(state.updates[0].net_pay,586)
+    await popup.getByRole('button',{name:'Printed — save',exact:true}).click()
+    await popup.getByRole('alert').filter({hasText:lost ? 'Synthetic lost response' : 'Synthetic atomic confirmation failure'}).first().waitFor()
+    assert.equal(state.paymentWrites.length,lost ? 1 : 0)
+    assert.equal(await popup.getByRole('button',{name:'Canceled — release number',exact:true}).isDisabled(),true)
+    assert.equal(await date.isDisabled(),true);assert.equal(await amount.isDisabled(),true)
+    await popup.getByRole('button',{name:'Printed — save',exact:true}).click()
+    await popup.waitForFunction(()=>!document.body.textContent.includes('Confirm the print result'))
+    assert.equal(state.paymentWrites.length,1);assert.equal(state.confirmations.length,2)
+    assert.equal(state.paymentWrites[0].paid_at,'2027-01-04T17:00:00Z')
+    assert.equal(state.paymentWrites[0].employee_tax,114.09);assert.equal(state.paymentWrites[0].net_pay,586)
+    const snapshot=JSON.stringify(state.payments)
+    await popup.getByRole('button',{name:'Print',exact:true}).click()
+    await popup.waitForFunction(()=>window.__syntheticPrintCalls===2)
+    assert.equal(state.confirmations.length,2);assert.equal(JSON.stringify(state.payments),snapshot)
+    assert.equal(state.drafts.length,1);assert.equal(state.updates.length,1)
+    assert.deepEqual(state.pageErrors,[]);assert.deepEqual(state.unexpected,[])
+    results.push({check:lost ? 'Details: lost atomic confirmation response retries the same frozen receipt without duplicate payment' : 'Details: changing check year recalculates tax/net; failed atomic save retries the same payload and reprint performs no writes',passed:true,taxBefore:71.08,taxAfter:114.09,netAfter:586,confirmationAttempts:2,paymentWrites:1})
     await context.close()
   }
   {
-    const { context, page, state } = await fixture({ clock: '2026-12-31T15:00:00Z', logs: logsFor('2026-12-21'), payments: [oldPayment], loseFirstConfirmation: true })
-    await page.goto(`${appOrigin}/employees/${employeeId}`)
-    await page.getByRole('heading', { name: 'Synthetic Payroll', exact: true }).waitFor()
-    await page.getByRole('button', { name: 'Pay & Print', exact: true }).click()
-    await page.getByRole('heading', { name: 'Print preview', exact: true }).waitFor()
-    const modal = page.locator('div.fixed.inset-0').filter({ has: page.getByRole('heading', { name: 'Print preview', exact: true }) })
-    await modal.getByLabel('Date', { exact: true }).fill('2027-01-04')
-    await page.waitForFunction(() => [...document.querySelectorAll('input[type="number"]')].some((input) => input.value === '586.00'))
-    await modal.getByRole('button', { name: 'Print', exact: true }).click()
-    const retry = modal.getByRole('button', { name: 'Retry Save and Print', exact: true })
-    await retry.waitFor()
-    await page.getByRole('alert').filter({ hasText: 'Check confirmation could not be verified.' }).waitFor()
-    assert.equal(state.confirmations.length, 1)
-    assert.equal(state.paymentWrites.length, 0)
-    assert.equal(await modal.getByLabel('Date', { exact: true }).isDisabled(), true)
-    await retry.click()
-    await page.waitForFunction(() => window.__syntheticPrintCalls === 1)
-    assert.equal(state.confirmations.length, 1, 'recovery must read the committed check instead of confirming it twice')
-    assert.equal(state.checkReads.length, 1)
-    assert.equal(state.updates.length, 1)
-    assert.equal(state.paymentWrites.length, 1)
-    assert.equal(state.paymentWrites[0].paid_at, '2027-01-04T17:00:00.000Z')
-    assert.equal(state.paymentWrites[0].employee_tax, state.updates[0].employee_tax)
-    assert.equal(state.paymentWrites[0].net_pay, state.updates[0].net_pay)
-    assert.deepEqual(state.pageErrors, [])
-    assert.deepEqual(state.unexpected, [])
-    results.push({ check: 'Details: lost confirmation response recovers the already-printed check and saves the frozen payment without duplicate confirmation', passed: true, confirmations: 1, statusReads: 1, paymentWrites: 1 })
+    const {context,page,state}=await fixture({clock:'2026-12-31T15:00:00Z',logs:[],payments:[]})
+    const demoRecord=()=>page.getByTestId('record').textContent().then(JSON.parse)
+    await page.goto(`${appOrigin}/tests/fixtures/payroll-print.html`)
+    await page.waitForFunction(()=>[...document.querySelectorAll('button')].some(button=>button.textContent.trim()==='Print'&&!button.disabled))
+    assert.deepEqual(await page.locator('.payroll-check-stock').evaluateAll(nodes=>nodes.map(node=>node.children[1].textContent.trim())),['99001','99002'])
+    await page.getByLabel('Date for all checks',{exact:true}).fill('2027-01-02')
+    await page.getByRole('button',{name:'Print',exact:true}).click()
+    await page.waitForFunction(()=>JSON.parse(document.querySelector('[data-testid="record"]').textContent).prints===1)
+    assert.equal((await demoRecord()).saves,0)
+    await page.getByRole('button',{name:'All printed — save all',exact:true}).click()
+    await page.waitForFunction(()=>JSON.parse(document.querySelector('[data-testid="record"]').textContent).saves===2)
+    const record=await demoRecord()
+    assert.ok(record.rows.every(row=>row.date==='2027-01-02'))
+    assert.ok(record.rows.every(row=>row.ytd===100),'January resets the previous December tax YTD')
+    assert.deepEqual(record.rows[1].childDates,['2027-01-02'])
+    await page.getByRole('button',{name:'Print',exact:true}).click()
+    await page.waitForFunction(()=>JSON.parse(document.querySelector('[data-testid="record"]').textContent).prints===2)
+    assert.equal((await demoRecord()).saves,2)
+    await page.goto(`${appOrigin}/tests/fixtures/payroll-print.html?fail`)
+    await page.waitForFunction(()=>[...document.querySelectorAll('button')].some(button=>button.textContent.trim()==='Print'&&!button.disabled))
+    await page.getByRole('button',{name:'Print',exact:true}).click()
+    await page.getByRole('alert').filter({hasText:'Simulated staging failure'}).first().waitFor()
+    assert.equal((await demoRecord()).saves,0);assert.equal((await demoRecord()).prints,0)
+    assert.equal(await page.getByRole('button',{name:'Printed — save',exact:true}).isDisabled(),true)
+    assert.deepEqual(state.pageErrors,[]);assert.deepEqual(state.unexpected,[])
+    results.push({check:'Isolated payroll-print fixture: numbered individual/company previews, January YTD reset, print-before-confirm, original reprint and safe stage failure',passed:true})
     await context.close()
   }
   const summary = { passed: true, mode: 'local UI with synthetic API only', checks: results }
@@ -273,4 +277,5 @@ try {
   throw error
 } finally {
   await browser.close()
+  await server.close()
 }

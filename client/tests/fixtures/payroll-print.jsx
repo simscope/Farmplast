@@ -21,26 +21,50 @@ function recalculateRow(item, paymentDate) {
   }
 }
 
+const initialRows=[person,company]
+
 export default function Fixture({ targetWindow = window }) {
   const [record, setRecord] = useState({ saves: 0, prints: 0, rows: [] })
   const fail = new URLSearchParams(location.search).has('fail')
-  const printTarget = {
+  const [printTarget] = useState(() => ({
     document: targetWindow.document,
     requestAnimationFrame: targetWindow.requestAnimationFrame.bind(targetWindow),
+    sessionStorage:targetWindow.sessionStorage,
     print() { setRecord((previous) => ({ ...previous, prints: previous.prints + 1 })) },
     close() {},
-  }
-  async function onConfirm(rows) {
-    setRecord((previous) => ({ ...previous, saves: previous.saves + 1, rows: rows.map((item) => ({
-      employee: item.employee.id, date: item.paymentDate, childDates: item.grouped_items?.map((source) => source.paymentDate), ytd: item.checkTotals.ytdEmployeeTaxes,
-    })) }))
-    if (fail) throw new Error('Simulated save failure')
-    await new Promise((resolve) => setTimeout(resolve, 200))
-    return rows.map((item, index) => ({ ...item, print_check_number: 99001 + index }))
-  }
+  }))
+  const [client]=useState(()=>{
+    const reservations=[],checks=[]
+    const journal=()=>setRecord(previous=>({...previous,saves:checks.length,rows:reservations.filter(row=>row.payload).map(({payload})=>({employee:payload.employee_id,date:payload.pay_date,childDates:payload.display.row.grouped_items?.map(source=>source.paymentDate),ytd:payload.display.row.checkTotals.ytdEmployeeTaxes}))}))
+    return {
+      from(table) {
+        const predicates=[];let single=false
+        const query={select(){return this},eq(key,value){predicates.push(row=>row[key]===value);return this},in(key,values){predicates.push(row=>values.includes(row[key]));return this},is(key,value){predicates.push(row=>(row[key]??null)===value);return this},order(){return this},range(){return this},maybeSingle(){single=true;return this},then(resolve){const values=(table==='check_print_reservations' ? reservations : checks).filter(row=>predicates.every(test=>test(row)));return Promise.resolve({data:structuredClone(single ? values[0]||null : values),error:null}).then(resolve)}}
+        return query
+      },
+      async rpc(name,args) {
+        let reservation=reservations.find(row=>row.request_id===args.p_request_id)
+        if(name==='reserve_check_number') {
+          if(!reservation) {reservation={request_id:args.p_request_id,kind:'payroll',check_number:99001+reservations.length,status:'reserved',payload:null,receipt:null};reservations.push(reservation)}
+        } else if(name==='stage_check_print') {
+          if(fail) return {data:null,error:Error('Simulated staging failure')}
+          reservation.status='printing';reservation.payload=structuredClone(args.p_payload)
+        } else if(name==='confirm_check_printed') {
+          const {payments,display,...payload}=reservation.payload
+          void display
+          const check={...payload,id:`check-${reservation.check_number}`,check_number:reservation.check_number,status:'printed',printed_at:`${payload.pay_date}T17:00:00Z`}
+          const saved=payments.map((payment,index)=>({...payment,id:`payment-${reservation.check_number}-${index}`,period_start:payload.pay_period_start,period_end:payload.pay_period_end,paid_at:`${payload.pay_date}T17:00:00Z`}))
+          reservation.status='confirmed';reservation.receipt={kind:'payroll',check,payments:saved};checks.push(check);journal()
+          return {data:structuredClone(reservation.receipt),error:null}
+        } else if(name==='cancel_check_print') reservation.status='canceled'
+        else throw Error(`Unexpected synthetic RPC ${name}`)
+        journal();return {data:structuredClone(reservation),error:null}
+      },
+    }
+  })
   return <>
     <div className="no-print bg-amber-100 p-2 text-black">ISOLATED TEST — no database or printer calls. <output data-testid="record">{JSON.stringify(record)}</output></div>
-    <PayrollPrintDocument rows={[person, company]} week={week} defaultPayDate="2026-12-31" getFullName={(employee) => employee.first_name} printWindow={printTarget} recalculateRow={recalculateRow} onConfirm={onConfirm} />
+    <PayrollPrintDocument rows={initialRows} week={week} defaultPayDate="2026-12-31" getFullName={(employee) => employee.first_name} printWindow={printTarget} recalculateRow={recalculateRow} client={client} />
   </>
 }
 
