@@ -14,6 +14,7 @@ const CORE_FILES=[
  ['standby/verify-release-readonly.mjs','standby','verify-release-readonly.mjs'],
  ['standby/retention.mjs','standby','retention.mjs'],
  ['standby/update-application.mjs','standby','update-application.mjs'],
+ ['standby/update-hosted-web.mjs','standby','update-hosted-web.mjs'],
  ['standby/auto-sync.mjs','standby','auto-sync.mjs'],
 ]
 const CORE_EXPORTS={
@@ -23,6 +24,7 @@ const CORE_EXPORTS={
  'verify-release-readonly.mjs':['verifyCurrentRelease'],
  'retention.mjs':['pruneStandby'],
  'update-application.mjs':['updateApplication','recoverApplication','finalizeApplication'],
+ 'update-hosted-web.mjs':['getHostedWebStatus','updateHostedWeb','recoverHostedWeb','verifyHostedWeb'],
  'auto-sync.mjs':['runAutoSync'],
 }
 export async function validateControllerSource(sourceDir,runner=run){
@@ -57,12 +59,13 @@ export function syncPlan({publishedCommit,currentCommit,lastDataCheckAt,now=Date
 export async function executeSyncPlan(plan,operations){
  let started=false,committed=false
  try{
-  if(plan.codeChanged)await operations.prepareSource()
+  if(plan.codeChanged||plan.hostedChanged)await operations.prepareSource()
   const probe=plan.checkData?await operations.probeData():null
   const dataChanged=plan.codeChanged||Boolean(probe&&probe.fingerprint!==operations.previousFingerprint)
-  if(plan.codeChanged||dataChanged){
+  if(plan.codeChanged||plan.hostedChanged||dataChanged){
    started=true;await operations.begin()
    if(dataChanged)await operations.refreshData()
+   if(plan.hostedChanged)await operations.updateHostedWeb()
    if(plan.codeChanged)await operations.updateApplication()
   }
   if(started||plan.checkData)await operations.verify()
@@ -70,7 +73,7 @@ export async function executeSyncPlan(plan,operations){
   await operations.commit({dataChanged,codeChanged:plan.codeChanged,probe});committed=true
   await operations.finalize()
   await operations.prune()
-  return {dataChanged,codeChanged:plan.codeChanged,status:started?'updated':'unchanged'}
+  return {dataChanged,codeChanged:plan.codeChanged,hostedChanged:Boolean(plan.hostedChanged),status:started?'updated':'unchanged'}
  }catch(error){
   if(started&&!committed){await operations.rollback();await operations.cleanupFailed?.()}
   if(committed)error.acceptedUpdate=true
@@ -149,19 +152,23 @@ export async function runAutoSync({root=ROOT,backups=BACKUPS,fetcher=fetch,runne
  if(!await requireStandby(root))return {status:'skipped_active'}
  const lock=await lockJob(lockFile)
  if(!lock)return {status:'already_running'}
- let previousSync=await readOptional(syncFile,{}),journal,backupResult,probeResult,commit,operationsModule,releaseCheckError=false
+ let previousSync=await readOptional(syncFile,{}),journal,backupResult,probeResult,commit,operationsModule,hostedModule,hostedStatus,releaseCheckError=false
  const revision=()=>commit||Date.now().toString()
  const loadOperations=()=>importFresh(path.join(root,'scripts/update-application.mjs'),revision())
  const verifyExpected=async expectedCommit=>{
   const module=await importFresh(path.join(root,'scripts/verify-release-readonly.mjs'),revision())
   return module.verifyCurrentRelease({expectedCommit})
  }
- const verify=()=>verifyExpected(commit||previousSync.applicationCommit)
+ const verifyHosted=async()=>{
+  if(hostedModule&&hostedStatus?.sourceCommit)await hostedModule.verifyHostedWeb({commit:hostedStatus.sourceCommit})
+ }
+ const verify=async()=>{await verifyExpected(commit||previousSync.applicationCommit);await verifyHosted()}
  const health=async()=>{
   const response=await fetcher('http://127.0.0.1:18640/healthz',{signal:AbortSignal.timeout(15000)})
   if(!response.ok)throw Error('MSI gateway is unavailable')
   const value=await response.json()
   if(value.mode!=='standby'||!value.ready)throw Error('MSI reserve is not ready')
+  await verifyHosted()
  }
  async function restorePair(saved){
   if(!await requireStandby(root))throw Error('Refuse automatic rollback over an active MSI')
@@ -199,6 +206,8 @@ export async function runAutoSync({root=ROOT,backups=BACKUPS,fetcher=fetch,runne
   journal=null
  }
  try{
+  hostedModule=await importFresh(path.join(root,'scripts/update-hosted-web.mjs'),revision())
+  await hostedModule.recoverHostedWeb()
   const interrupted=await readOptional(journalFile)
   await recoverDeadDataLocks(root,backups)
   if(interrupted){
@@ -220,6 +229,11 @@ export async function runAutoSync({root=ROOT,backups=BACKUPS,fetcher=fetch,runne
    commit=build.applicationCommit;releaseCheckError=true
   }
   const plan=syncPlan({publishedCommit:commit,currentCommit:build.applicationCommit,lastDataCheckAt:previousSync.lastDataCheckAt,forceData})
+  hostedStatus=await hostedModule.getHostedWebStatus({commit})
+  // During a Vercel outage never downgrade an independently accepted Cloud UI
+  // to an older reserve commit. Its own verified release remains available.
+  plan.hostedChanged=!releaseCheckError&&hostedStatus.needsUpdate
+  const sourceChanged=plan.codeChanged||plan.hostedChanged
   let helpers
   const result=await executeSyncPlan(plan,{
    previousFingerprint:previousSync.sourceFingerprint,
@@ -236,7 +250,7 @@ export async function runAutoSync({root=ROOT,backups=BACKUPS,fetcher=fetch,runne
     await validateControllerSource(sourceDir,runner)
    },
    probeData:async()=>{
-    const helperPath=plan.codeChanged?path.join(sourceDir,'backup/monthly-payroll.mjs'):path.join(backups,'scripts/monthly-payroll.mjs')
+    const helperPath=sourceChanged?path.join(sourceDir,'backup/monthly-payroll.mjs'):path.join(backups,'scripts/monthly-payroll.mjs')
     helpers=await importFresh(helperPath,revision())
     probeResult=await helpers.getSourceFingerprint()
     if(!/^[a-f0-9]{64}$/.test(probeResult.fingerprint||''))throw Error('Source data fingerprint could not be verified')
@@ -246,14 +260,14 @@ export async function runAutoSync({root=ROOT,backups=BACKUPS,fetcher=fetch,runne
     if(!await requireStandby(root))throw Error('MSI mode changed before update')
     await fs.mkdir(recoveryDir)
     journal={phase:'preparing',commit,startedAt:new Date().toISOString(),status:await readJson(path.join(root,'runtime/status.json')),currentGeneration:await readJson(path.join(privateRoot,'current-generation.json')),compose:await readJson(path.join(privateRoot,'compose.json')),acceptance:await readOptional(path.join(root,'runtime/acceptance-current-readonly.json')),coreFiles:[]}
-    if(plan.codeChanged)for(const [relative,kind,name]of CORE_FILES){
+    if(sourceChanged)for(const [relative,kind,name]of CORE_FILES){
      const target=path.join(kind==='backup'?backups:root,'scripts',name),saved=path.join(recoveryDir,kind+'-'+name)
      const entry={target,saved,existed:false}
      try{await fs.copyFile(target,saved);entry.existed=true}catch(error){if(error.code!=='ENOENT')throw error}
      journal.coreFiles.push(entry)
     }
     await atomicJson(journalFile,journal)
-    if(plan.codeChanged)for(const [relative,kind,name]of CORE_FILES)await replaceFile(path.join(sourceDir,relative),path.join(kind==='backup'?backups:root,'scripts',name))
+    if(sourceChanged)for(const [relative,kind,name]of CORE_FILES)await replaceFile(path.join(sourceDir,relative),path.join(kind==='backup'?backups:root,'scripts',name))
    },
    refreshData:async()=>{
     journal.phase='refreshing-data';await atomicJson(journalFile,journal)
@@ -267,6 +281,13 @@ export async function runAutoSync({root=ROOT,backups=BACKUPS,fetcher=fetch,runne
     operationsModule=await loadOperations()
     await operationsModule.updateApplication({root,sourceDir,commit,deferFinalize:true,verifyRelease:verify})
    },
+   updateHostedWeb:async()=>{
+    journal.phase='updating-hosted-web';await atomicJson(journalFile,journal)
+    hostedModule=await importFresh(path.join(root,'scripts/update-hosted-web.mjs'),revision())
+    await hostedModule.updateHostedWeb({sourceDir,commit})
+    hostedStatus=await hostedModule.getHostedWebStatus({commit})
+    if(!hostedStatus.current)throw Error('MSI Cloud frontend did not accept the published version')
+   },
    verify,health,
    commit:async({dataChanged})=>{
     const state=await readJson(path.join(root,'runtime/status.json'))
@@ -274,6 +295,8 @@ export async function runAutoSync({root=ROOT,backups=BACKUPS,fetcher=fetch,runne
     if(plan.checkData&&!/^[a-f0-9]{64}$/.test(actualFingerprint||''))throw Error('Verified source snapshot fingerprint is missing')
     const updated={enabled:true,status:releaseCheckError?'release_check_failed':'ok',checkedAt:new Date().toISOString(),lastSuccessAt:releaseCheckError?previousSync.lastSuccessAt:new Date().toISOString(),lastApplicationCheckAt:releaseCheckError?previousSync.lastApplicationCheckAt:new Date().toISOString(),applicationCommit:commit,snapshotAt:state.snapshotAt,snapshotHash:state.snapshotHash,sourceFingerprint:actualFingerprint,lastDataCheckAt:plan.checkData?new Date().toISOString():previousSync.lastDataCheckAt,dataIntervalMinutes:15,applicationIntervalMinutes:5,lastError:releaseCheckError?'The working version could not be checked; the verified local program was kept and data checks continued.':null}
     if(journal){journal.phase='committed';await atomicJson(journalFile,journal)}
+    updated.hostedApplicationCommit=hostedStatus.sourceCommit
+    updated.hostedEnvironmentFingerprint=hostedStatus.environmentFingerprint
     await atomicJson(syncFile,updated);previousSync=updated
    },
    finalize:async()=>{

@@ -7,7 +7,11 @@ export function releaseMetadata({env=process.env,readCommit=()=>execFileSync('gi
 }
 
 export function releaseMetadataPlugin(options){
-  return {name:'farmplast-release-metadata',apply:'build',generateBundle(){
-    this.emitFile({type:'asset',fileName:'version.json',source:JSON.stringify(releaseMetadata(options))+'\n'})
+  let metadata
+  const current=()=>metadata ||= releaseMetadata(options)
+  return {name:'farmplast-release-metadata',apply:'build',config(){
+    return {define:{'import.meta.env.VITE_FARMPLAST_RELEASE_COMMIT':JSON.stringify(current().applicationCommit)}}
+  },generateBundle(){
+    this.emitFile({type:'asset',fileName:'version.json',source:JSON.stringify(current())+'\n'})
   }}
 }

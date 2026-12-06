@@ -5,7 +5,7 @@ const current='a'.repeat(40),published='b'.repeat(40)
 function fixture(fail){
  const calls=[]
  const operations={previousFingerprint:'same'}
- for(const name of ['prepareSource','begin','refreshData','updateApplication','verify','health','commit','finalize','prune','rollback','cleanupFailed'])operations[name]=async()=>{calls.push(name);if(name===fail)throw Error('Synthetic '+name+' failure')}
+ for(const name of ['prepareSource','begin','refreshData','updateHostedWeb','updateApplication','verify','health','commit','finalize','prune','rollback','cleanupFailed'])operations[name]=async()=>{calls.push(name);if(name===fail)throw Error('Synthetic '+name+' failure')}
  operations.probeData=async()=>{calls.push('probeData');return {fingerprint:'same'}}
  return {calls,operations}
 }
@@ -34,6 +34,17 @@ test('code update verifies the new app/database pair and commits before irrevers
  const result=await executeSyncPlan({codeChanged:true,checkData:true},operations)
  assert.deepEqual(calls,['prepareSource','probeData','begin','refreshData','updateApplication','verify','commit','finalize','prune'])
  assert.equal(result.dataChanged,true);assert.equal(result.codeChanged,true)
+})
+test('a stale hosted frontend or changed public environment rebuilds it without another backup or reserve build',async()=>{
+ const {calls,operations}=fixture()
+ const result=await executeSyncPlan({codeChanged:false,hostedChanged:true,checkData:false},operations)
+ assert.deepEqual(calls,['prepareSource','begin','updateHostedWeb','verify','commit','finalize','prune'])
+ assert.equal(result.dataChanged,false);assert.equal(result.hostedChanged,true)
+})
+test('the shared-cloud frontend is verified before the reserve is accepted; a later reserve failure retains independent hosted acceptance',async()=>{
+ const {calls,operations}=fixture('updateApplication')
+ await assert.rejects(executeSyncPlan({codeChanged:true,hostedChanged:true,checkData:true},operations),/Synthetic/)
+ assert.deepEqual(calls,['prepareSource','probeData','begin','refreshData','updateHostedWeb','updateApplication','rollback','cleanupFailed'])
 })
 test('a build or verification failure rolls back both layers and removes rejected candidates, without marking a new fingerprint accepted',async()=>{
  for(const failure of ['begin','refreshData','updateApplication','verify','commit']){

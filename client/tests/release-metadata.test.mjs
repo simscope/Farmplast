@@ -15,6 +15,7 @@ test('MSI builds use their exact supplied commit and reject malformed identifier
  const emitted=[]
  const plugin=releaseMetadataPlugin({env:{FARMPLAST_SOURCE_COMMIT:working}})
  assert.equal(plugin.apply,'build')
+ assert.equal(JSON.parse(plugin.config().define['import.meta.env.VITE_FARMPLAST_RELEASE_COMMIT']),working)
  plugin.generateBundle.call({emitFile:value=>emitted.push(value)})
  assert.equal(emitted[0].fileName,'version.json')
  assert.equal(JSON.parse(emitted[0].source).applicationCommit,working)

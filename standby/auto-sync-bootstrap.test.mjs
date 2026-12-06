@@ -123,3 +123,26 @@ test('a recovery directory reparse point cannot redirect bootstrap into keys or 
  await assert.rejects(runAutoSyncBootstrap(f.options),/reparse point/)
  assert.match(await fs.readFile(f.controller,'utf8'),/BROKEN/);await unchangedProtected(f)
 })
+test('eight-file recovery removes a newly introduced hosted updater while retaining the previous seven-file controller',async t=>{
+ const f=await fixture(t)
+ const target=path.join(f.root,'scripts','update-hosted-web.mjs')
+ await fs.writeFile(target,'export const BROKEN = ;')
+ f.value.phase='updating-hosted-web'
+ f.value.coreFiles.push({target,saved:path.join(f.recovery,'standby-update-hosted-web.mjs'),existed:false})
+ await f.write(f.journalFile,f.value)
+ const result=await runAutoSyncBootstrap(f.options)
+ assert.equal(result.status,'previous-controller')
+ await assert.rejects(fs.access(target),error=>error.code==='ENOENT')
+ const recoveredJournal=JSON.parse(await fs.readFile(f.journalFile,'utf8'))
+ assert.equal(recoveredJournal.phase,'updating-application')
+ assert.deepEqual(recoveredJournal.coreFiles,f.entries.slice(0,7),'Restored seven-file controller can validate and finish its own database rollback')
+ await unchangedProtected(f)
+})
+test('a seven-file plan cannot replace an old core member with the optional hosted updater',async t=>{
+ const f=await fixture(t)
+ f.value.coreFiles[0]={target:path.join(f.root,'scripts','update-hosted-web.mjs'),saved:path.join(f.recovery,'standby-update-hosted-web.mjs'),existed:false}
+ await f.write(f.journalFile,f.value)
+ await assert.rejects(runAutoSyncBootstrap(f.options),/Incomplete previous-generation/)
+ assert.match(await fs.readFile(f.controller,'utf8'),/BROKEN/)
+ await unchangedProtected(f)
+})

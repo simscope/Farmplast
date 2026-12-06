@@ -8,8 +8,8 @@ import {fileURLToPath,pathToFileURL} from 'node:url'
 export const ROOT='E:/SimScopeData/Farmplast/PayrollStandby'
 export const BACKUPS='E:/SimScopeData/Backups/FarmplastPayroll'
 const core=[['backup','monthly-payroll.mjs'],['standby','refresh-standby.mjs'],['standby','runtime-utils.mjs'],
- ['standby','verify-release-readonly.mjs'],['standby','retention.mjs'],['standby','update-application.mjs'],['standby','auto-sync.mjs']]
-const uncommitted=new Set(['preparing','refreshing-data','updating-application'])
+ ['standby','verify-release-readonly.mjs'],['standby','retention.mjs'],['standby','update-application.mjs'],['standby','auto-sync.mjs'],['standby','update-hosted-web.mjs']]
+const uncommitted=new Set(['preparing','refreshing-data','updating-application','updating-hosted-web'])
 const inside=(base,file)=>{const relative=path.relative(path.resolve(base),path.resolve(file));return relative===''||(!relative.startsWith('..'+path.sep)&&relative!=='..'&&!path.isAbsolute(relative))}
 const defaultAlive=pid=>{try{process.kill(pid,0);return true}catch(error){if(error.code==='ESRCH')return false;throw error}}
 
@@ -70,7 +70,7 @@ export async function runAutoSyncBootstrap({root=ROOT,backups=BACKUPS,forceData=
   let restored=false
   async function recoverCore(journal){
    if(!journal||!uncommitted.has(journal.phase))return false
-   if(journal.status?.mode!=='standby'||!Array.isArray(journal.coreFiles)||![0,core.length].includes(journal.coreFiles.length))throw Error('Invalid uncommitted bootstrap recovery journal')
+   if(journal.status?.mode!=='standby'||!Array.isArray(journal.coreFiles)||![0,core.length-1,core.length].includes(journal.coreFiles.length))throw Error('Invalid uncommitted bootstrap recovery journal')
    const allowed=new Map(core.map(([kind,name])=>[path.resolve(kind==='backup'?backups:root,'scripts',name),{kind,name}]))
    const entries=[],seen=new Set()
    // Validate every source/target before replacing anything. Never restore an
@@ -87,6 +87,7 @@ export async function runAutoSyncBootstrap({root=ROOT,backups=BACKUPS,forceData=
     if(rule.name==='auto-sync.mjs'&&!entry.existed)throw Error('Recovery has no previously installed controller')
     entries.push({...entry,target,boundary})
    }
+   if(entries.length===core.length-1&&entries.some(entry=>path.basename(entry.target)==='update-hosted-web.mjs'))throw Error('Incomplete previous-generation core recovery')
    for(const entry of entries){
     if(!await standby())throw Error('MSI became active; bootstrap core restoration stopped')
     await plain(entry.target,entry.boundary,{optional:true})
@@ -100,6 +101,16 @@ export async function runAutoSyncBootstrap({root=ROOT,backups=BACKUPS,forceData=
       await io.rename(temporary,entry.target)
      }finally{await io.unlink(temporary).catch(error=>{if(error.code!=='ENOENT')throw error})}
     }else await io.unlink(entry.target).catch(error=>{if(error.code!=='ENOENT')throw error})
+   }
+   // The first eight-file release may restore a seven-file controller. That
+   // controller must receive its original allowlist, not the new optional
+   // entry which has just been removed. Keep all app/database recovery data.
+   if(entries.some(entry=>path.basename(entry.target)==='update-hosted-web.mjs'&&!entry.existed)){
+    const compatible={...journal,phase:journal.phase==='updating-hosted-web'?'updating-application':journal.phase,
+     coreFiles:journal.coreFiles.filter(entry=>path.basename(entry.target)!=='update-hosted-web.mjs')}
+    const temporary=journalFile+'.bootstrap-'+id+'.tmp'
+    try{await io.writeFile(temporary,JSON.stringify(compatible,null,2)+'\n');await io.rename(temporary,journalFile)}
+    finally{await io.unlink(temporary).catch(error=>{if(error.code!=='ENOENT')throw error})}
    }
    restored=restored||entries.length>0
    return true
