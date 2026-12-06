@@ -10,14 +10,17 @@ const ready = (changes = {}) => ({ ...getMuncyTaxSettings({lst_prior_withheld:0,
 const calculate = (settings = ready(), changes = {}) => calculatePaystubDetails({ employee,...period,taxProfile:{pa_tax_settings:settings},...changes })
 const lst = result => result.employeeTaxes.find(t=>t.key==='paLocalServicesTax').amount
 
-test('Muncy preset never invents a residence PSD or certifies an unknown address',()=>{
+test('Muncy preset never certifies an unknown address, but its configured rates remain payable',()=>{
  const settings=getMuncyTaxSettings({location_verified:true})
  assert.equal(settings.resident_psd,'')
  assert.equal(settings.location_verified,false)
  assert.equal(settings.lst_prior_withheld,'')
  const result=calculate(settings)
- assert.equal(result.taxMeta.isReady,false)
- assert.throws(()=>createPaTaxSnapshot(result,period.paymentDate),/Complete and verify/)
+ assert.equal(result.taxMeta.isReady,true)
+ assert.equal(result.taxMeta.filingReady,false)
+ assert.ok(result.taxMeta.warnings.length>0)
+ assert.equal(result.netPay,795.56)
+ assert.equal(createPaTaxSnapshot(result,period.paymentDate).taxMeta.filingReady,false)
 })
 
 test('a verified Muncy address and PSD produce the official $1,000 example with no pending filing fields',()=>{
@@ -32,12 +35,14 @@ test('a verified Muncy address and PSD produce the official $1,000 example with 
  assert.equal(snapshot.taxMeta.residenceState,'PA')
 })
 
-test('all three Muncy residence municipalities share the same tax rate, but the home PSD is still mandatory',()=>{
+test('all three Muncy municipalities share the same tax rate, and a pending home PSD is a filing warning',()=>{
  assert.deepEqual(MUNCY_2026_PSD_CODES,['410601','410602','410603'])
  for(const resident_psd of MUNCY_2026_PSD_CODES){assert.equal(calculate(ready({resident_psd})).taxMeta.isReady,true);assert.equal(calculate(ready({resident_psd})).netPay,795.56)}
  const pending=calculate({...ready(),resident_psd:''})
- assert.equal(pending.taxMeta.isReady,false)
- assert.ok(pending.taxMeta.errors.some(e=>/Residence PSD/.test(e)))
+ assert.equal(pending.taxMeta.isReady,true)
+ assert.equal(pending.taxMeta.filingReady,false)
+ assert.equal(pending.netPay,795.56)
+ assert.ok(pending.taxMeta.warnings.some(e=>/Residence PSD/.test(e)))
 })
 
 test('applying the preset preserves LST balances and exemptions while requiring rate verification again',()=>{
@@ -52,9 +57,12 @@ test('applying the preset preserves LST balances and exemptions while requiring 
  assert.equal(lst(next),0)
 })
 
-test('unsupported years, unverified changes and codes outside the preset remain blocked',()=>{
+test('unsupported years remain errors while unverified changes and preset mismatches remain visible warnings',()=>{
  for(const change of [{resident_psd:'410301'},{resident_psd:'510101'},{work_psd:'410602'},{resident_eit_rate:2},{location_verified:false},{address_version:''},{address_effective_date:'2026-12-02'},{lst_prior_withheld:''},{opening_year:2025}]){
-  assert.equal(calculate({...ready(),...change}).taxMeta.isReady,false,JSON.stringify(change))
+  const result=calculate({...ready(),...change})
+  assert.equal(result.taxMeta.isReady,true,JSON.stringify(change))
+  assert.ok(result.taxMeta.warnings.length>0,JSON.stringify(change))
+  assert.equal(result.taxMeta.filingReady,false,JSON.stringify(change))
  }
  assert.equal(calculate(ready(),{paymentDate:'2027-01-01'}).taxMeta.isReady,false)
  assert.equal(calculate({...ready(),local_rate_preset:'',resident_psd:'410301',resident_eit_rate:2}).taxMeta.isReady,true)

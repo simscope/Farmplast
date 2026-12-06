@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { verifiedResidence } from './fixtures/verifiedResidence.mjs'
 import { calculatePaystubDetails } from '../src/lib/payrollTaxMath.js'
-import { createPaTaxSnapshot, getPaTaxSettingsErrors, normalizePaTaxSettings } from '../src/utils/paTaxProfile.js'
+import { createPaTaxSnapshot, getPaTaxSettingsErrors, getPaTaxSettingsWarnings, normalizePaTaxSettings } from '../src/utils/paTaxProfile.js'
 
 // Synthetic jurisdiction inputs; real profiles must use verified DCED codes/rates.
 const settings = {
@@ -67,31 +67,41 @@ test('overtime enabled and disabled remain employee decisions; PA taxes cover al
   assert.equal(tax(enabled, 'paUnemploymentInsurance'), 0.77)
 })
 
-test('missing setup stays incomplete with known PA preview; blanks never become zero local rates', () => {
+test('missing setup remains unverified but can be paid using explicit worksite defaults and warnings', () => {
   const empty = normalizePaTaxSettings({})
   for (const key of ['resident_eit_rate', 'work_eit_rate', 'lst_annual', 'lst_prior_withheld']) assert.equal(empty[key], '')
   assert.equal(empty.resident, false)
   const result = calculate({ taxProfile: { pa_tax_settings: {} } })
-  assert.equal(result.taxMeta.isReady, false)
-  assert.ok(result.taxMeta.errors.length >= 6)
+  assert.equal(result.taxMeta.isReady, true)
+  assert.equal(result.taxMeta.filingReady, false)
+  assert.deepEqual(result.taxMeta.errors, [])
+  assert.ok(result.taxMeta.warnings.length >= 6)
   assert.equal(tax(result, 'paStateIncomeTax'), 30.7)
   assert.equal(tax(result, 'paUnemploymentInsurance'), 0.7)
-  assert.equal(result.taxMeta.localEitRate, null)
+  assert.equal(result.taxMeta.localEitRate, 0.5)
+  assert.equal(tax(result, 'paLocalEarnedIncomeTax'), 5)
+  assert.equal(tax(result, 'paLocalServicesTax'), 1)
   assert.ok(result.employeeTaxes.every(item => !item.key.startsWith('nj')))
-  assert.throws(() => createPaTaxSnapshot(result, period.paymentDate), /Complete and verify/)
+  const snapshot = createPaTaxSnapshot(result, period.paymentDate)
+  assert.deepEqual(snapshot.taxMeta.warnings, result.taxMeta.warnings)
+  assert.equal(snapshot.taxMeta.filingReady, false)
   assert.equal(calculate({}, { resident_eit_rate: 0, work_eit_rate: 0, lst_annual: 0 }).taxMeta.isReady, true)
 })
 
-test('payment year, residency, PSDs and exemption certificate year must be supported', () => {
+test('invalid dates and unsupported tax years remain errors, while tax setup issues are warnings', () => {
   assert.equal(calculate({ paymentDate: '2027-01-08' }).taxMeta.isReady, false)
   assert.equal(calculate({ paymentDate: '2026-02-30' }).taxMeta.isReady, false)
-  assert.equal(calculate({}, { resident: false }).taxMeta.isReady, false)
-  assert.equal(calculate({}, { resident_psd: '510101' }).taxMeta.isReady, false)
-  assert.equal(calculate({}, { work_psd: '880000' }).taxMeta.isReady, false)
-  assert.equal(calculate({}, { work_eit_rate: false }).taxMeta.isReady, false)
-  assert.ok(getPaTaxSettingsErrors({ ...settings, lst_prior_withheld: '' }, period).some(message => /already withheld/.test(message)))
+  for (const changes of [{ resident: false }, { resident_psd: '510101' }, { work_psd: '880000' }, { work_eit_rate: false }]) {
+    const result = calculate({}, changes)
+    assert.equal(result.taxMeta.isReady, true)
+    assert.ok(result.taxMeta.warnings.length > 0)
+    assert.deepEqual(result.taxMeta.errors, [])
+  }
+  assert.deepEqual(getPaTaxSettingsErrors({ ...settings, lst_prior_withheld: '' }, period), [])
+  assert.ok(getPaTaxSettingsWarnings({ ...settings, lst_prior_withheld: '' }, period).some(message => /already withheld/.test(message)))
   const expired = calculate({}, { lst_exemption: 'military', lst_exemption_year: 2025 })
-  assert.equal(expired.taxMeta.isReady, false)
+  assert.equal(expired.taxMeta.isReady, true)
+  assert.ok(expired.taxMeta.warnings.some(message => /exemption.*year/.test(message)))
   assert.equal(tax(expired, 'paLocalServicesTax'), 1)
 })
 
@@ -170,7 +180,9 @@ test('low-income LST uses worksite wages, not federal wages from another plant',
   assert.equal(first.taxMeta.isReady, true)
   assert.equal(first.taxMeta.lst.localWagesAfter, 1000)
   assert.equal(tax(first, 'paLocalServicesTax'), 0)
-  assert.equal(calculate({}, { ...profile, lst_prior_local_wages: '' }).taxMeta.isReady, false)
+  const unknownOpening = calculate({}, { ...profile, lst_prior_local_wages: '' })
+  assert.equal(unknownOpening.taxMeta.isReady, true)
+  assert.ok(unknownOpening.taxMeta.warnings.some(message => /wages at this worksite/.test(message)))
   const next = calculate({ paymentDate: '2026-12-07', priorYtdGross: 51000, priorPayments: [payment(first)] }, { ...profile, lst_prior_local_wages: '' })
   assert.equal(next.taxMeta.isReady, true)
   assert.equal(next.taxMeta.lst.localWagesBefore, 1000)
@@ -187,7 +199,7 @@ test('PA contractors retain existing zero withholding and do not need PA tax set
   }
 })
 
-test('PA snapshots freeze the exact result and payment date; corrupt local history blocks printing', () => {
+test('PA snapshots freeze the exact result and payment date; incomplete local history is recorded as a warning', () => {
   const result = calculate()
   const snapshot = createPaTaxSnapshot(result, period.paymentDate)
   assert.deepEqual(snapshot.employeeTaxes, result.employeeTaxes)
@@ -205,5 +217,18 @@ test('PA snapshots freeze the exact result and payment date; corrupt local histo
   assert.throws(() => createPaTaxSnapshot(result, '2026-12-01'), /match the selected payment date/)
   const broken = structuredClone(snapshot)
   delete broken.taxMeta.lst.catchUpAmount
-  assert.equal(calculate({ priorPayments: [{ tax_snapshot: broken }] }).taxMeta.isReady, false)
+  const current = calculate({ priorPayments: [{ tax_snapshot: broken }] })
+  assert.equal(current.taxMeta.isReady, true)
+  assert.ok(current.taxMeta.warnings.some(message => /incomplete LST history/.test(message)))
+  assert.deepEqual(createPaTaxSnapshot(current, period.paymentDate).taxMeta.warnings, current.taxMeta.warnings)
+})
+
+test('an unknown residence never suppresses known workplace EIT or silently certifies the home rate', () => {
+  const result = calculate({}, { residence_state: '', resident_psd: '', resident_eit_rate: '', location_verified: false, address_version: '' })
+  assert.equal(result.taxMeta.isReady, true)
+  assert.equal(result.taxMeta.filingReady, false)
+  assert.equal(result.taxMeta.residentEitRate, null)
+  assert.equal(result.taxMeta.localEitRate, 1.25)
+  assert.equal(tax(result, 'paLocalEarnedIncomeTax'), 12.5)
+  assert.ok(result.taxMeta.warnings.length > 0)
 })

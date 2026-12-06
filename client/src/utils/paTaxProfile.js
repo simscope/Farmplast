@@ -137,6 +137,15 @@ export function getPaLstHistory(value, { paymentDate, priorPayments = [] } = {})
 }
 
 export function getPaTaxSettingsErrors(value, context = {}) {
+  const date = paPaymentDate(context.paymentDate)
+  if (!date) return ['Choose a valid payment date for PA payroll.']
+  const year = Number(date.slice(0, 4))
+  return year === PA_TAX_YEAR ? [] : [`PA payroll is configured for ${PA_TAX_YEAR}; confirm the tax rules for ${year} before printing.`]
+}
+
+// Tax setup is advisory. An incomplete address or certificate must never stop
+// ordinary payroll; snapshots retain the warnings and the rates actually used.
+export function getPaTaxSettingsWarnings(value, context = {}) {
   const settings = normalizePaTaxSettings(value)
   const date = paPaymentDate(context.paymentDate)
   const year = date ? Number(date.slice(0, 4)) : null
@@ -146,13 +155,11 @@ export function getPaTaxSettingsErrors(value, context = {}) {
   const hasMuncyRates = settings.resident === true && year === PA_TAX_YEAR &&
     settings.resident_eit_rate === 1.75 && settings.work_psd === '410601' &&
     settings.work_eit_rate === 0.5 && settings.lst_annual === 52
-  if (!date) errors.push('Choose a valid payment date for PA payroll.')
-  else if (year !== PA_TAX_YEAR) errors.push(`PA payroll is configured for ${PA_TAX_YEAR}; confirm the tax rules for ${year} before printing.`)
-  if (!['PA', 'NJ'].includes(settings.residence_state)) errors.push('Enter and save the employee home address and state before PA payroll.')
+  if (!['PA', 'NJ'].includes(settings.residence_state)) errors.push('The employee home address and state have not been entered.')
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(settings.address_version) || !settings.location_verified) errors.push('Verify the local tax locations and rates for the saved home address.')
-  if (!paPaymentDate(settings.address_effective_date) || settings.address_effective_date > date) errors.push('Confirm the address effective date; it must be on or before the payment date.')
+  if (!paPaymentDate(settings.address_effective_date) || settings.address_effective_date > date) errors.push('Review the address effective date for this payment.')
   if (settings.resident !== (settings.residence_state === 'PA')) errors.push('PA residency must agree with the saved home state.')
-  if (settings.residence_state === 'NJ' && (!settings.nj_reciprocity_on_file || !paPaymentDate(settings.nj_reciprocity_date) || settings.nj_reciprocity_date > date)) errors.push('For a New Jersey resident, record the signed REV-419EX certificate before NJ withholding can replace PA withholding.')
+  if (settings.residence_state === 'NJ' && (!settings.nj_reciprocity_on_file || !paPaymentDate(settings.nj_reciprocity_date) || settings.nj_reciprocity_date > date)) errors.push('NJ REV-419EX is missing or not effective for this payment; PA state income tax is withheld until a valid certificate is recorded.')
   if (settings.local_rate_preset && !isMuncyPreset) errors.push('Choose a supported PA local rate preset or use manual local tax settings.')
   if (isMuncyPreset && !hasMuncyRates) {
     errors.push('The Muncy 2026 preset requires PA residency, resident EIT 1.75%, work PSD 410601, worksite EIT 0.5% and annual LST $52. Use manual settings for a different locality or rate.')

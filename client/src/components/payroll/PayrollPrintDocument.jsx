@@ -30,6 +30,14 @@ function paReadinessErrors(item) {
   return [...new Set(errors)]
 }
 
+function paTaxWarnings(item) {
+  const sourceRows = item.grouped_company ? [item, ...(item.grouped_items || [])] : [item]
+  return [...new Set(sourceRows.flatMap(source => {
+    const taxMeta = mapPayrollRowToCheckTotals(source).taxMeta
+    return taxMeta?.jurisdiction === 'PA' ? taxMeta.warnings || [] : []
+  }))]
+}
+
 export default function PayrollPrintDocument({
   rows: initialRows, week, defaultPayDate, getFullName, printWindow,
   recalculateRow, onConfirm,
@@ -160,6 +168,7 @@ export default function PayrollPrintDocument({
         const payDate = fixedDate ?? edit.payDate ?? defaultPayDate
         const checkAmount = isPennsylvania || edit.amount === undefined || edit.amount === '' ? totals.netPay : Number(edit.amount)
         const readinessErrors = rowErrors.get(rowKey) || []
+        const taxWarnings = paTaxWarnings(item)
         const fullName = item.fullName || getFullName(employee)
         return (
           <div key={rowKey} className="dashboard-selected-check-page">
@@ -191,9 +200,18 @@ export default function PayrollPrintDocument({
               {fixedDate !== null && <p className="text-xs text-slate-300 md:col-span-3">Recorded PA payment — original payment date and net pay are preserved.</p>}
               {readinessErrors.length > 0 && (
                 <div role="alert" className="rounded-lg border border-amber-600 bg-amber-950/40 p-3 text-xs text-amber-200 md:col-span-3">
-                  <p className="font-semibold">PA tax setup required. This check cannot be saved or printed.</p>
+                  <p className="font-semibold">PA payroll calculation needs review.</p>
                   <ul className="mt-1 list-disc pl-4">
                     {readinessErrors.map((message, index) => <li key={index}>{message}</li>)}
+                  </ul>
+                </div>
+              )}
+              {taxWarnings.length > 0 && (
+                <div role="status" className="rounded-lg border border-amber-600 bg-amber-950/40 p-3 text-xs text-amber-200 md:col-span-3">
+                  <p className="font-semibold">PA tax details need review</p>
+                  <p className="mt-1">{fixedDate !== null ? 'These notes belong to the original payment. Its saved amounts are preserved.' : 'Payroll uses the currently configured rates. Saving and printing remain available.'}</p>
+                  <ul className="mt-1 list-disc pl-4">
+                    {taxWarnings.map((message, index) => <li key={index}>{message}</li>)}
                   </ul>
                 </div>
               )}

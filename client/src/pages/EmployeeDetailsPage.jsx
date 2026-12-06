@@ -480,7 +480,8 @@ function PrintPreviewModal({
           </div>
         </div>
 
-        {totals?.taxMeta?.isReady === false && <p role="alert" className="border-b border-amber-500/30 bg-amber-500/10 px-5 py-3 text-sm text-amber-200">PA payroll setup required: {(totals.taxMeta.errors || []).join(' ')}</p>}
+        {totals?.taxMeta?.isReady === false && <p role="alert" className="border-b border-amber-500/30 bg-amber-500/10 px-5 py-3 text-sm text-amber-200">PA payroll calculation needs review: {(totals.taxMeta.errors || []).join(' ')}</p>}
+        {totals?.taxMeta?.warnings?.length > 0 && <div role="status" className="border-b border-amber-500/30 bg-amber-500/10 px-5 py-3 text-sm text-amber-200"><p className="font-semibold">PA tax details need review</p><p>{totals.taxMeta.recorded ? 'These notes belong to the original payment. Its saved amounts are preserved.' : 'Payroll uses the currently configured rates. Saving and printing remain available.'}</p><p className="mt-1">{totals.taxMeta.warnings.join(' ')}</p></div>}
         {error && <p role="alert" className="border-b border-red-500/30 bg-red-500/10 px-5 py-3 text-sm text-red-200">{error}</p>}
 
         <div className="flex-1 overflow-auto bg-white p-0">
@@ -2634,9 +2635,17 @@ function ActiveEmployeeDetailsPage() {
 
               {totals.taxMeta?.isReady === false && (
                 <div role="alert" className="mt-4 rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-200">
-                  <strong>PA payroll preview — tax setup required.</strong>
+                  <strong>PA payroll calculation needs review.</strong>
                   <p className="mt-1">{(totals.taxMeta.errors || []).join(' ')}</p>
-                  <p className="mt-1">Open Edit employee → W4 to complete Pennsylvania settings before issuing a check.</p>
+                  <p className="mt-1">Review the payment date and calculation details.</p>
+                </div>
+              )}
+              {totals.taxMeta?.warnings?.length > 0 && (
+                <div role="status" className="mt-4 rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-sm text-amber-200">
+                  <strong>PA tax details need review.</strong>
+                  <p className="mt-1">{totals.taxMeta.recorded ? 'These notes belong to the original payment. Its saved amounts are preserved.' : 'Payroll uses the currently configured rates. Saving and printing remain available.'}</p>
+                  <p className="mt-1">{totals.taxMeta.warnings.join(' ')}</p>
+                  <p className="mt-1">Open Edit employee → W4 to update the address and local tax details.</p>
                 </div>
               )}
               {totals.taxMeta?.recorded && (

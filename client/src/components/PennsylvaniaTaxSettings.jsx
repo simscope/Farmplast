@@ -54,13 +54,19 @@ export default function PennsylvaniaTaxSettings({ form, setForm }) {
   const updateAddress = (key, value) => {
     setLookupResult(null)
     setForm(previous => {
-      const nextAddress = { ...normalizeTaxAddress(previous.residence_address), [key]:value }
+      const previousAddress = normalizeTaxAddress(previous.residence_address)
+      const nextAddress = { ...previousAddress, [key]:value }
       const next = normalizePaTaxSettings(previous.pa_tax_settings)
+      const stateChanged = key === 'state' && nextAddress.state !== previousAddress.state
       return { ...previous, residence_address:nextAddress, pa_tax_settings:{ ...next,
         residence_state:nextAddress.state, resident:nextAddress.state === 'PA', location_verified:false,
-        location_source:'', local_rate_preset:'', resident_psd:nextAddress.state === 'NJ' ? '880000' : '',
-        resident_eit_rate:nextAddress.state === 'NJ' ? 0 : '',
-        ...(key === 'state' ? { nj_reciprocity_on_file:false, nj_reciprocity_date:'' } : {}),
+        location_source:'', local_rate_preset:'',
+        ...(stateChanged ? {
+          resident_psd:nextAddress.state === 'NJ' ? '880000' : '',
+          ...(nextAddress.state === 'NJ' ? { resident_eit_rate:0 }
+            : previousAddress.state === 'NJ' ? { resident_eit_rate:'' } : {}),
+          nj_reciprocity_on_file:false, nj_reciprocity_date:'',
+        } : {}),
       } }
     })
   }
@@ -105,7 +111,7 @@ export default function PennsylvaniaTaxSettings({ form, setForm }) {
         </div>
         <p className="mt-2 text-xs text-slate-400">Workplace: 100 Sherman Street, Muncy, PA 17756. Verify the home municipality even when the mailing city is Muncy.</p>
         <button type="button" disabled={lookingUp} onClick={findRates} className="mt-3 rounded-lg border border-cyan-700 px-3 py-2 text-xs text-cyan-200 disabled:opacity-50">{lookingUp ? 'Looking up official rates…' : 'Find official PA tax rates'}</button>
-        <p className="mt-1 text-[11px] text-slate-400">PA addresses are sent to the state DCED lookup. Confirm the returned location before saving.</p>
+        <p className="mt-1 text-[11px] text-slate-400">PA addresses are sent to the state DCED lookup. Review the returned location when updating rates. Saving and printing remain available while details are unconfirmed.</p>
         {lookupError && <p role="alert" className="mt-2 text-xs text-amber-200">{lookupError}</p>}
         {lookupResult && lookupResult.requestAddress === JSON.stringify(address) && lookupResult.requestId === form.id && <div className="mt-2 text-xs text-slate-300"><p>Home match: {lookupResult.home.matched_address} — {lookupResult.home.municipality} / {lookupResult.home.school_district} — PSD {lookupResult.home.psd}</p><p>Work match: {lookupResult.work.matched_address} — {lookupResult.work.municipality} — PSD {lookupResult.work.psd}</p><p>Official rates as of {new Date(lookupResult.checked_at).toLocaleDateString('en-US',{timeZone:'America/New_York'})} ({lookupResult.rates_year}).</p></div>}
         <label className="mt-3 flex items-start gap-2 text-xs text-slate-300"><input type="checkbox" checked={settings.location_verified} disabled={taxAddressErrors(address).length > 0 || lookingUp} onChange={event=>setForm(previous=>({ ...previous, pa_tax_settings:{ ...normalizePaTaxSettings(previous.pa_tax_settings), residence_state:address.state, resident:address.state === 'PA', location_verified:event.target.checked, location_verified_at:event.target.checked ? new Date().toISOString() : '', location_source:settings.location_source || 'manual DCED verification' } }))} />I verified that this home address, municipality, PSD and the local rates below are correct.</label>
@@ -118,7 +124,7 @@ export default function PennsylvaniaTaxSettings({ form, setForm }) {
           rel="noreferrer"
           className="text-cyan-300 underline"
         >Pennsylvania local tax lookup</a>.
-        {' '}You can save this setup with fields still blank.
+        {' '}You can save this setup with fields still blank. Payroll uses the currently configured rates until you update them.
       </p>
 
       <div className="mt-3 rounded-lg border border-slate-700 bg-slate-900/30 p-3">
@@ -138,7 +144,7 @@ export default function PennsylvaniaTaxSettings({ form, setForm }) {
         </div>
         <p className="mt-2 text-[11px] text-slate-400">Apply for confirmed residents of Muncy Borough, Muncy Creek Township or Muncy Township working at 100 Sherman St.</p>
         {usingMuncySettings && !settings.resident_psd && (
-          <p role="status" className="mt-2 text-xs text-amber-200">Residence PSD not recorded; confirm the home address and PSD before payroll.</p>
+          <p role="status" className="mt-2 text-xs text-amber-200">Residence PSD not recorded; review the home address and PSD for local reporting. Saving and printing remain available.</p>
         )}
       </div>
 
@@ -153,7 +159,7 @@ export default function PennsylvaniaTaxSettings({ form, setForm }) {
         Pennsylvania resident (determined from home address)
       </label>
       {address.state === 'NJ' && <div className="mt-3 rounded-lg border border-amber-700/50 p-3 text-xs text-slate-300">
-        <p>NJ residents pay NJ income tax and PA unemployment, local EIT and LST. A signed REV-419EX is required to stop PA state withholding.</p>
+        <p>NJ residents pay NJ income tax under reciprocity and PA unemployment, local EIT and LST. Until a signed REV-419EX is recorded, PA state withholding continues. Saving and printing remain available.</p>
         <label className="mt-2 flex gap-2"><input type="checkbox" checked={settings.nj_reciprocity_on_file} onChange={event=>update('nj_reciprocity_on_file',event.target.checked)} />Signed REV-419EX on file</label>
         <div className="mt-3 grid gap-3 md:grid-cols-2"><TaxInput name="reciprocity-date" label="Certificate received on" type="date" value={settings.nj_reciprocity_date} onChange={value=>update('nj_reciprocity_date',value)} />
           <div><label htmlFor="pa-nj-rate">NJ-W4 rate</label><select id="pa-nj-rate" className={inputClass} value={form.nj_withholding_rate || 'A'} onChange={event=>setForm(previous=>({...previous,nj_withholding_rate:event.target.value}))}><option value="A">A</option><option value="B">B</option></select></div>

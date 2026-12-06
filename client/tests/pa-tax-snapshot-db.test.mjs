@@ -7,7 +7,36 @@ import { calculatePaystubDetails } from '../src/lib/payrollTaxMath.js'
 import { createPaTaxSnapshot } from '../src/utils/paTaxProfile.js'
 
 const migration = await readFile(new URL('../../supabase/migrations/20261201013928_pa_payroll_tax_snapshots.sql', import.meta.url), 'utf8')
+const addressMigration = await readFile(new URL('../../supabase/migrations/20261206012824_employee_home_address_tax_verification.sql', import.meta.url), 'utf8')
+const warningMigration = await readFile(new URL('../../supabase/migrations/20261206014325_pa_payroll_address_warnings.sql', import.meta.url), 'utf8')
 const employeeId = '10000000-0000-4000-8000-000000000001'
+
+test('address warnings allow authenticated payroll while immutable history and private address RLS stay enforced', async () => {
+  const db = await fixture()
+  try {
+    await db.exec(`create table employees(id uuid primary key);
+      insert into employees values('${employeeId}');
+      create function employee_archive_admin() returns boolean language sql stable as $$select false$$;`)
+    await db.exec(addressMigration)
+    const advisory = snapshot({taxMeta:{isReady:true,year:2026,warnings:['Home address is not entered.']}})
+    await assert.rejects(check(db,advisory),/reload payroll/)
+    await db.exec(warningMigration)
+    await db.exec("set role authenticated; set test.payroll_allowed='on'")
+    const issued = await check(db,advisory,{status:'printed'})
+    const paid = await payment(db,advisory,{employee_id:employeeId})
+    assert.deepEqual(issued.tax_snapshot,advisory)
+    assert.deepEqual(paid.tax_snapshot,advisory)
+    assert.equal((await db.query('select count(*)::int n from employee_tax_addresses')).rows[0].n,0)
+    await assert.rejects(db.query('insert into employee_tax_addresses(employee_id,address) values($1,$2)',[employeeId,{street:'Synthetic private home',unit:'',city:'Muncy',state:'PA',zip:'17756'}]),/row-level security/)
+    await rejected(db.query('update payroll_checks set net_pay=800 where id=$1',[issued.id]),/immutable/)
+    await rejected(db.query('update employee_payments set tax_snapshot=null where id=$1',[paid.id]),/immutable/)
+    await rejected(check(db,snapshot({totalEmployeeTaxes:199})),/match/)
+    await assert.rejects(payment(db,advisory,{employee_id:employeeId}),/duplicate key/)
+    const names=(await db.query("select tgname from pg_trigger where not tgisinternal and tgrelid in ('employee_payments'::regclass,'payroll_checks'::regclass)")).rows.map(row=>row.tgname)
+    assert.equal(names.includes('guard_pa_address_snapshot'),false)
+    assert.equal(names.filter(name=>name==='guard_pa_payroll_tax_snapshot').length,2)
+  } finally { await db.close() }
+})
 
 function snapshot(changes = {}) {
   return {

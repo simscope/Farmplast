@@ -311,6 +311,7 @@ export default function EmployeePayStubPage() {
   const employeeName = getEmployeeName(employee)
   const isPennsylvania = paystub.taxMeta?.jurisdiction === 'PA'
   const paSetupRequired = isPennsylvania && paystub.taxMeta.isReady !== true
+  const paWarnings = isPennsylvania ? paystub.taxMeta.warnings || [] : []
   const historicalBreakdownUnavailable = isPennsylvania && paystub.taxMeta.historicalBreakdownUnavailable
   const ytdEarnings = earningsHistory
     ? getPaystubYtdEarnings(earningsHistory.ytd, earningsHistory.checks, paystub)
@@ -392,10 +393,20 @@ export default function EmployeePayStubPage() {
 
         {!loading && !error && paSetupRequired && (
           <div role="alert" className="mb-5 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
-            <p className="font-semibold">PA tax setup required — draft paystub</p>
-            <p className="mt-1">Taxes and net pay are a preview until the Pennsylvania setup is complete. Printing is unavailable.</p>
+            <p className="font-semibold">PA payroll calculation needs review — draft paystub</p>
+            <p className="mt-1">Review the payment date and calculation details.</p>
             <ul className="mt-2 list-disc pl-5">
               {(paystub.taxMeta.errors || []).map((message, index) => <li key={index}>{message}</li>)}
+            </ul>
+          </div>
+        )}
+
+        {!loading && !error && paWarnings.length > 0 && (
+          <div role="status" className="mb-5 rounded-lg border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950">
+            <p className="font-semibold">PA tax details need review</p>
+            <p className="mt-1">{paystub.taxMeta.recorded ? 'These notes belong to the original payment. Its saved amounts are preserved.' : 'Payroll uses the currently configured rates. Saving and printing remain available.'}</p>
+            <ul className="mt-2 list-disc pl-5">
+              {paWarnings.map((message, index) => <li key={index}>{message}</li>)}
             </ul>
           </div>
         )}

@@ -29,20 +29,31 @@ test('same PA wages use PA residence EIT or NJ reciprocity according to the veri
  assert.equal(residentNj.taxMeta.stateIncomeJurisdiction,'NJ')
 })
 
-test('NJ reciprocity cannot be activated without a received, correctly dated certificate',()=>{
+test('NJ without a current certificate can be paid with PA withholding and an explicit reciprocity warning',()=>{
  for(const changes of [{nj_reciprocity_on_file:false},{nj_reciprocity_date:''},{nj_reciprocity_date:'2026-12-06'}]){
   const result=calc({...nj,...changes})
-  assert.equal(result.taxMeta.isReady,false)
+  assert.equal(result.taxMeta.isReady,true)
   assert.equal(amount(result,'paStateIncomeTax'),33.77)
-  assert.throws(()=>createPaTaxSnapshot(result,'2026-12-05'),/Complete and verify/)
+  assert.equal(amount(result,'njStateIncomeTax'),undefined)
+  assert.ok(result.taxMeta.warnings.some(message=>/REV-419EX/.test(message)))
+  const snapshot=createPaTaxSnapshot(result,'2026-12-05')
+  assert.equal(snapshot.taxMeta.stateIncomeJurisdiction,'PA')
+  assert.deepEqual(snapshot.taxMeta.warnings,result.taxMeta.warnings)
  }
- assert.equal(calc({...nj,resident_psd:'410601'}).taxMeta.isReady,false)
- assert.equal(calc({...nj,resident_eit_rate:1.75}).taxMeta.isReady,false)
+ for(const change of [{resident_psd:'410601'},{resident_eit_rate:1.75}]){
+  const result=calc({...nj,...change})
+  assert.equal(result.taxMeta.isReady,true)
+  assert.ok(result.taxMeta.warnings.some(message=>/880000/.test(message)))
+ }
 })
 
-test('unknown, moved, future-effective and unverified homes cannot authorize PA checks',()=>{
+test('unknown, moved, future-effective and unverified homes warn without blocking PA checks',()=>{
  for(const change of [{address_version:''},{location_verified:false},{residence_state:''},{address_effective_date:'2026-12-06'},{resident_psd:''}]){
-  assert.equal(calc({...settings,...change}).taxMeta.isReady,false)
+  const result=calc({...settings,...change})
+  assert.equal(result.taxMeta.isReady,true)
+  assert.equal(result.taxMeta.filingReady,false)
+  assert.ok(result.taxMeta.warnings.length>0)
+  assert.deepEqual(createPaTaxSnapshot(result,'2026-12-05').taxMeta.warnings,result.taxMeta.warnings)
  }
  const result=calc(settings,{residence_address:{street:'PRIVATE SYNTHETIC STREET',city:'PRIVATE CITY',state:'PA',zip:'17756'}})
  const snapshot=JSON.stringify(createPaTaxSnapshot(result,'2026-12-05'))
@@ -57,6 +68,10 @@ test('official NJ A/B bases are applied for each supported payroll frequency, wi
  }
  assert.equal(njResidentWithholding({grossPay:1100,allowances:1,additional:5}),39.31)
  assert.equal(njResidentWithholding({grossPay:1100,exempt:true,additional:20}),0)
- assert.equal(calc(nj,{nj_allowances:-1}).taxMeta.isReady,false)
- assert.equal(calc(nj,{nj_withholding_rate:'C'}).taxMeta.isReady,false)
+ for(const profile of [{nj_allowances:-1},{nj_withholding_rate:'C'}]){
+  const result=calc(nj,profile)
+  assert.equal(result.taxMeta.isReady,true)
+  assert.ok(result.taxMeta.warnings.length>0)
+  assert.equal(amount(result,'njStateIncomeTax'),35.48)
+ }
 })

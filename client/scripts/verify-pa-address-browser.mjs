@@ -20,11 +20,12 @@ const adminId='00000000-0000-4000-8000-000000000001', employeeId='00000000-0000-
 const user={id:adminId,aud:'authenticated',role:'authenticated',email:'synthetic@example.invalid',user_metadata:{role:'admin'}}
 const token=[Buffer.from('{"alg":"HS256"}').toString('base64url'),Buffer.from(JSON.stringify({sub:adminId,exp:4102444800})).toString('base64url'),'synthetic'].join('.')
 const employee={id:employeeId,employee_number:1,first_name:'Synthetic',last_name:'Residence',active:true,hire_date:'2026-01-01',plant_location:'PA',position:'worker',pay_type:'hourly',hourly_rate:25,monthly_salary:0,employer_form:'W2',downtime_enabled:false,overtime_enabled:false,default_lunch_hours:0,zkt_enabled:false,zkt_user_id:1,zkt_name:'Synthetic',shift_type:'day'}
-const state={profile:{employee_id:employeeId,federal_filing_status:'single',nj_withholding_rate:'A',nj_allowances:0,pa_tax_settings:{resident:true,resident_psd:'',resident_eit_rate:1.75,work_psd:'410601',work_eit_rate:.5,lst_annual:52,opening_year:2026,lst_prior_withheld:0,pay_frequency:'weekly'}},address:null,writes:[],errors:[],unexpected:[],lookups:0}
+const state={profile:{employee_id:employeeId,federal_filing_status:'single',nj_withholding_rate:'A',nj_allowances:0,pa_tax_settings:{resident:true,resident_psd:'',resident_eit_rate:1.75,work_psd:'410601',work_eit_rate:.5,lst_annual:52,opening_year:2026,lst_prior_withheld:0,pay_frequency:'weekly'}},address:null,writes:[],errors:[],unexpected:[],lookups:0,checks:[],payments:[],payrollWrites:0}
 const logs=Array.from({length:5},(_,index)=>({id:`fixture-${index}`,employee_id:employeeId,work_date:`2026-11-${23+index}`,time_in:'08:00:00',time_out:'16:00:00',lunch_hours:0,downtime_hours:0,reg_hours:8,labor_amount:200,source:'zkt',manually_edited:false,is_deleted:false}))
 page.on('pageerror',error=>state.errors.push(error.message))
 await page.clock.setFixedTime(new Date('2026-12-05T17:00:00Z'))
 await context.addInitScript(({token,user})=>localStorage.setItem('sb-127-auth-token',JSON.stringify({access_token:token,refresh_token:'synthetic',expires_at:4102444800,expires_in:3600,token_type:'bearer',user})),{token,user})
+await context.addInitScript(()=>{window.__syntheticPrintCalls=0;window.print=()=>{window.__syntheticPrintCalls++}})
 await context.routeWebSocket('**/*',socket=>socket.url().startsWith('ws://127.0.0.1:4187/')?socket.connectToServer():socket.close())
 await context.route('**/*',async route=>{
  const request=route.request(),url=new URL(request.url()),method=request.method(),resource=url.pathname.split('/').at(-1)
@@ -57,7 +58,19 @@ await context.route('**/*',async route=>{
   }
   data=state.address?[state.address]:[]
  }else if(resource==='employee_work_logs')data=logs
- else if(['employee_payments','payroll_checks'].includes(resource))assert.equal(method,'GET','Address setup must not mutate payroll history')
+ else if(resource==='create_payroll_check'){
+  const check={...Object.fromEntries(Object.entries(payload()).map(([key,value])=>[key.replace(/^p_/,''),value])),id:crypto.randomUUID(),check_number:15001,status:'draft',voided_at:null}
+  state.checks.push(check);data=check
+ }else if(resource==='mark_payroll_check_printed'){
+  const check=state.checks.find(check=>check.id===payload().p_check_id)
+  Object.assign(check,{status:'printed',printed_confirmed_at:'2026-12-05T17:00:00Z'});data=check
+ }else if(resource==='payroll_checks'){
+  if(method==='PATCH')Object.assign(state.checks.find(check=>`eq.${check.id}`===url.searchParams.get('id')),payload())
+  data=state.checks
+ }else if(resource==='employee_payments'){
+  if(method==='POST'){state.payments.push({...payload(),id:crypto.randomUUID(),created_at:'2026-12-05T17:00:00Z'});state.payrollWrites++}
+  data=state.payments
+ }
  if(request.headers().accept?.includes('vnd.pgrst.object')&&Array.isArray(data))data=data[0]||null
  return route.fulfill({status:200,headers,contentType:'application/json',body:JSON.stringify(data)})
 })
@@ -72,6 +85,32 @@ const verifyAddress=()=>page.getByRole('checkbox',{name:'I verified that this ho
 const output=fileURLToPath(new URL('../../.private-work/pa-address-browser/',import.meta.url))
 await fs.mkdir(output,{recursive:true})
 try{
+ // The initial saved rates have no home address, PSD or verification.
+ await page.goto(`http://127.0.0.1:4187/employees/${employeeId}/paystub?periodStart=2026-11-23&periodEnd=2026-11-29`)
+ await page.getByText('PA tax details need review',{exact:true}).waitFor()
+ assert.equal(await page.getByRole('button',{name:'Print',exact:true}).isEnabled(),true)
+ await page.getByRole('button',{name:'Print',exact:true}).click()
+ assert.equal(await page.evaluate(()=>window.__syntheticPrintCalls),1)
+ await page.goto(`http://127.0.0.1:4187/employees/${employeeId}`)
+ await page.getByRole('heading',{name:'Synthetic Residence',exact:true}).waitFor()
+ await page.getByRole('button',{name:'Pay & Print',exact:true}).click()
+ await page.getByRole('heading',{name:'Print preview',exact:true}).waitFor()
+ const modal=page.locator('div.fixed.inset-0').filter({has:page.getByRole('heading',{name:'Print preview',exact:true})})
+ assert.equal(await modal.getByRole('button',{name:'Print',exact:true}).isEnabled(),true)
+ await modal.getByRole('button',{name:'Print',exact:true}).click()
+ await page.waitForFunction(()=>window.__syntheticPrintCalls===1)
+ assert.equal(state.payments.length,1)
+ assert.ok(state.payments[0].tax_snapshot.taxMeta.warnings.length>0)
+ assert.equal(state.payments[0].tax_snapshot.taxMeta.isReady,true)
+ assert.equal(state.payments[0].tax_snapshot.taxMeta.localEitRate,1.75)
+ const originalSnapshot=JSON.stringify(state.payments[0].tax_snapshot)
+ await modal.getByRole('button',{name:'Print',exact:true}).click()
+ await page.waitForFunction(()=>window.__syntheticPrintCalls===2)
+ assert.equal(state.payments.length,1)
+ assert.equal(JSON.stringify(state.payments[0].tax_snapshot),originalSnapshot)
+ await modal.getByRole('button',{name:'Close',exact:true}).click()
+ // Start a separate synthetic setup scenario after proving save/reprint.
+ state.payments=[];state.checks=[]
  await openDetails()
  await page.getByLabel('Street address',{exact:true}).fill('100 Sherman Street')
  await page.getByLabel('City',{exact:true}).fill('Muncy')
@@ -94,6 +133,7 @@ try{
  assert.equal(await page.getByLabel('Street address',{exact:true}).inputValue(),'100 Sherman Street')
  assert.equal(await verifyAddress().isChecked(),true)
  await page.getByLabel('Street address',{exact:true}).fill('Synthetic NJ street')
+ assert.equal(await page.getByLabel('Resident earned income tax rate (%)',{exact:true}).inputValue(),'1.75')
  await page.getByLabel('City',{exact:true}).fill('Synthetic NJ city')
  await page.getByLabel('Home state',{exact:true}).selectOption('NJ')
  await page.getByLabel('ZIP code',{exact:true}).fill('07001')
@@ -127,7 +167,7 @@ try{
  await page.screenshot({path:`${output}/mobile-setup.png`,fullPage:true})
  assert.deepEqual(state.errors,[])
  assert.deepEqual(state.unexpected,[])
- console.log(JSON.stringify({passed:true,checks:['PA address lookup, confirmation, versioned save and reload','NJ reciprocity payroll and no NJ payroll contributions','Dashboard and employee card share the private address','Mobile form loads persisted settings','No production traffic or payroll mutations'],lookups:state.lookups,writes:state.writes},null,2))
+ console.log(JSON.stringify({passed:true,checks:['Missing address and verification: paystub printing enabled','Actual local save and print with warnings; reprint keeps one immutable payment','Editing a street retains the existing tax rate','PA address lookup, confirmation, versioned save and reload','NJ reciprocity payroll and no NJ payroll contributions','Dashboard and employee card share the private address','Mobile form loads persisted settings','No production traffic'],syntheticPayrollWrites:state.payrollWrites,lookups:state.lookups,writes:state.writes},null,2))
 }catch(error){
  await page.screenshot({path:`${output}/failure.png`,fullPage:true}).catch(()=>{})
  console.error(JSON.stringify({errors:state.errors,unexpected:state.unexpected,writes:state.writes,body:(await page.locator('body').innerText()).slice(-8000)},null,2))

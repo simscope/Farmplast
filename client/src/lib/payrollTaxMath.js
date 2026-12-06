@@ -7,6 +7,7 @@ import {
 import {
   getPaLstHistory,
   getPaTaxSettingsErrors,
+  getPaTaxSettingsWarnings,
   isPennsylvaniaEmployee,
   normalizePaTaxSettings,
   PA_PAY_PERIODS_PER_YEAR,
@@ -341,14 +342,19 @@ function calculatePennsylvaniaTaxes({ grossPay, settings, employee, paymentDate,
   const date = paPaymentDate(paymentDate)
   const year = date ? Number(date.slice(0, 4)) : null
   const errors = getPaTaxSettingsErrors(settings, { paymentDate, priorPayments })
+  const warnings = getPaTaxSettingsWarnings(settings, { paymentDate, priorPayments })
   if (grossPay < 0) errors.push('PA payroll requires nonnegative wages; corrections need a separate review.')
   const history = getPaLstHistory(settings, { paymentDate, priorPayments })
   const validNumber = value => typeof value === 'number' && Number.isFinite(value) && value >= 0
   const residentRate = validNumber(settings.resident_eit_rate) && settings.resident_eit_rate <= 100 ? settings.resident_eit_rate : null
-  const workRate = validNumber(settings.work_eit_rate) && settings.work_eit_rate <= 100 ? settings.work_eit_rate : null
-  const eitRate = residentRate !== null && workRate !== null ? Math.max(residentRate, workRate) : null
+  const configuredWorkRate = validNumber(settings.work_eit_rate) && settings.work_eit_rate <= 100
+  const workRate = configuredWorkRate ? settings.work_eit_rate : 0.5
+  const eitRate = Math.max(residentRate ?? 0, workRate)
+  if (residentRate === null) warnings.push('Residence EIT is not configured; the calculation uses the worksite EIT rate only.')
+  if (!configuredWorkRate) warnings.push('Worksite EIT is not configured; using the Muncy factory nonresident rate of 0.5%.')
   const taxableWages = Math.max(0, grossPay)
-  const annual = validNumber(settings.lst_annual) ? settings.lst_annual : 0
+  const annual = validNumber(settings.lst_annual) ? settings.lst_annual : 52
+  if (!validNumber(settings.lst_annual)) warnings.push('Annual LST is not configured; using the Muncy factory annual LST of $52.')
   const nonexemptAnnual = Math.min(annual, validNumber(settings.lst_nonexempt_annual) ? settings.lst_nonexempt_annual : 0)
   const periodsPerYear = PA_PAY_PERIODS_PER_YEAR[payPeriod] || 52
   // DCED requires rounding DOWN each installment, not normal money rounding.
@@ -393,9 +399,9 @@ function calculatePennsylvaniaTaxes({ grossPay, settings, employee, paymentDate,
   const njResident = settings.residence_state === 'NJ' && settings.nj_reciprocity_on_file &&
     paPaymentDate(settings.nj_reciprocity_date) && settings.nj_reciprocity_date <= date
   if (settings.residence_state === 'NJ') {
-    if (!['A','B'].includes(String(employee.nj_withholding_rate || 'A'))) errors.push('PA payroll supports NJ-W4 Rate A or B; other rates need separate setup.')
-    if (!Number.isSafeInteger(Number(employee.nj_allowances ?? 0)) || Number(employee.nj_allowances ?? 0) < 0) errors.push('NJ allowances must be a nonnegative whole number.')
-    if (!Number.isFinite(Number(employee.nj_additional_withholding ?? 0)) || Number(employee.nj_additional_withholding ?? 0) < 0) errors.push('Additional NJ withholding must be nonnegative.')
+    if (!['A','B'].includes(String(employee.nj_withholding_rate || 'A'))) warnings.push('PA payroll supports NJ-W4 Rate A or B; other rates need separate setup.')
+    if (!Number.isSafeInteger(Number(employee.nj_allowances ?? 0)) || Number(employee.nj_allowances ?? 0) < 0) warnings.push('NJ allowances must be a nonnegative whole number.')
+    if (!Number.isFinite(Number(employee.nj_additional_withholding ?? 0)) || Number(employee.nj_additional_withholding ?? 0) < 0) warnings.push('Additional NJ withholding must be nonnegative.')
   }
   const stateTax = njResident ? njResidentWithholding({ grossPay:taxableWages, rate:getNjRateCode(employee), period:payPeriod, allowances:Math.max(0,numberOrZero(employee.nj_allowances)), additional:Math.max(0,numberOrZero(employee.nj_additional_withholding)), exempt:employee.nj_exempt === true }) : moneyRound(taxableWages * 0.0307)
   return {
@@ -406,10 +412,10 @@ function calculatePennsylvaniaTaxes({ grossPay, settings, employee, paymentDate,
       { key: 'paLocalServicesTax', label: 'PA Local Services Tax', amount: lst },
     ],
     meta: {
-      jurisdiction: 'PA', isReady: errors.length === 0, errors,
+      jurisdiction: 'PA', isReady: errors.length === 0, errors, warnings: [...new Set(warnings)],
       paymentDate: date, year, payPeriod, periodsPerYear,
       localRatePreset: settings.local_rate_preset,
-      residencePsdPending, filingReady: errors.length === 0 && !residencePsdPending,
+      residencePsdPending, filingReady: errors.length === 0 && warnings.length === 0 && !residencePsdPending,
       residentPsd: settings.resident_psd, workPsd: settings.work_psd,
       residenceState: settings.residence_state, addressVersion: settings.address_version,
       addressEffectiveDate: settings.address_effective_date, locationVerifiedAt: settings.location_verified_at,
@@ -417,6 +423,7 @@ function calculatePennsylvaniaTaxes({ grossPay, settings, employee, paymentDate,
       njReciprocityCertificateDate: njResident ? settings.nj_reciprocity_date : null,
       stateWithholding: njResident ? { jurisdiction:'NJ', rate:getNjRateCode(employee), allowances:numberOrZero(employee.nj_allowances), additional:numberOrZero(employee.nj_additional_withholding), exempt:employee.nj_exempt === true } : { jurisdiction:'PA',rate:3.07 },
       residentEitRate: residentRate, workEitRate: workRate, localEitRate: eitRate,
+      rateSources: { residentEit:residentRate === null ? 'unconfirmed' : 'configured', workEit:configuredWorkRate ? 'configured' : 'muncy_worksite_default', lst:validNumber(settings.lst_annual) ? 'configured' : 'muncy_worksite_default' },
       paIncomeTaxRate: njResident ? 0 : 3.07, paUcRate: 0.07,
       lst: {
         annual, installment, nonexemptAnnual, exemption: settings.lst_exemption,

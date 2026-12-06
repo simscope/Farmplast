@@ -133,13 +133,53 @@ test('legacy PA payment preserves authoritative aggregates and marks unavailable
   assert.equal(details.taxSnapshot, null)
 })
 
-test('missing PA setup rejects a whole mixed batch before any check is created', async () => {
+test('missing PA setup does not block a mixed batch and its warnings follow the saved check and payment', async () => {
   const ready = rowFor(calculatePaystubDetails(input))
   const incomplete = rowFor(calculatePaystubDetails({ ...input, taxProfile: {} }), 'incomplete')
   const db = database()
-  await assert.rejects(savePrintedPayrollRows(db, week, [ready, incomplete]), /Complete Pennsylvania tax setup/)
-  assert.equal(db.calls.length, 0)
+  assert.equal(incomplete.checkTotals.taxMeta.isReady, true)
+  assert.ok(incomplete.checkTotals.taxMeta.warnings.length > 0)
+  await savePrintedPayrollRows(db, week, [ready, incomplete])
+  assert.equal(db.tables.payroll_checks.length, 2)
+  assert.equal(db.tables.employee_payments.length, 2)
+  const check = db.tables.payroll_checks.find(row => row.employee_id === 'incomplete')
+  const payment = db.tables.employee_payments.find(row => row.employee_id === 'incomplete')
+  assert.equal(check.status, 'printed')
+  assert.deepEqual(check.tax_snapshot.taxMeta.warnings, incomplete.checkTotals.taxMeta.warnings)
+  assert.deepEqual(payment.tax_snapshot, check.tax_snapshot)
+  assert.equal(payment.net_pay, incomplete.checkTotals.netPay)
   assert.throws(() => assertPaCheckAmount(ready.checkTotals, 796), /must match calculated net pay/)
+})
+
+test('saved Muncy rates without an address retain the same payable amount and a persistent warning', async () => {
+  const unverified = { ...settings, residence_state: '', address_version: '', address_effective_date: '', location_verified: false, resident_psd: '' }
+  const details = calculatePaystubDetails({ ...input, taxProfile: { pa_tax_settings: unverified } })
+  assert.equal(details.netPay, 795.56)
+  assert.equal(details.taxMeta.isReady, true)
+  assert.equal(details.taxMeta.filingReady, false)
+  const db = database()
+  await savePrintedPayrollRows(db, week, [rowFor(details)])
+  const payment = db.tables.employee_payments[0]
+  assert.deepEqual(payment.tax_snapshot.taxMeta.warnings, details.taxMeta.warnings)
+  const reopened = calculatePaystubDetails({ ...input, taxProfile: {}, recordedPayment: payment })
+  assert.equal(reopened.netPay, 795.56)
+  assert.deepEqual(reopened.taxMeta.warnings, details.taxMeta.warnings)
+})
+
+test('an invalid payment date, unsupported year or negative wages stops a batch before any writes', async () => {
+  for (const changes of [
+    { paymentDate: '2026-02-30' },
+    { paymentDate: '2027-01-01' },
+    { employee: { ...input.employee, monthly_salary: -100 } },
+  ]) {
+    const invalid = calculatePaystubDetails({ ...input, ...changes })
+    assert.equal(invalid.taxMeta.isReady, false)
+    assert.ok(invalid.taxMeta.errors.length > 0)
+    assert.equal(invalid.taxSnapshot, null)
+    const db = database()
+    await assert.rejects(savePrintedPayrollRows(db, week, [rowFor(calculatePaystubDetails(input)), rowFor(invalid, 'invalid')]), /Pennsylvania tax setup/)
+    assert.equal(db.calls.length, 0)
+  }
 })
 
 test('PA wages with cents retain cents before taxation, while NJ wrapper output stays unchanged', () => {
