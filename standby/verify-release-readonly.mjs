@@ -73,7 +73,9 @@ assert.equal(bridge.commandsEnabled,false)
 // cannot consume a sequence value while this probe checks its early rejection.
 let allocatorFenced=false
 try{
- await sql(state.generation,"BEGIN READ ONLY;SET LOCAL ROLE authenticated;SELECT set_config('request.jwt.claims',"+literal(JSON.stringify({sub:admin,role:'authenticated'}))+",true);SELECT public.next_payroll_check_number();ROLLBACK;")
+ // The legacy helper is intentionally not executable by authenticated. Probe
+ // its copied internal fence as the local database owner, inside READ ONLY.
+ await sql(state.generation,"BEGIN READ ONLY;SELECT set_config('request.jwt.claims',"+literal(JSON.stringify({sub:admin,role:'authenticated'}))+",true);SELECT public.next_payroll_check_number();ROLLBACK;")
 }catch(error){
  allocatorFenced=Boolean(error.diagnostic?.includes('Payroll reserve is read-only'))
  if(!allocatorFenced)throw error
