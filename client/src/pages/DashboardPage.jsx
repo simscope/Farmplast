@@ -2098,7 +2098,7 @@ export default function DashboardPage() {
         </div>
 
         <div className="mb-3 grid items-stretch gap-3 md:grid-cols-[minmax(0,3fr)_minmax(228px,1fr)]">
-          <PayrollReport employees={employees} />
+          <PayrollReport employees={employees} onCheckSaved={loadEmployees} />
           <section className={`${cardClass} flex min-w-0 flex-wrap items-center justify-between gap-3 p-3`} aria-labelledby="safety-title">
             <div className="flex items-center gap-2">
               <ShieldCheck size={22} className="shrink-0 text-emerald-300" aria-hidden="true" />

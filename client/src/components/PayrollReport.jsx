@@ -1,6 +1,8 @@
 import React, { useState } from 'react'
-import { FileText, FilePlus2 } from 'lucide-react'
+import { FileText, FilePlus2, Files } from 'lucide-react'
 import ManualCheckDialog from './payroll/ManualCheckDialog'
+import PrintedChecksDialog from './payroll/PrintedChecksDialog'
+import ArchivedCheckDetails from './payroll/ArchivedCheckDetails'
 import { supabase } from '../lib/supabase'
 import {
   calculatePayrollTotals,
@@ -562,9 +564,11 @@ function buildPayrollReportHtml(week, payrollRows, options = {}) {
 </html>`
 }
 
-export default function PayrollReport({ employees = [] }) {
+export default function PayrollReport({ employees = [], onCheckSaved }) {
   const [manualCheckOpen, setManualCheckOpen] = useState(false)
   const [manualCheckRequest, setManualCheckRequest] = useState(null)
+  const [printedChecksOpen, setPrintedChecksOpen] = useState(false)
+  const [archivedCheck, setArchivedCheck] = useState(null)
   const weekOptions = getPayrollWeekOptions()
   const defaultWeekStart = weekOptions[0]?.value || getPreviousWeekRange().startText
 
@@ -777,9 +781,14 @@ export default function PayrollReport({ employees = [] }) {
             <FileText size={22} />
           </div>
           <h2 className="text-lg font-bold text-white">Payroll report</h2>
-          <button type="button" onClick={()=>setManualCheckOpen(true)} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-3 py-2 text-sm font-semibold text-cyan-300 transition hover:bg-cyan-500/20">
-            <FilePlus2 size={17} />Blank check
-          </button>
+          <div className="flex w-52 max-w-full flex-col gap-2" data-testid="check-actions">
+            <button type="button" onClick={()=>setManualCheckOpen(true)} className="inline-flex h-10 w-full items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-3 py-2 text-sm font-semibold text-cyan-300 transition hover:bg-cyan-500/20">
+              <FilePlus2 size={17} className="shrink-0" />Blank check
+            </button>
+            <button type="button" onClick={()=>setPrintedChecksOpen(true)} className="inline-flex h-10 w-full items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-3 py-2 text-sm font-semibold text-cyan-300 transition hover:bg-cyan-500/20">
+              <Files size={17} className="shrink-0" />Распечатанные чеки
+            </button>
+          </div>
         </div>
         <div className="flex min-w-0 max-w-full flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-stretch">
           <select
@@ -830,6 +839,10 @@ export default function PayrollReport({ employees = [] }) {
         </div>
       ) : null}
       {manualCheckOpen && <ManualCheckDialog pendingRequest={manualCheckRequest} onRequestState={setManualCheckRequest} onClose={()=>setManualCheckOpen(false)} />}
+      {printedChecksOpen && <div style={{display:archivedCheck ? 'none' : undefined}}>
+        <PrintedChecksDialog active={!archivedCheck} onClose={()=>setPrintedChecksOpen(false)} onOpenCheck={setArchivedCheck} onSaved={onCheckSaved} />
+      </div>}
+      {printedChecksOpen && archivedCheck && <ArchivedCheckDetails check={archivedCheck} onClose={()=>setArchivedCheck(null)} />}
     </div>
   )
 }
