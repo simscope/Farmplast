@@ -1,8 +1,52 @@
 # Резервный Payroll на MSI
 
+## Контроль совместимости и обновление веб-сборки
+
+Weekly/refresh не делают git pull и не устанавливают приложение. После каждого
+refresh проверяются определения схемы (включая функции/RPC, триггеры, ограничения,
+индексы, RLS и ACL), контрольные суммы web и серверных обработчиков и свидетельство
+успешных тестов. `serviceReady` означает техническую доступность; `ready` требует
+также `compatibilityStatus=verified`. Изменённая схема либо отсутствующий/изменённый
+build manifest оставляют доступное чтение, но снимают полную готовность.
+Подготовка релиза также требует совпадения с проверенным source-каталогом из
+schema-baseline.json: нельзя объявить старую схему совместимой, просто записав её
+текущий хеш. Baseline обновляется только в проверяемом изменении после сравнения
+production/standby запросами на чтение и проверки выбранной версии приложения.
+Метаданные включают appCommitSha, appBuiltAt, schemaFingerprint, snapshotAt,
+snapshotHash, compatibilityStatus и lastCompatibilityCheck. Версия определяется
+manifest и хешами установленных файлов, а не HEAD соседнего checkout.
+
+Обновление выполняет оператор из отдельного чистого checkout проверенного commit:
+
+```powershell
+node standby/update-web.mjs --prepare --source C:\Projects\Farmplast-standby-audit --commit FULL_SHA
+# Просмотреть результаты тестов и build-manifest.json в указанном prepared каталоге.
+node standby/update-web.mjs --apply --release E:\SimScopeData\Farmplast\PayrollStandby\releases\web-SHA-UUID
+# Перезапустить только существующее задание Gateway (требуются права администратора):
+powershell -NoProfile -File standby/Restart-Gateway.ps1
+```
+
+Prepare устанавливает зависимости строго через npm ci, выполняет клиентские и
+backup/standby тесты, собирает с VITE_PAYROLL_STANDBY=1 и локальными настройками,
+проверяет отсутствие cloud Supabase URL и загрузку обработчиков. Apply повторно
+проверяет схему/файлы под общим refresh.lock, сохраняет web/app/status/compose
+в закрытом rollbackDirectory и сохраняет старые каталоги. После рестарта нужны
+браузерная проверка и проверка защиты; при неуспехе откатить пару. Расписание,
+политика keep_all и production-подключения этим механизмом не меняются.
+
+Rollback: остановить только задание Farmplast-Payroll-Standby-Gateway; сохранить
+неудачную web/app пару переименованием; скопировать `web` и `app` из закрытого
+rollbackDirectory в runtime/web и app; восстановить его compose.json в private,
+выполнить `docker compose -p farmplast-payroll-standby -f PATH_TO_COMPOSE up -d --no-deps --pull never auth rest storage`,
+восстановить status.json в runtime/status.json и private/current-generation.json,
+запустить то же задание Gateway и проверить healthz, режим БД и запрет записей.
+Не удалять сохранённые поколения БД, фотографии, каталоги или архивы.
+Перед этим проверить, что config и БД всё ещё standby; откат поверх active запрещён.
+Для legacy-сборки без manifest полная готовность остаётся неподтверждённой.
+
 Рабочая система остаётся на https://farmplast.vercel.app и Supabase Farmplast eeobivvwjzakbweluwtm. На MSI подготовлен отдельный сайт https://msi.tail4626fb.ts.net:9444. Для доступа нужен подключённый Tailscale. Вход — существующие email и пароль на дату копии; ключи API у резерва собственные, поэтому рабочие сеансы Supabase не переносятся в браузер автоматически.
 
-## Текущее состояние
+## Исходная приёмка 17 ноября 2026 (историческая)
 
 Режим standby: сведения, фотографии, часы, история выплат и расчётные листы доступны для чтения. Верхняя полоса показывает режим и дату копии. Изменение сотрудников, выплаты, выдача чеков, команды ZKT и отправка данных в SACS запрещены шлюзом; 29 бизнес-таблиц дополнительно защищены триггерами в PostgreSQL. Исходные RLS и права сохранены. Например, payroll_checks разрешён исходными политиками ролям owner/company_admin; данные всех 1933 чеков восстановлены, тестовому admin эти политики не дают прямое чтение таблицы.
 

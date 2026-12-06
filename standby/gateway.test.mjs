@@ -5,6 +5,18 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import os from 'node:os'
 import {createGateway,restDecision} from './gateway.mjs'
+
+test('availability does not claim compatibility readiness without verified build metadata',async t=>{
+ let state={mode:'standby',ready:true,serviceReady:true}
+ const server=http.createServer(createGateway({readStatus:async()=>state,readBuild:async()=>({url:'https://reserve.invalid'}),webRoot:os.tmpdir()}))
+ await new Promise(yes=>server.listen(0,'127.0.0.1',yes));t.after(()=>new Promise(yes=>server.close(yes)))
+ const url='http://127.0.0.1:'+server.address().port+'/healthz'
+ let health=await fetch(url).then(r=>r.json())
+ assert.equal(health.ready,false);assert.equal(health.serviceReady,true);assert.equal(health.compatibilityStatus,'unverified')
+ state={...state,compatibilityStatus:'verified',appCommitSha:'a'.repeat(40)}
+ health=await fetch(url).then(r=>r.json())
+ assert.equal(health.ready,true);assert.equal(health.appCommitSha,state.appCommitSha)
+})
 test('reserve permits only reads and the explicit read RPCs; active mode is separate',()=>{
  assert.equal(restDecision('POST','/rest/v1/rpc/employee_feature_flags_status','standby'),'proxy')
  assert.equal(restDecision('POST','/rest/v1/rpc/refresh_employee_presence','standby'),'snapshot')

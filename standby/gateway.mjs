@@ -68,12 +68,15 @@ export function createGateway({readStatus,readBuild,readPhotos,webRoot,apiHandle
    if(origin){res.setHeader('Access-Control-Allow-Origin',origin);res.setHeader('Vary','Origin');res.setHeader('Access-Control-Allow-Credentials','true')}
    if(req.method==='OPTIONS'){res.setHeader('Access-Control-Allow-Headers','authorization,apikey,content-type,prefer,range,range-unit,x-upsert,x-client-info');res.setHeader('Access-Control-Allow-Methods','GET,HEAD,POST,PATCH,PUT,DELETE,OPTIONS');res.writeHead(204);res.end();return}
    const parsed=new URL(req.url,'http://127.0.0.1'),state=await readStatus()
+   if(state.mode==='standby')res.setHeader('Content-Security-Policy',"default-src 'self'; connect-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; font-src 'self'; frame-src 'none'; object-src 'none'; base-uri 'self'; form-action 'self'")
+   const serviceReady=state.serviceReady??state.ready
+   const fullyReady=serviceReady&&state.compatibilityStatus==='verified'&&state.ready
    let pathname=parsed.pathname
    if(pathname.startsWith('/farmplast-payroll/'))pathname=pathname.slice('/farmplast-payroll'.length)
-   if(pathname==='/healthz'||pathname==='/api/standby-status')return send(res,200,{mode:state.mode,ready:state.ready,snapshotAt:state.snapshotAt,refreshing:!!state.refreshing,lastRefreshError:state.lastRefreshError||null})
+   if(pathname==='/healthz'||pathname==='/api/standby-status')return send(res,200,{mode:state.mode,ready:fullyReady,serviceReady,compatibilityStatus:state.compatibilityStatus||'unverified',appCommitSha:state.appCommitSha||null,appBuiltAt:state.appBuiltAt||null,schemaFingerprint:state.schemaFingerprint||null,snapshotHash:state.snapshotHash,lastCompatibilityCheck:state.lastCompatibilityCheck||null,snapshotAt:state.snapshotAt,refreshing:!!state.refreshing,lastRefreshError:state.lastRefreshError||null})
    if(pathname==='/api/reserve/bridge-health'){
     const user=await caller(req);if(user?.kind!=='service')return send(res,401,{message:'Bridge authorization required'})
-    return send(res,200,{ready:state.ready,mode:state.mode,commandsEnabled:state.mode==='active',snapshotAt:state.snapshotAt})
+    return send(res,200,{ready:fullyReady,serviceReady,compatibilityStatus:state.compatibilityStatus||'unverified',mode:state.mode,commandsEnabled:state.mode==='active',snapshotAt:state.snapshotAt})
    }
    if(pathname.startsWith('/supabase/auth/v1/')){
     const route=pathname.slice('/supabase/auth/v1'.length)
@@ -81,12 +84,12 @@ export function createGateway({readStatus,readBuild,readPhotos,webRoot,apiHandle
       (req.method==='POST'&&['/token','/logout'].includes(route))||
       (state.mode==='active'&&['/user','/recover','/verify'].includes(route))
     if(!allowed||route.startsWith('/admin'))return send(res,423,{message:'Payroll reserve: account changes are disabled until activation'})
-    if(!state.ready)return send(res,503,{message:'Payroll reserve is being updated'})
+    if(!serviceReady)return send(res,503,{message:'Payroll reserve is being updated'})
     const body=['GET','HEAD'].includes(req.method)?undefined:await readBody(req)
     return await proxy(req,res,authBase+route+parsed.search,{body,auth:true})
    }
    if(pathname==='/supabase/rest/v1'||pathname.startsWith('/supabase/rest/v1/')){
-    if(!state.ready)return send(res,503,{message:'Payroll reserve is being updated'})
+    if(!serviceReady)return send(res,503,{message:'Payroll reserve is being updated'})
     const user=await caller(req)
     if(!user)return send(res,401,{message:'Sign in to Payroll'})
     if(user.kind==='service'&&state.mode!=='active')return send(res,423,{message:'Standby terminal and integration workers are disabled'})
@@ -99,7 +102,7 @@ export function createGateway({readStatus,readBuild,readPhotos,webRoot,apiHandle
    if(pathname.startsWith('/supabase/storage/v1/')){
     const user=await caller(req)
     if(user?.kind!=='user')return send(res,401,{message:'Sign in to Payroll'})
-    if(!state.ready)return send(res,503,{message:'Payroll reserve is being updated'})
+    if(!serviceReady)return send(res,503,{message:'Payroll reserve is being updated'})
     const route=pathname.slice('/supabase/storage/v1'.length)
     if(['GET','HEAD'].includes(req.method)&&route.startsWith('/object/public/employee-photos/')){
      if(state.mode==='active')return await proxy(req,res,storageBase+route+parsed.search)
