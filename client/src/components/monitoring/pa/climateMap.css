@@ -1,6 +1,8 @@
 .cl-map {margin-bottom:20px}
 .cl-map-toolbar {display:flex;align-items:center;justify-content:space-between;gap:12px}
 .cl-map-toolbar h2 {margin:0}
+.cl-map-actions {display:flex;gap:8px}
+.cl-map-toolbar button:disabled {opacity:.6;cursor:wait}
 .cl-map-toolbar button,.cl-zone-close {padding:10px 16px;border:1px solid #c7d3df;border-radius:8px;background:#176bc5;color:white;cursor:pointer;font:inherit}
 .cl-map>p {font-size:.9rem}
 .cl-map-scroll {overflow-x:auto;border-radius:12px}

@@ -1,43 +1,90 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { supabase } from '../../../lib/supabase'
+import { useAuth } from '../../../context/useAuth'
+import { clampMapCoordinate as clamp, createClimateMapLayoutStore, legacyMapPositionsKey,
+  readLegacyMapPositions, watchClimateMapLayout } from './climateMapLayout.mjs'
 import './climateMap.css'
 
-const key = 'farmplast.pa.climate.mapPositions.v1'
-const clamp = value => Math.max(7, Math.min(93, value))
+const sharedLayoutStore = createClimateMapLayoutStore(supabase)
 
-export default function ClimateMap({ zones, onOpen }) {
-  const [editing, setEditing] = useState(false)
+export default function ClimateMap({ zones, onOpen, layoutStore = sharedLayoutStore }) {
+  const { profile } = useAuth()
+  const canEdit = profile?.role === 'admin'
+  const [layout, setLayout] = useState(null)
+  const [draft, setDraft] = useState(null)
+  const [saving, setSaving] = useState(false)
+  const [loadError, setLoadError] = useState('')
   const [notice, setNotice] = useState('')
-  const [positions, setPositions] = useState(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem(key))
-      return Object.fromEntries(Object.entries(saved || {}).filter(([, p]) =>
-        Number.isFinite(p?.x) && Number.isFinite(p?.y)).map(([id, p]) =>
-        [id, { x: clamp(p.x), y: clamp(p.y) }]))
-    } catch { return {} }
-  })
+  const [legacyPositions] = useState(readLegacyMapPositions)
+  const editing = canEdit && draft !== null
+  const positions = (editing ? draft : null) ?? (layout?.revision === 0 ? legacyPositions : layout?.positions) ?? {}
+  const draftRevision = useRef(null)
   const surface = useRef(null)
   const drag = useRef(null)
+  useEffect(() => {
+    const watcher = watchClimateMapLayout({ store: layoutStore,
+      onLayout(next) {
+        setLayout(current => current && current.revision > next.revision ? current : next)
+        setLoadError('')
+      },
+      onError() { setLoadError('Could not load shared zone positions. Retrying…') },
+    })
+    return () => watcher.stop()
+  }, [layoutStore])
+  function startEditing() {
+    if (!canEdit || !layout) return
+    draftRevision.current = layout.revision
+    setDraft({ ...positions })
+    setNotice('')
+  }
   function move(event) {
-    if (!drag.current) return
+    if (!drag.current || saving || !canEdit) return
     const bounds = surface.current.getBoundingClientRect()
     const { id, offsetX, offsetY } = drag.current
-    setPositions(current => ({ ...current, [id]: {
+    setDraft(current => ({ ...current, [id]: {
       x: clamp((event.clientX - bounds.left - offsetX) / bounds.width * 100),
       y: clamp((event.clientY - bounds.top - offsetY) / bounds.height * 100),
     } }))
   }
-  function save() {
+  async function save() {
+    if (saving || !canEdit || !editing) return
+    drag.current = null
+    setSaving(true)
+    setNotice('')
     try {
-      localStorage.setItem(key, JSON.stringify(positions))
-      setEditing(false)
-      setNotice('Positions saved in this browser.')
-    } catch { setNotice('Could not save positions. Please try again.') }
+      const saved = await layoutStore.save(draft, draftRevision.current)
+      setLayout(current => current && current.revision > saved.revision ? current : saved)
+      setDraft(null)
+      setLoadError('')
+      setNotice('Positions saved for everyone.')
+      try { localStorage.removeItem(legacyMapPositionsKey) } catch { /* Shared save already succeeded. */ }
+    } catch (error) {
+      setNotice(error.code === 'MAP_LAYOUT_CONFLICT'
+        ? 'Positions changed on another computer. Cancel and move zones again.'
+        : 'Could not save shared positions. Please try again.')
+      if (error.code === 'MAP_LAYOUT_CONFLICT') {
+        try {
+          const latest = await layoutStore.read()
+          setLayout(current => current && current.revision > latest.revision ? current : latest)
+        } catch { /* Keep the draft; background refresh will retry. */ }
+      }
+    } finally { setSaving(false) }
   }
   return <section className="cl-map" aria-label="Plant climate map">
     <div className="cl-map-toolbar"><h2>Plant temperatures</h2>
-      <button type="button" onClick={() => editing ? save() : setEditing(true)}>{editing ? 'Save positions' : 'Move zones'}</button>
+      {canEdit && <div className="cl-map-actions">
+        {editing && <button type="button" disabled={saving} onClick={() => {
+          drag.current = null; setDraft(null); setNotice('')
+        }}>Cancel</button>}
+        <button type="button" disabled={!layout || saving} onClick={() => editing ? save() : startEditing()}>
+          {saving ? 'Saving…' : editing ? 'Save positions' : 'Move zones'}</button>
+      </div>}
     </div>
     <p>{editing ? 'Drag zones to their locations. Arrow keys adjust the selected marker.' : 'Select a temperature to control its zone.'}</p>
+    {!layout && !loadError && <p role="status">Loading shared zone positions…</p>}
+    {loadError && <p role="alert">{loadError}</p>}
+    {canEdit && layout?.revision === 0 && Object.keys(legacyPositions).length > 0 && !editing
+      && <p role="status">Your previous positions are ready. Use Move zones and Save positions to share them with everyone.</p>}
     <div className="cl-map-scroll"><div className="cl-map-surface" ref={surface}>
       <img src="/pa-climate/plant-layout.jpg" alt="Pennsylvania plant floor plan" draggable="false" />
       {zones.map((zone, index) => {
@@ -49,7 +96,7 @@ export default function ClimateMap({ zones, onOpen }) {
           aria-label={zone.name + ', average ' + label + (editing ? ', move with arrow keys' : ', open controls')}
           onClick={() => { if (!editing) onOpen(zone.id) }}
           onPointerDown={event => {
-            if (!editing) return
+            if (!editing || saving || !canEdit) return
             event.preventDefault()
             event.currentTarget.focus()
             const bounds = surface.current.getBoundingClientRect()
@@ -58,10 +105,10 @@ export default function ClimateMap({ zones, onOpen }) {
             event.currentTarget.setPointerCapture(event.pointerId)
           }} onPointerMove={move} onPointerUp={() => { drag.current = null }} onPointerCancel={() => { drag.current = null }}
           onKeyDown={event => {
-            if (!editing || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return
+            if (!editing || saving || !canEdit || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return
             event.preventDefault()
             const step = event.shiftKey ? 2 : 0.5
-            setPositions(current => ({ ...current, [zone.id]: {
+            setDraft(current => ({ ...current, [zone.id]: {
               x: clamp(point.x + (event.key === 'ArrowRight' ? step : event.key === 'ArrowLeft' ? -step : 0)),
               y: clamp(point.y + (event.key === 'ArrowDown' ? step : event.key === 'ArrowUp' ? -step : 0)),
             } }))
