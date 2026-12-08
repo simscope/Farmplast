@@ -24,7 +24,7 @@
 @media(max-width:600px) {
  .cl-map-scroll-hint {display:block}
  .cl-map-toolbar button,.cl-zone-close {min-height:44px}
- .cl-map-surface {min-width:560px}
+ .cl-map .cl-map-surface {min-width:560px}
  .cl-map-marker {padding:5px 8px}
  .cl-map-marker strong {font-size:1rem}
 }
