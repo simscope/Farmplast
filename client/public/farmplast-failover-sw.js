@@ -26,7 +26,7 @@ self.addEventListener('fetch', event => {
     const controller = new AbortController(), timer = setTimeout(() => controller.abort(), 5000)
     try {
       const response = await fetch(event.request, {signal: controller.signal})
-      if (response.status < 500 && ![402, 408, 429].includes(response.status)) return response
+      if (response.status < 500 && ![402, 404, 408, 410, 429].includes(response.status)) return response
     } catch { /* An installed worker can serve a redirect even when Vercel cannot. */ }
     finally { clearTimeout(timer) }
     // Keep the primary origin for this cached top-level page, so it can read

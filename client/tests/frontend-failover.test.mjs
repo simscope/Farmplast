@@ -61,17 +61,17 @@ test('cached top-level primary page sends session only in native fixed-origin PO
  win.parent={};vm.runInNewContext(script,{URL,location,window:win,document,localStorage});assert.equal(moves.length,2)
 })
 async function worker(fetcher){
- const handlers={},cacheFiles=new Map();const cache={addAll:async files=>{for(const file of files)cacheFiles.set(file,new Response(file))},match:async file=>cacheFiles.get(file)}
+ const handlers={},cacheFiles=new Map();const cache={addAll:async files=>{for(const file of files)cacheFiles.set(file,new Response(file))},match:async file=>cacheFiles.get(file)?.clone()}
  const context={URL,Response,AbortController,setTimeout,clearTimeout,fetch:fetcher,caches:{open:async()=>cache,keys:async()=>[],delete:async()=>true},self:{location:{origin:PRIMARY,href:PRIMARY+'/farmplast-failover-sw.js?v='+'1'.repeat(40)},addEventListener:(name,fn)=>{handlers[name]=fn},skipWaiting:async()=>{},clients:{claim:async()=>{}}}}
  vm.runInNewContext(await source('farmplast-failover-sw.js'),context)
  return {handlers,cacheFiles}
 }
 test('worker precaches only bridge scripts, preserves healthy navigation, redirects failed navigation and ignores APIs/assets',async()=>{
- let failing=false;const {handlers,cacheFiles}=await worker(async()=>failing?new Response('outage',{status:503}):new Response('primary-page'))
+ let failureStatus=null;const {handlers,cacheFiles}=await worker(async()=>failureStatus?new Response('outage',{status:failureStatus}):new Response('primary-page'))
  let installation;handlers.install({waitUntil:value=>{installation=value}});await installation;assert.deepEqual([...cacheFiles.keys()],['/farmplast-failover-auth.html','/farmplast-failover-auth.js'])
  const request={url:PRIMARY+'/payroll?week=1&token=secret',method:'GET',mode:'navigate'}
  let pending;handlers.fetch({request,respondWith:value=>{pending=value}});assert.equal(await (await pending).text(),'primary-page')
- failing=true;handlers.fetch({request,respondWith:value=>{pending=value}});assert.equal(await (await pending).text(),'/farmplast-failover-auth.html')
+ for(const status of [503,404,410]){failureStatus=status;handlers.fetch({request,respondWith:value=>{pending=value}});assert.equal(await (await pending).text(),'/farmplast-failover-auth.html','Recover unavailable/deleted Vercel deployments')}
  cacheFiles.clear();handlers.fetch({request,respondWith:value=>{pending=value}});assert.equal((await pending).headers.get('location'),MSI+'/payroll?week=1')
  for(const [url,mode] of [[PRIMARY+'/api/check','cors'],[PRIMARY+'/assets/current.js','no-cors'],[CLOUD_SUPABASE_URL+'/rest/v1/payments','cors']]) handlers.fetch({request:{url,method:'GET',mode},respondWith:()=>assert.fail('Must not intercept API/backend/static asset')})
  cacheFiles.set('/farmplast-failover-auth.html',new Response('/farmplast-failover-auth.html'));handlers.fetch({request:{url:PRIMARY+'/farmplast-failover-auth.html',method:'GET',mode:'navigate'},respondWith:value=>{pending=value}})
