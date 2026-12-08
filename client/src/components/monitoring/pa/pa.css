@@ -1,4 +1,5 @@
-.pa-dashboard { min-height: 100vh; background: #020617; color: #f8fafc; padding: 32px; font-family: Arial, sans-serif; }
+@import '../monitoringResponsive.css';
+.pa-dashboard { min-height: 100vh; min-width: 0; background: #020617; color: #f8fafc; padding: 32px; font-family: Arial, sans-serif; overflow-wrap: anywhere; }
 .pa-dashboard * { box-sizing: border-box; }
 .pa-container { max-width: 1840px; margin: 0 auto; }
 .pa-dashboard h1, .pa-dashboard h2, .pa-dashboard h3, .pa-dashboard p { margin: 0; }
@@ -67,3 +68,14 @@
 .pa-open { color: #94a3b8; font-size: 11px; font-weight: 600; letter-spacing: .5px; gap: 6px; }
 @media (max-width: 599px) { .pa-section-nav { grid-template-columns: minmax(0, 1fr); } .pa-section-link { padding: 20px; } }
 @media (min-width: 1200px) { .pa-overview { padding-top: 24px; padding-bottom: 24px; } .pa-overview .pa-header { margin-bottom: 20px; } }
+.pa-home svg, .pa-section-title svg { flex-shrink: 0; }
+.pa-section-title, .pa-section-bottom, .pa-operation { flex-wrap: wrap; }
+.pa-header > div { min-width: 0; }
+.pa-dashboard pre { max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 599px) {
+  .pa-home, .pa-dashboard button, .pa-details summary { min-height: 44px; }
+  .pa-header h1 { font-size: clamp(27px, 8vw, 32px); overflow-wrap: normal; }
+  .pa-readings > div { align-items: flex-start; }
+  .pa-readings dt, .pa-readings dd { min-width: 0; flex: 1; }
+  .pa-summary-item strong { font-size: 24px; }
+}

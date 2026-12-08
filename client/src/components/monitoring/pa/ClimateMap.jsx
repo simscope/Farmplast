@@ -15,6 +15,7 @@ export default function ClimateMap({ zones, onOpen, layoutStore = sharedLayoutSt
   const [saving, setSaving] = useState(false)
   const [loadError, setLoadError] = useState('')
   const [notice, setNotice] = useState('')
+  const [showMap, setShowMap] = useState(() => typeof window === 'undefined' || !window.matchMedia('(max-width: 600px)').matches)
   const [legacyPositions] = useState(readLegacyMapPositions)
   const editing = canEdit && draft !== null
   const positions = (editing ? draft : null) ?? (layout?.revision === 0 ? legacyPositions : layout?.positions) ?? {}
@@ -33,6 +34,7 @@ export default function ClimateMap({ zones, onOpen, layoutStore = sharedLayoutSt
   }, [layoutStore])
   function startEditing() {
     if (!canEdit || !layout) return
+    setShowMap(true)
     draftRevision.current = layout.revision
     setDraft({ ...positions })
     setNotice('')
@@ -72,20 +74,24 @@ export default function ClimateMap({ zones, onOpen, layoutStore = sharedLayoutSt
   }
   return <section className="cl-map" aria-label="Plant climate map">
     <div className="cl-map-toolbar"><h2>Plant temperatures</h2>
-      {canEdit && <div className="cl-map-actions">
+      <div className="cl-map-actions">
+        {!editing && <button type="button" aria-pressed={showMap} onClick={() => setShowMap(current => !current)}>{showMap ? 'Show zones' : 'Show map'}</button>}
+        {canEdit && <>
         {editing && <button type="button" disabled={saving} onClick={() => {
           drag.current = null; setDraft(null); setNotice('')
         }}>Cancel</button>}
         <button type="button" disabled={!layout || saving} onClick={() => editing ? save() : startEditing()}>
           {saving ? 'Saving…' : editing ? 'Save positions' : 'Move zones'}</button>
-      </div>}
+        </>}
+      </div>
     </div>
     <p>{editing ? 'Drag zones to their locations. Arrow keys adjust the selected marker.' : 'Select a temperature to control its zone.'}</p>
     {!layout && !loadError && <p role="status">Loading shared zone positions…</p>}
     {loadError && <p role="alert">{loadError}</p>}
     {canEdit && layout?.revision === 0 && Object.keys(legacyPositions).length > 0 && !editing
       && <p role="status">Your previous positions are ready. Use Move zones and Save positions to share them with everyone.</p>}
-    <div className="cl-map-scroll"><div className="cl-map-surface" ref={surface}>
+    {showMap && <p className="cl-map-scroll-hint">Swipe horizontally to see the full floor plan.</p>}
+    <div hidden={!showMap} className="cl-map-scroll" role="region" aria-label="Scrollable plant floor plan" tabIndex={showMap ? 0 : -1}><div className="cl-map-surface" ref={surface}>
       <img src="/pa-climate/plant-layout.jpg" alt="Pennsylvania plant floor plan" draggable="false" />
       {zones.map((zone, index) => {
         const point = positions[zone.id] || { x: 18 + index % 4 * 21, y: 25 + Math.floor(index / 4) * 20 }
@@ -117,6 +123,17 @@ export default function ClimateMap({ zones, onOpen, layoutStore = sharedLayoutSt
         </button>
       })}
     </div></div>
+    {!showMap && <div className="cl-zone-list" aria-label="Climate zones">
+      {zones.map(zone => {
+        const hasBoth = Number.isFinite(zone.temperatureF) && Number.isFinite(zone.secondTemperatureF)
+        const label = hasBoth ? ((zone.temperatureF + zone.secondTemperatureF) / 2).toFixed(1) + ' °F' : '— °F'
+        return <button key={zone.id} type="button" className="cl-zone-list-item" onClick={() => onOpen(zone.id)}
+          aria-label={zone.name + ', average ' + label + ', open controls'}>
+          <span>{zone.name}</span><strong>{label}</strong>
+          <small>{hasBoth ? 'Average · 2 sensors' : zone.connection || 'NO DATA'}</small>
+        </button>
+      })}
+    </div>}
     {notice && <p role="status">{notice}</p>}
   </section>
 }

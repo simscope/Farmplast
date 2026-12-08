@@ -10,6 +10,7 @@ import {
   ReceiptText,
 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
+import '../components/employeeResponsive.css'
 import {
   calculatePaystubDetails,
   getDefaultPaystubPeriod,
@@ -103,7 +104,8 @@ function PaystubSection({
       <button
         type="button"
         onClick={() => setOpen((prev) => !prev)}
-        className={`flex w-full items-center justify-between gap-4 px-5 py-4 text-left transition hover:bg-slate-50 ${toneClass}`}
+        className={`paystub-section-toggle flex w-full items-center justify-between gap-4 px-5 py-4 text-left transition hover:bg-slate-50 ${toneClass}`}
+        aria-expanded={open}
       >
         <span className="flex items-center gap-3">
           <span className="flex h-8 w-8 items-center justify-center rounded-full border border-slate-200 bg-white text-slate-500">
@@ -111,7 +113,7 @@ function PaystubSection({
           </span>
           <span className="text-sm font-semibold">{title}</span>
         </span>
-        <span className="grid min-w-[210px] grid-cols-2 gap-4 text-right text-sm font-bold tabular-nums">
+        <span className="paystub-section-totals grid min-w-[210px] grid-cols-2 gap-4 text-right text-sm font-bold tabular-nums">
           <span>{money(amount)}</span>
           <span>{ytdAmount === undefined ? '-' : money(ytdAmount)}</span>
         </span>
@@ -125,7 +127,7 @@ function PaystubSection({
 function DetailRow({ label, value, ytdValue, muted = false }) {
   return (
     <div
-      className={`grid grid-cols-[1fr_105px_105px] gap-4 border-t border-slate-100 py-2.5 text-sm ${
+      className={`paystub-detail-row grid grid-cols-[1fr_105px_105px] gap-4 border-t border-slate-100 py-2.5 text-sm ${
         muted ? 'text-slate-500' : 'text-slate-800'
       }`}
     >
@@ -140,7 +142,7 @@ function DetailRow({ label, value, ytdValue, muted = false }) {
 
 function EarningsRow({ label, rate, hours, value, ytdValue }) {
   return (
-    <div className="grid grid-cols-[1fr_90px_80px_105px_105px] gap-4 border-t border-slate-100 py-2.5 text-sm text-slate-800">
+    <div className="paystub-earnings-row grid grid-cols-[1fr_90px_80px_105px_105px] gap-4 border-t border-slate-100 py-2.5 text-sm text-slate-800">
       <span>{label}</span>
       <span className="text-right tabular-nums text-slate-950">
         {rate ? money(rate) : '-'}
@@ -330,7 +332,7 @@ export default function EmployeePayStubPage() {
   }
 
   return (
-    <div className="min-h-screen bg-[#f7f8f4] text-slate-950">
+    <div className="employee-paystub min-h-screen bg-[#f7f8f4] text-slate-950">
       <style>{`
         @media print {
           body { background: white !important; }
@@ -363,10 +365,11 @@ export default function EmployeePayStubPage() {
             >
               This Week
             </button>
-            <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-600">
+            <div className="paystub-period-inputs flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-600">
               <CalendarDays size={16} />
               <input
                 type="date"
+                aria-label="Paystub period start"
                 className={compactInput}
                 value={periodStart}
                 onChange={(e) => updatePeriod('start', e.target.value)}
@@ -374,6 +377,7 @@ export default function EmployeePayStubPage() {
               <span>-</span>
               <input
                 type="date"
+                aria-label="Paystub period end"
                 className={compactInput}
                 value={periodEnd}
                 onChange={(e) => updatePeriod('end', e.target.value)}
@@ -443,7 +447,7 @@ export default function EmployeePayStubPage() {
                 </div>
               </div>
 
-              <div className="grid grid-cols-[1fr_105px_105px] gap-4 border-b border-slate-200 bg-slate-50 px-5 py-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
+              <div className="paystub-amount-heading grid grid-cols-[1fr_105px_105px] gap-4 border-b border-slate-200 bg-slate-50 px-5 py-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
                 <span />
                 <span className="text-right">Current</span>
                 <span className="text-right">Year to date</span>
@@ -464,7 +468,7 @@ export default function EmployeePayStubPage() {
                   </>
                 ) : (
                   <>
-                <div className="grid grid-cols-[1fr_90px_80px_105px_105px] gap-4 py-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
+                <div className="paystub-earnings-heading grid grid-cols-[1fr_90px_80px_105px_105px] gap-4 py-2 text-xs font-semibold uppercase tracking-wide text-slate-500">
                   <span>Description</span>
                   <span className="text-right">Rate</span>
                   <span className="text-right">Hours</span>
@@ -586,7 +590,7 @@ export default function EmployeePayStubPage() {
                     value={paystub.deductions.total}
                     ytdValue={paystub.deductions.ytdTotal}
                   />
-                  <div className="grid grid-cols-[1fr_105px_105px] gap-4 py-4 text-base">
+                  <div className="paystub-total-row grid grid-cols-[1fr_105px_105px] gap-4 py-4 text-base">
                     <span className="font-semibold text-slate-950">{paSetupRequired ? 'Net Pay (preview)' : 'Net Pay'}</span>
                     <span className="text-right font-bold tabular-nums text-emerald-700">
                       {money(paystub.netPay)}

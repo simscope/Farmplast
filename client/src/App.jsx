@@ -4,6 +4,7 @@ import { AuthProvider } from './context/AuthContext'
 
 import ProtectedRoute from './components/ProtectedRoute'
 import PayrollReserveBoundary from './components/PayrollReserveBoundary'
+import AppShell from './components/AppShell'
 
 const HomePage = lazy(() => import('./pages/HomePage'))
 const LoginPage = lazy(() => import('./pages/LoginPage'))
@@ -34,6 +35,7 @@ function PageFallback() {
 export default function App() {
   return (
     <AuthProvider>
+      <AppShell>
       <PayrollReserveBoundary>
       <Suspense fallback={<PageFallback />}>
         <Routes>
@@ -117,6 +119,7 @@ export default function App() {
         </Routes>
       </Suspense>
       </PayrollReserveBoundary>
+      </AppShell>
     </AuthProvider>
   )
 }

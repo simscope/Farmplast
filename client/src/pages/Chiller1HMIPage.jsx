@@ -24,6 +24,7 @@ import {loadFirmwareStatus} from '../utils/ch1Firmware'
 import { commandOutcome } from '../utils/ch1CommandState.mjs'
 import useMonitoringPolling from '../hooks/useMonitoringPolling'
 import { POINT_DETAIL_COLUMNS } from '../utils/monitoringColumns'
+import '../components/monitoring/monitoringResponsive.css'
 import {
   POLL_INTERVAL_MS,
   normalizeRow,
@@ -217,8 +218,8 @@ function Panel({ title, icon, children, danger = false, accent = 'cyan' }) {
         overflow: 'hidden',
       }}
     >
-      <div style={{ padding: 20 }}>
-        <div
+      <div className="mon-panel-body" style={{ padding: 20 }}>
+        <div className="mon-panel-heading"
           style={{
             display: 'flex',
             alignItems: 'center',
@@ -504,7 +505,7 @@ function FanSetpointCard({
         <div
           style={{
             display: 'grid',
-            gridTemplateColumns: '1fr auto',
+            gridTemplateColumns: 'minmax(0, 1fr) auto',
             gap: 10,
           }}
         >
@@ -587,7 +588,7 @@ function ChillerMimic({
   const lineRed = '#fb7185'
 
   return (
-    <div
+    <div className="mon-schematic" role="region" aria-label="Scrollable chiller water and condenser schematic" tabIndex={0}
       style={{
         borderRadius: 28,
         border: alarm
@@ -602,6 +603,7 @@ function ChillerMimic({
         padding: 14,
       }}
     >
+      <p className="mon-scroll-hint">Swipe horizontally to see the full schematic.</p>
       <svg
         viewBox="0 0 760 420"
         style={{ width: '100%', height: '100%', display: 'block' }}
@@ -1061,7 +1063,7 @@ export default function Chiller1HMIPage() {
   const pagePadding = isMobile ? 12 : 18
 
   return (
-    <div
+    <div className="monitoring-page monitoring-hmi monitoring-ch1"
       style={{
         minHeight: '100vh',
         background:

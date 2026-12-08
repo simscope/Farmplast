@@ -61,6 +61,7 @@ import { hydrateSavedPayrollRows } from '../utils/savedPayrollChecks'
 import { createPayrollPrintWindow, renderPayrollPrintWindow } from '../utils/payrollPrintWindow'
 import PennsylvaniaTaxSettings from '../components/PennsylvaniaTaxSettings'
 import '../components/payroll/PayrollCheck.css'
+import '../components/employeeResponsive.css'
 
 const pageCard =
   'rounded-xl border border-slate-800 bg-[#0f172a] shadow-[0_8px_24px_rgba(0,0,0,0.22)]'
@@ -1454,7 +1455,7 @@ function ActiveEmployeeDetailsPage() {
 
   if (employee && archiveReadOnly && (flagsLoading || !flags.former_employees_archive_readonly)) return <p className="p-6 text-white">{flagsLoading ? 'Checking archive availability…' : 'Former Employees archive is disabled.'}</p>
   return (
-    <div className="min-h-screen bg-[#020817] text-white print:bg-white print:text-black">
+    <div className="employee-details min-h-screen bg-[#020817] text-white print:bg-white print:text-black">
       {terminationOpen && employee && <EmployeeTerminationDialog employee={employee} onClose={() => setTerminationOpen(false)} onArchived={() => window.location.assign(`/employees/${id}`)} />}
       <style>{`
         input[type="date"]::-webkit-calendar-picker-indicator,
@@ -1487,7 +1488,7 @@ function ActiveEmployeeDetailsPage() {
             Add row
           </button>
 
-          <div className="inline-flex overflow-hidden rounded-lg border border-slate-700 bg-slate-900">
+          <div className="employee-period-tabs inline-flex overflow-hidden rounded-lg border border-slate-700 bg-slate-900">
             <button
               type="button"
               onClick={() => applyPayrollPeriod('last')}
@@ -1555,8 +1556,8 @@ function ActiveEmployeeDetailsPage() {
           <div className="space-y-4">
             <div className={`${pageCard} p-4 no-print`}>
               <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-                <div className="flex items-center gap-4">
-                  <div className="h-40 w-40 shrink-0 overflow-hidden rounded-2xl border border-slate-700 bg-[#07101d]">
+                <div className="employee-profile-heading flex items-center gap-4">
+                  <div className="employee-profile-photo h-40 w-40 shrink-0 overflow-hidden rounded-2xl border border-slate-700 bg-[#07101d]">
                     {employee?.photo_url ? (
                       <img
                         src={employee.photo_url}
@@ -1589,7 +1590,7 @@ function ActiveEmployeeDetailsPage() {
                   </div>
                 </div>
 
-                <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-7">
+                <div className="employee-profile-facts grid gap-2 sm:grid-cols-2 xl:grid-cols-7">
                   <div className="rounded-xl border border-slate-800 bg-[#0b1220] p-3">
                     <div className="flex items-center gap-2 text-xs text-slate-400">
                       <Hash size={14} />
@@ -1672,7 +1673,7 @@ function ActiveEmployeeDetailsPage() {
                 </div>
               </div>
 
-              <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-8">
+              <div className="employee-period-summary mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-8">
                 <div>
                   <label className="mb-1 block text-xs text-slate-300">Period start</label>
                   <div className="relative">
@@ -1880,9 +1881,9 @@ function ActiveEmployeeDetailsPage() {
                     </div>
                   </div>
 
-                  <div className="overflow-x-auto">
-                    <div className="min-w-[1120px]">
-                      <div className="grid grid-cols-[1fr_1fr_0.9fr_0.9fr_0.9fr_0.8fr_0.8fr_0.8fr] bg-slate-900/70 px-4 py-2.5 text-xs font-semibold uppercase tracking-wide text-slate-300">
+                  <div className="overflow-x-auto employee-scroll-region" role="region" aria-label="Payment history">
+                    <div className="employee-payment-grid min-w-[1120px]">
+                      <div className="employee-payment-header grid grid-cols-[1fr_1fr_0.9fr_0.9fr_0.9fr_0.8fr_0.8fr_0.8fr] bg-slate-900/70 px-4 py-2.5 text-xs font-semibold uppercase tracking-wide text-slate-300">
                         <div>Date paid</div>
                         <div>Period</div>
                         <div>Net pay</div>
@@ -1901,7 +1902,7 @@ function ActiveEmployeeDetailsPage() {
                         payments.map((row) => (
                           <div
                             key={row.id}
-                            className="grid grid-cols-[1fr_1fr_0.9fr_0.9fr_0.9fr_0.8fr_0.8fr_0.8fr] items-center border-t border-slate-800 bg-[#0b1220] px-4 py-3 text-sm text-slate-200"
+                            className="employee-payment-row grid grid-cols-[1fr_1fr_0.9fr_0.9fr_0.9fr_0.8fr_0.8fr_0.8fr] items-center border-t border-slate-800 bg-[#0b1220] px-4 py-3 text-sm text-slate-200"
                           >
                             <div>{formatDateTime(row.paid_at)}</div>
                             <div>
@@ -1947,9 +1948,9 @@ function ActiveEmployeeDetailsPage() {
                 </div>
               </div>
 
-              <div className="overflow-x-auto">
-                <div className="min-w-[1280px]">
-                  <div className="grid grid-cols-[0.9fr_0.8fr_0.8fr_0.35fr_0.55fr_0.65fr_0.55fr_0.7fr_0.65fr_1fr] bg-slate-900/70 px-4 py-2.5 text-xs font-semibold uppercase tracking-wide text-slate-300">
+              <div className="overflow-x-auto employee-scroll-region" role="region" aria-label="Employee work log">
+                <div className="employee-worklog-grid min-w-[1280px]">
+                  <div className="employee-worklog-header grid grid-cols-[0.9fr_0.8fr_0.8fr_0.35fr_0.55fr_0.65fr_0.55fr_0.7fr_0.65fr_1fr] bg-slate-900/70 px-4 py-2.5 text-xs font-semibold uppercase tracking-wide text-slate-300">
                     <div>Date</div>
                     <div>Time In</div>
                     <div>Time Out</div>
@@ -1970,12 +1971,13 @@ function ActiveEmployeeDetailsPage() {
                     displayLogs.map((row) => (
                       <div
                         key={row.id}
-                        className="grid grid-cols-[0.9fr_0.8fr_0.8fr_0.35fr_0.55fr_0.65fr_0.55fr_0.7fr_0.65fr_1fr] items-center gap-2 border-t border-slate-800 bg-[#0b1220] px-4 py-2.5"
+                        className="employee-worklog-row grid grid-cols-[0.9fr_0.8fr_0.8fr_0.35fr_0.55fr_0.65fr_0.55fr_0.7fr_0.65fr_1fr] items-center gap-2 border-t border-slate-800 bg-[#0b1220] px-4 py-2.5"
                       >
-                        <div className="relative">
+                        <div className="employee-worklog-date relative">
                           <input
                             type="text"
                             inputMode="numeric"
+                            aria-label="Work date"
                             placeholder="MM/DD/YYYY"
                             value={
                               row.work_date_display !== undefined
@@ -1996,7 +1998,9 @@ function ActiveEmployeeDetailsPage() {
                           </div>
                         </div>
 
-                        <input
+                        <label className="employee-worklog-field"><span className="employee-mobile-field-label">Time in</span>
+                          <input
+                            aria-label="Time in"
                           type="text"
                           placeholder="HH:MM AM"
                           value={
@@ -2015,8 +2019,11 @@ function ActiveEmployeeDetailsPage() {
                           onBlur={() => finishUsTimeInput(row.id, 'time_in_display')}
                           className={darkInput}
                         />
+                        </label>
 
-                        <input
+                        <label className="employee-worklog-field"><span className="employee-mobile-field-label">Time out</span>
+                          <input
+                            aria-label="Time out"
                           type="text"
                           placeholder="HH:MM PM"
                           value={
@@ -2035,12 +2042,15 @@ function ActiveEmployeeDetailsPage() {
                           onBlur={() => finishUsTimeInput(row.id, 'time_out_display')}
                           className={darkInput}
                         />
+                        </label>
 
                         <div className="rounded-lg border border-slate-800 bg-[#07101d] px-3 py-2 text-center text-sm font-bold text-cyan-300">
                           {getShiftLetter(row.time_in)}
                         </div>
 
-                        <input
+                        <label className="employee-worklog-field"><span className="employee-mobile-field-label">Lunch hours</span>
+                          <input
+                            aria-label="Lunch hours"
                           type="number"
                           step="0.25"
                           min="0"
@@ -2054,8 +2064,11 @@ function ActiveEmployeeDetailsPage() {
                           }
                           className={darkInput}
                         />
+                        </label>
 
-                        <input
+                        <label className="employee-worklog-field"><span className="employee-mobile-field-label">Downtime hours</span>
+                          <input
+                            aria-label="Downtime hours"
                           type="number"
                           step="0.25"
                           min="0"
@@ -2084,8 +2097,11 @@ function ActiveEmployeeDetailsPage() {
                               : ''
                           }`}
                         />
+                        </label>
 
-                        <input
+                        <label className="employee-worklog-field"><span className="employee-mobile-field-label">Regular hours</span>
+                          <input
+                            aria-label="Regular hours"
                           type="number"
                           step="0.25"
                           min="0"
@@ -2095,8 +2111,11 @@ function ActiveEmployeeDetailsPage() {
                           }
                           className={darkInput}
                         />
+                        </label>
 
-                        <input
+                        <label className="employee-worklog-field"><span className="employee-mobile-field-label">Labor amount</span>
+                          <input
+                            aria-label="Labor amount"
                           type="number"
                           step="0.01"
                           min="0"
@@ -2106,6 +2125,7 @@ function ActiveEmployeeDetailsPage() {
                           }
                           className={darkInput}
                         />
+                        </label>
 
                         <div
                           className={`rounded-lg border px-2 py-2 text-center text-xs font-bold ${
@@ -2301,9 +2321,9 @@ function ActiveEmployeeDetailsPage() {
         )}
 
         {editEmployeeOpen ? (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 px-3 py-4 backdrop-blur-sm no-print">
-            <div className="max-h-[95vh] w-full max-w-5xl overflow-y-auto rounded-2xl border border-slate-700 bg-[#07111f] shadow-2xl">
-              <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3">
+          <div className="employee-form-overlay fixed inset-0 z-50 flex items-center justify-center bg-black/70 px-3 py-4 backdrop-blur-sm no-print">
+            <div role="dialog" aria-modal="true" aria-label="Edit employee" className="employee-form-dialog max-h-[95vh] w-full max-w-5xl overflow-y-auto rounded-2xl border border-slate-700 bg-[#07111f] shadow-2xl">
+              <div className="employee-form-header flex items-center justify-between border-b border-slate-800 px-4 py-3">
                 <div>
                   <h2 className="text-lg font-bold text-white">Edit employee</h2>
                   <p className="mt-0.5 text-xs text-slate-400">

@@ -1,4 +1,5 @@
 import { cloneElement, useEffect, useRef, useState } from 'react'
+import '../employeeResponsive.css'
 import { createRoot } from 'react-dom/client'
 import { flushSync } from 'react-dom'
 import { Printer, X } from 'lucide-react'
@@ -302,14 +303,14 @@ export default function ManualCheckDialog({ onClose, pendingRequest, onRequestSt
     } finally { preparationController.abort(); clearInterval(closedPoll); clearTimeout(preparationTimeout); busy.current = false; setPrinting(false) }
   }
 
-  return <div className="no-print fixed inset-0 z-[1100] flex items-center justify-center bg-black/75 p-2 sm:p-4" onKeyDown={keyDown}>
+  return <div className="payroll-dialog-overlay no-print fixed inset-0 z-[1100] flex items-center justify-center bg-black/75 p-2 sm:p-4" onKeyDown={keyDown}>
     <style>{'@media print{[data-manual-check-preview]{display:none!important}}'}</style>
-    <section ref={dialog} role="dialog" aria-modal="true" aria-labelledby="manual-check-title" className="flex max-h-[96vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-slate-700 bg-[#07111f] text-white shadow-2xl">
+    <section ref={dialog} role="dialog" aria-modal="true" aria-labelledby="manual-check-title" className="payroll-dialog-frame flex max-h-[96vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-slate-700 bg-[#07111f] text-white shadow-2xl">
       <header className="flex shrink-0 items-start justify-between gap-3 border-b border-slate-800 px-4 py-3 sm:px-5">
         <div className="min-w-0"><h2 id="manual-check-title" className="text-lg font-bold">Blank check</h2><div aria-label="Manual check status" aria-live="polite" className="mt-1"><p className={`text-sm font-semibold ${voided ? 'text-red-200' : unsaved ? 'text-amber-200' : 'text-cyan-200'}`}>{checkStatus}</p><p className="mt-1 text-xs text-slate-300">{statusDescription}</p></div></div>
         <button type="button" aria-label="Close blank check" onClick={closeDialog} disabled={working || (!readOnly && awaitingResult)} className="rounded-lg p-2 text-slate-300 hover:bg-slate-800 disabled:opacity-50"><X size={20}/></button>
       </header>
-      <div className="overflow-y-auto">
+      <div className="payroll-dialog-body overflow-y-auto">
         {awaitingResult && requestView && <PrintResultPanel items={[{ requestId:requestView.requestId, checkNumber:number, label:form.payee, outcome:requestView.outcome }]} busy={working || readOnly} error={errors.join(' ')} onPrinted={() => settlePrint(true)} onCanceled={() => settlePrint(false)} />}
         {otherReservations.length > 0 && <label className="block border-b border-slate-800 p-4 text-xs text-slate-300">Recover another unfinished manual check<select aria-label="Unfinished manual checks" className={inputClass} disabled={readOnly || working || awaitingResult} value="" onChange={event => recoverReservation(event.target.value)}><option value="">Choose an unfinished check…</option>{otherReservations.map(row => <option key={row.request_id} value={row.request_id}>#{row.check_number} · {row.payload?.payee || 'Unused draft'} · {row.status === 'printing' ? 'Print result needed' : 'Reserved'}</option>)}</select></label>}
         <ManualCheckHistory savedCheck={savedCheck} onSelect={openSavedCheck} disabled={readOnly || working || awaitingResult || voidConfirm || voidUncertain} refreshKey={historyVersion} />

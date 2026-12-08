@@ -1,0 +1,28 @@
+.monitoring-page { min-width: 0; overflow-wrap: anywhere; }
+.monitoring-page *, .pa-dashboard * { box-sizing: border-box; }
+.monitoring-page :where(div, section, article, header, main), .pa-dashboard :where(div, section, article, header, main) { min-width: 0; }
+.monitoring-page :where(input, select, textarea), .pa-dashboard :where(input, select, textarea) { max-width: 100%; }
+.monitoring-page :where(button, a), .pa-dashboard :where(button, a) { touch-action: manipulation; }
+.mon-section-heading, .mon-panel-heading { flex-wrap: wrap; }
+.mon-value-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 12px; align-items: start; }
+.mon-value-row > :last-child { text-align: right; overflow-wrap: anywhere; }
+.mon-compressor-badge { min-width: 0; flex-wrap: wrap; }
+.mon-compressor-dot { flex-shrink: 0; }
+.mon-scroll-hint { display: none; }
+.monitoring-page [role="dialog"] :where(form, section) { max-height: calc(100dvh - 32px); overflow-y: auto; }
+.monitoring-page [role="dialog"] :where(input, select) { min-width: 0; max-width: 100%; }
+.monitoring-page [role="dialog"] form > div:last-child { flex-wrap: wrap; }
+.monitoring-page [aria-label="Firmware Programming"] button { max-width: 100%; white-space: normal; }
+@media (max-width: 767px) {
+  .monitoring-page button, .monitoring-page a[role="button"] { min-height: 44px; }
+  .monitoring-page .mon-panel-body { padding: 16px !important; }
+  .monitoring-page .mon-chiller-heading { flex-wrap: wrap; }
+  .monitoring-page .mon-chiller-heading > div { flex: 1 1 180px; }
+  .monitoring-page .mon-compressor-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+  .monitoring-page .mon-compressor-badge { padding: 9px 6px !important; gap: 4px; }
+  .monitoring-page .mon-stat-value { flex-wrap: wrap; }
+  .monitoring-page [role="dialog"] form { padding: 16px !important; }
+  .monitoring-page .mon-schematic { display: block !important; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  .monitoring-page .mon-schematic > svg { min-width: 560px; height: auto !important; }
+  .monitoring-page .mon-scroll-hint { display: block; font-size: 12px; color: #cbd5e1; margin: 0 0 12px; }
+}

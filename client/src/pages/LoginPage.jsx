@@ -116,7 +116,7 @@ export default function LoginPage() {
         alignItems: 'center',
         justifyContent: 'center',
         background: 'linear-gradient(180deg, #06152b 0%, #0b1f3a 100%)',
-        padding: '20px',
+        padding: 'clamp(14px, 4vw, 20px)',
       }}
     >
       <div
@@ -126,7 +126,7 @@ export default function LoginPage() {
           background: 'rgba(10, 20, 40, 0.95)',
           border: '1px solid rgba(120, 170, 255, 0.18)',
           borderRadius: '18px',
-          padding: '28px',
+          padding: 'clamp(18px, 5vw, 28px)',
           boxShadow: '0 20px 60px rgba(0,0,0,0.35)',
           color: '#fff',
         }}
@@ -156,6 +156,7 @@ export default function LoginPage() {
         <form onSubmit={handleSubmit}>
           <div style={{ marginBottom: '14px' }}>
             <label
+              htmlFor="farmplast-login-email"
               style={{
                 display: 'block',
                 marginBottom: '6px',
@@ -167,6 +168,7 @@ export default function LoginPage() {
             </label>
 
             <input
+              id="farmplast-login-email"
               type="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
@@ -181,13 +183,14 @@ export default function LoginPage() {
                 background: 'rgba(255,255,255,0.06)',
                 color: '#fff',
                 outline: 'none',
-                fontSize: '15px',
+                fontSize: '16px',
               }}
             />
           </div>
 
           <div style={{ marginBottom: '16px' }}>
             <label
+              htmlFor="farmplast-login-password"
               style={{
                 display: 'block',
                 marginBottom: '6px',
@@ -199,6 +202,7 @@ export default function LoginPage() {
             </label>
 
             <input
+              id="farmplast-login-password"
               type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
@@ -213,7 +217,7 @@ export default function LoginPage() {
                 background: 'rgba(255,255,255,0.06)',
                 color: '#fff',
                 outline: 'none',
-                fontSize: '15px',
+                fontSize: '16px',
               }}
             />
           </div>

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { X, Upload, Loader2, Trash2, FileText, Printer } from 'lucide-react'
 import { supabase } from '../lib/supabase'
+import './employeeResponsive.css'
 import EmployeeNumberSuggestion from './EmployeeNumberSuggestion'
 import EmployeePlantTransferHint from './EmployeePlantTransferHint'
 import PennsylvaniaTaxSettings from './PennsylvaniaTaxSettings'
@@ -450,11 +451,11 @@ export default function EmployeeModal({
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 px-3 py-4 backdrop-blur-sm">
-      <div className="max-h-[98vh] w-full max-w-6xl overflow-y-auto rounded-2xl border border-slate-700 bg-[#07111f] shadow-2xl">
-        <div className="flex items-center justify-between border-b border-slate-800 px-4 py-3">
+    <div className="employee-form-overlay fixed inset-0 z-50 flex items-center justify-center bg-black/70 px-3 py-4 backdrop-blur-sm">
+      <div role="dialog" aria-modal="true" aria-labelledby="employee-form-title" className="employee-form-dialog max-h-[98vh] w-full max-w-6xl overflow-y-auto rounded-2xl border border-slate-700 bg-[#07111f] shadow-2xl">
+        <div className="employee-form-header flex items-center justify-between border-b border-slate-800 px-4 py-3">
           <div>
-            <h2 className="text-lg font-bold text-white">
+            <h2 id="employee-form-title" className="text-lg font-bold text-white">
               {isEditing ? 'Edit employee' : 'Add employee'}
             </h2>
             <p className="mt-0.5 text-xs text-slate-400">
@@ -491,6 +492,7 @@ export default function EmployeeModal({
             <button
               onClick={onClose}
               type="button"
+              aria-label="Close employee form"
               disabled={saving}
               className="rounded-lg border border-slate-700 bg-slate-900 p-2 text-slate-300 transition hover:border-red-500 hover:text-white disabled:cursor-not-allowed disabled:opacity-60"
             >

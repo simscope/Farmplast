@@ -1,4 +1,5 @@
 import React, { useState } from 'react'
+import './employeeResponsive.css'
 import { FileText, FilePlus2, Files } from 'lucide-react'
 import ManualCheckDialog from './payroll/ManualCheckDialog'
 import {usePayrollReserveReadOnly, getPayrollReserveReadOnly} from '../context/usePayrollReserveReadOnly'
@@ -776,7 +777,7 @@ export default function PayrollReport({ employees = [], onCheckSaved }) {
   }
 
   return (
-    <div className={`${cardClass} min-w-0 p-3`}>
+    <div id="payroll" className={`${cardClass} payroll-report-panel scroll-mt-24 min-w-0 p-3`}>
       <div className="flex flex-col gap-3 xl:flex-row xl:flex-wrap xl:items-center xl:justify-between">
         <div className="flex flex-wrap items-center gap-3">
           <div className="rounded-xl bg-cyan-500/10 p-2.5 text-cyan-400">

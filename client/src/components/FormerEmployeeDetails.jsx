@@ -5,6 +5,7 @@ import { supabase } from '../lib/supabase'
 import { employmentDuration } from '../utils/formerEmployeeDates'
 import { formerPeriods, periodPayments, withinRange } from '../utils/formerEmployeeDetails'
 import './FormerEmployeeDetails.css'
+import './employeeResponsive.css'
 const card = 'rounded-xl border border-slate-800 bg-[#0f172a] p-4 sm:p-5'
 const input = 'w-full rounded-lg border border-slate-700 bg-[#0b1220] px-3 py-2 text-sm text-white [color-scheme:dark]'
 const display = value => value == null || value === '' ? 'Not recorded' : value
@@ -26,9 +27,9 @@ async function readAll(table, employeeId, order) {
 function Information({ label, value }) {
   return <div><dt className="text-xs text-slate-400">{label}</dt><dd className="mt-1 break-words text-sm font-semibold">{display(value)}</dd></div>
 }
-function HistoryTable({ headers, rows, empty }) {
+function HistoryTable({ headers, rows, empty, label }) {
   if (!rows.length) return <p className="py-4 text-sm text-slate-400">{empty}</p>
-  return <div className="former-history-table max-h-[26rem] overflow-auto"><table className="w-full text-left text-sm"><thead><tr>{headers.map(label => <th key={label} className="sticky top-0 whitespace-nowrap bg-[#0f172a] px-3 py-3 text-xs font-medium text-slate-400">{label}</th>)}</tr></thead><tbody>{rows.map(row => <tr key={row.id} className="border-t border-slate-800">{row.cells.map((value, index) => <td key={index} className="whitespace-nowrap px-3 py-3">{value}</td>)}</tr>)}</tbody></table></div>
+  return <><p className="employee-scroll-hint">Swipe the table sideways to see every column.</p><div className="employee-scroll-region former-history-table max-h-[26rem] overflow-auto" role="region" aria-label={label} tabIndex={0}><table className="w-full text-left text-sm"><thead><tr>{headers.map(label => <th key={label} className="sticky top-0 whitespace-nowrap bg-[#0f172a] px-3 py-3 text-xs font-medium text-slate-400">{label}</th>)}</tr></thead><tbody>{rows.map(row => <tr key={row.id} className="border-t border-slate-800">{row.cells.map((value, index) => <td key={index} className="whitespace-nowrap px-3 py-3">{value}</td>)}</tr>)}</tbody></table></div></>
 }
 export default function FormerEmployeeDetails({ employee }) {
   const [data, setData] = useState(null)
@@ -90,9 +91,9 @@ export default function FormerEmployeeDetails({ employee }) {
       <section className={card}><div className="flex flex-wrap items-end justify-between gap-4"><h2 className="font-semibold">Work History</h2><div className="former-print-controls grid w-full grid-cols-1 gap-3 sm:w-auto sm:grid-cols-2">{['start', 'end'].map(field => <label key={field} className="text-xs text-slate-400">{field === 'start' ? 'From' : 'To'}<input aria-label={field === 'start' ? 'Date range start' : 'Date range end'} type="date" className={input + ' mt-1'} min={field === 'end' ? selection.start || period.rangeStart || undefined : period.rangeStart || undefined} max={field === 'start' ? selection.end || period.rangeEnd || undefined : period.rangeEnd || undefined} value={selection[field]} disabled={!period.rangeStart || !period.rangeEnd} onChange={event => selectDate(field, event.target.value)} /></label>)}</div></div>
         {rangeError && <p role="alert" className="former-print-controls mt-3 text-sm text-amber-300">{rangeError}</p>}
         <p className="former-print-range">Selected dates: {display(selection.start)} → {display(selection.end)}</p>
-        <HistoryTable headers={['Date', 'IN', 'OUT', 'Lunch (h)', 'Downtime (h)', 'Work Hours']} empty="No work records in this period." rows={logs.map(row => ({ id: row.id, cells: [row.work_date, time(row.time_in), time(row.time_out), row.lunch_hours ?? '—', row.downtime_hours ?? '—', row.reg_hours ?? '—'] }))} />
+        <HistoryTable label="Archived work history" headers={['Date', 'IN', 'OUT', 'Lunch (h)', 'Downtime (h)', 'Work Hours']} empty="No work records in this period." rows={logs.map(row => ({ id: row.id, cells: [row.work_date, time(row.time_in), time(row.time_out), row.lunch_hours ?? '—', row.downtime_hours ?? '—', row.reg_hours ?? '—'] }))} />
         <h3 className="mt-5 border-t border-slate-800 pt-4 font-semibold">Payroll History</h3>
-        <HistoryTable headers={['Period', 'Paid At', 'Gross Pay', 'Net Pay']} empty="No saved payroll records in this period." rows={payments.map(row => ({ id: row.id, cells: [`${row.period_start} → ${row.period_end}`, row.paid_at?.slice(0, 10) || '—', money(row.total_labor ?? row.gross_pay), money(row.net_pay)] }))} />
+        <HistoryTable label="Archived payroll history" headers={['Period', 'Paid At', 'Gross Pay', 'Net Pay']} empty="No saved payroll records in this period." rows={payments.map(row => ({ id: row.id, cells: [`${row.period_start} → ${row.period_end}`, row.paid_at?.slice(0, 10) || '—', money(row.total_labor ?? row.gross_pay), money(row.net_pay)] }))} />
       </section>
     </>}
   </main></div>

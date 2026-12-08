@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Printer, X } from 'lucide-react'
 import PayrollCheck from './PayrollCheck'
 import './PayrollCheck.css'
+import '../employeeResponsive.css'
 
 function waitForNextPaint() {
   return new Promise((resolve) => {
@@ -102,8 +103,8 @@ export default function SelectedChecksPrintModal({
   if (!open) return null
 
   return (
-    <div className="fixed inset-0 z-[1000] flex items-center justify-center bg-black/75 p-4">
-      <div className="selected-checks-modal-frame flex h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-slate-700 bg-[#07111f] shadow-2xl">
+    <div className="payroll-dialog-overlay fixed inset-0 z-[1000] flex items-center justify-center bg-black/75 p-4">
+      <div role="dialog" aria-modal="true" aria-label="Selected checks preview" className="payroll-dialog-frame selected-checks-modal-frame flex h-[92vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-slate-700 bg-[#07111f] shadow-2xl">
         <div className="selected-checks-modal-header no-print flex items-center justify-between border-b border-slate-800 px-5 py-4">
           <div>
             <h2 className="text-xl font-bold text-white">Selected checks preview</h2>
@@ -134,7 +135,7 @@ export default function SelectedChecksPrintModal({
           </div>
         </div>
 
-        <div className="flex-1 overflow-auto bg-slate-200 p-5">
+        <div className="payroll-dialog-body flex-1 overflow-auto bg-slate-200 p-5">
           <div className="payroll-print-host selected-checks-print-root mx-auto space-y-6">
             {(rows || []).map((item) => {
               const employee = item.employee

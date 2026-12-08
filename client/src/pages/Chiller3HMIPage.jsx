@@ -16,6 +16,7 @@ import useMonitoringPolling from '../hooks/useMonitoringPolling'
 import useOtaStatus from '../hooks/useOtaStatus'
 
 import { isCh3Online } from '../utils/ch3Status'
+import '../components/monitoring/monitoringResponsive.css'
 
 const POLL_MS = 5000
 const CH3_DASHBOARD_COLUMNS = 'asset_code,device_code,system_running,comp_1a_enabled,comp_1b_enabled,comp_1c_enabled,comp_2a_enabled,comp_2b_enabled,comp_2c_enabled,chiller_entering_f,chiller_leaving_f,flow_c1_gpm,flow_c2_gpm,evap_out_c1_f,evap_out_c2_f,latest_updated_at'
@@ -63,7 +64,7 @@ function StatCard({ title, value, unit = '', icon: Icon, accent = 'blue' }) {
         ) : null}
       </div>
 
-      <div className="flex items-end gap-2">
+      <div className="mon-stat-value flex items-end gap-2">
         <div className="text-3xl font-semibold tracking-tight text-white">{value}</div>
         {unit ? <div className="pb-1 text-sm text-white/50">{unit}</div> : null}
       </div>
@@ -73,7 +74,7 @@ function StatCard({ title, value, unit = '', icon: Icon, accent = 'blue' }) {
 
 function ValueRow({ label, value, unit = '' }) {
   return (
-    <div className="flex items-center justify-between border-b border-white/5 py-2 last:border-b-0">
+    <div className="mon-value-row border-b border-white/5 py-2 last:border-b-0">
       <div className="text-sm text-white/65">{label}</div>
       <div className="text-sm font-medium text-white">
         {value}
@@ -86,7 +87,7 @@ function ValueRow({ label, value, unit = '' }) {
 function SectionCard({ title, children, right }) {
   return (
     <div className="rounded-2xl border border-white/10 bg-[#0f172a] p-4 shadow-lg">
-      <div className="mb-4 flex items-center justify-between">
+      <div className="mon-section-heading mb-4 flex items-center justify-between gap-3">
         <div className="text-lg font-semibold text-white">{title}</div>
         {right}
       </div>
@@ -238,10 +239,10 @@ export default function Chiller3HMIPage() {
   ]
 
   return (
-    <div className="min-h-screen bg-[#020617] text-white">
+    <div className="monitoring-page monitoring-hmi min-h-screen bg-[#020617] text-white">
       <div className="mx-auto max-w-[1600px] px-4 py-6 md:px-6">
         <div className="mb-6 flex flex-col gap-4 rounded-3xl border border-white/10 bg-[#0b1220] p-5 shadow-2xl md:flex-row md:items-center md:justify-between">
-          <div className="flex items-start gap-3">
+          <div className="mon-chiller-heading flex items-start gap-3">
             <button
               onClick={() => navigate('/monitoring/nj')}
               className="inline-flex items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-2 text-sm text-white/80 transition hover:bg-white/10"

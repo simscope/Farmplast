@@ -6,6 +6,7 @@ import BarrelIllustration from '../components/monitoring/BarrelIllustration'
 import useMonitoringPolling from '../hooks/useMonitoringPolling'
 import { OVERVIEW_COLUMNS } from '../utils/monitoringColumns'
 import { statCardStyle, pageButtonStyle } from '../utils/monitoringHelpers'
+import '../components/monitoring/monitoringResponsive.css'
 
 function useViewport() {
   const getWidth = () => (typeof window !== 'undefined' ? window.innerWidth : 1440)
@@ -72,7 +73,7 @@ function Badge({ children, tone = 'slate' }) {
 
 function StatusDot({ active, label, unsupported }) {
   return (
-    <div
+    <div className="mon-compressor-badge"
       style={{
         display: 'flex',
         alignItems: 'center',
@@ -87,7 +88,7 @@ function StatusDot({ active, label, unsupported }) {
         justifyContent: 'center',
       }}
     >
-      <span
+      <span className="mon-compressor-dot"
         style={{
           width: 10,
           height: 10,
@@ -96,7 +97,7 @@ function StatusDot({ active, label, unsupported }) {
           boxShadow: active ? '0 0 12px rgba(34,197,94,0.7)' : 'none',
         }}
       />
-      {label}: {active == null ? (unsupported ? 'N/A' : 'UNKNOWN') : active ? 'ON' : 'OFF'}
+      <span>{label}: {active == null ? (unsupported ? 'N/A' : 'UNKNOWN') : active ? 'ON' : 'OFF'}</span>
     </div>
   )
 }
@@ -118,7 +119,7 @@ function DashboardChillerCard({ asset, isMobile }) {
       </div>
       <div style={{ padding: 18, borderRadius: 24, border: '1px solid rgba(56,189,248,0.14)', background: 'radial-gradient(circle, rgba(59,130,246,0.12), rgba(2,6,23,0.72))' }}>
         <div style={{ color: '#94a3b8', fontSize: 12, fontWeight: 900, marginBottom: 16 }}>COMPRESSOR SECTIONS</div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 10 }}>
+        <div className="mon-compressor-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 10 }}>
           {COMPRESSORS.map(code => <StatusDot key={code} label={code.toUpperCase()} unsupported={asset.asset_code === 'CH-NJ-01' && !['1a', '1b'].includes(code)} active={asset[`comp_${code}_enabled`]} />)}
         </div>
         {asset.asset_code === 'CH-NJ-01' && <div style={{ color: '#94a3b8', fontSize: 12, marginTop: 12 }}>1A = Compressor 1 · 1B = Compressor 2</div>}
@@ -169,7 +170,7 @@ export default function MonitoringNJPage() {
 
 
   return (
-    <div
+    <div className="monitoring-page monitoring-nj"
       style={{
         minHeight: '100vh',
         background:

@@ -21,3 +21,24 @@ body {
   background: #07111f;
   font-family: Arial, sans-serif;
 }
+
+@media screen {
+  :where(button, input, select, textarea) { max-width: 100%; }
+  :where(input, select, textarea) { min-width: 0; }
+  img, video { max-width: 100%; }
+  dialog { max-width: calc(100% - 24px); max-height: calc(100dvh - 24px); }
+}
+
+@media screen and (max-width: 767px) {
+  .farmplast-app input:not([type="checkbox"]):not([type="radio"]),
+  .farmplast-app select, .farmplast-app textarea,
+  dialog input:not([type="checkbox"]):not([type="radio"]),
+  dialog select, dialog textarea { font-size: 16px !important; }
+}
+
+@media screen and (pointer: coarse) {
+  .farmplast-app button:not(.cl-map-marker),
+  .farmplast-app a:not(.farmplast-skip-link),
+  .farmplast-app input:not([type="checkbox"]):not([type="radio"]),
+  .farmplast-app select, dialog button { min-height: 44px; }
+}

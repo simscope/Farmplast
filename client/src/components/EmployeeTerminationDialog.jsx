@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import './employeeResponsive.css'
 import { supabase } from '../lib/supabase'
 import { deliverEmployeeIntegrations } from '../utils/deliverEmployeeIntegrations'
 import { terminateEmployee, terminationBlockers } from '../utils/terminateEmployee'
@@ -43,8 +44,8 @@ export default function EmployeeTerminationDialog({ employee, onClose, onArchive
       await onArchived(notice)
     } catch (err) { setError(err.message) } finally { setSaving(false) }
   }
-  return <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/75 p-3" onKeyDown={keyDown}>
-    <section ref={dialog} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="employee-termination-title" className="max-h-[95vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-700 bg-[#07111f] p-5 text-white shadow-2xl">
+  return <div className="employee-form-overlay fixed inset-0 z-[70] flex items-center justify-center bg-black/75 p-3" onKeyDown={keyDown}>
+    <section ref={dialog} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="employee-termination-title" className="employee-form-dialog max-h-[95vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-700 bg-[#07111f] p-5 text-white shadow-2xl">
       <h2 id="employee-termination-title" className="text-lg font-bold">Terminate employee</h2>
       <p className="mt-2 font-semibold">#{employee.employee_number} · {name}</p>
       <p className="mt-2 text-sm text-slate-300">Move this employee to the read-only archive. Existing work hours and payroll history will be kept.</p>

@@ -40,7 +40,7 @@ export default function ControllerReplacement(){
  }
  return <article style={{overflowWrap:'anywhere'}}><h2>Controllers · assignment and replacement</h2>
   <p>Choose a zone, prepare its new board over USB, then explicitly confirm the assignment. Until confirmation the new board stays OFF. Existing zone settings and history are retained.</p>
-  <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(220px,1fr))',gap:'1rem'}}>{zones.map(z=><section key={z.id} style={{border:'1px solid #ccd6e3',borderRadius:10,padding:12}}>
+  <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(min(100%,220px),1fr))',gap:'1rem'}}>{zones.map(z=><section key={z.id} style={{border:'1px solid #ccd6e3',borderRadius:10,padding:12}}>
    <h3>{z.name}</h3><p>{z.device_id||'No controller assigned'} · {z.online?'Online':'Offline'}</p>
    <p>Firmware: {absent(z.firmware)}<br/>Last message: {z.last_seen?new Date(z.last_seen).toLocaleString():'Never received'}<br/>Target: {z.desired.target_f} °F · {z.desired.mode}<br/>T1 / T2: {absent(z.reported?.sensor_1_f)} / {absent(z.reported?.sensor_2_f)} °F<br/>Sensors: {absent(z.reported?.sensor_count)} · Heat: {z.reported?z.reported.heat?'ON':'OFF':'Not reported'}<br/>RSSI / IP: {absent(z.reported?.wifi_rssi)} / {absent(z.reported?.ip)}<br/>Registration: {z.registration_state}<br/>Command: {z.command_ack.status}</p>
    <p>Sensor state: {!z.reported?'Not reported':z.reported.sensor_count===0?'Both sensors unavailable':z.reported.sensor_count===1?'One sensor unavailable':'Two sensors reporting'}<br/>Hysteresis / minimum switch interval: {absent(z.desired.hysteresis_f)} °F / {absent(z.desired.min_switch_ms)} ms<br/>OTA: {otaJobs.filter(j=>j.device_id===z.device_id).at(-1)?.status||'No OTA job'}</p>

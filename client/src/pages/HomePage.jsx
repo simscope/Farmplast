@@ -1,25 +1,27 @@
 import React from 'react'
 import { Link } from 'react-router-dom'
 import { Activity, Factory, Lock } from 'lucide-react'
+import { useAuth } from '../context/useAuth'
 
 export default function HomePage() {
+  const { user } = useAuth()
   return (
     <div
       style={{
-        minHeight: '100vh',
+        minHeight: 'calc(100dvh - var(--farmplast-header-height) - var(--farmplast-bottom-space))',
         background:
           'radial-gradient(circle at top, #0a3158 0%, #04172d 45%, #02101f 100%)',
         color: '#ffffff',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
-        padding: '24px',
+        padding: '80px clamp(14px, 3vw, 24px) 28px',
         boxSizing: 'border-box',
         position: 'relative',
       }}
     >
       <Link
-        to="/login"
+        to={user ? '/dashboard' : '/login'}
         style={{
           position: 'absolute',
           top: '24px',
@@ -39,7 +41,7 @@ export default function HomePage() {
         }}
       >
         <Lock size={16} />
-        Login
+        {user ? 'Employees & Payroll' : 'Login'}
       </Link>
 
       <div
@@ -53,7 +55,7 @@ export default function HomePage() {
             background: 'rgba(5, 18, 36, 0.82)',
             border: '1px solid rgba(67, 110, 150, 0.28)',
             borderRadius: '26px',
-            padding: '30px',
+            padding: 'clamp(18px, 3vw, 30px)',
             boxShadow: '0 25px 70px rgba(0,0,0,0.35)',
           }}
         >
@@ -86,7 +88,8 @@ export default function HomePage() {
               <h1
                 style={{
                   margin: 0,
-                  fontSize: 'clamp(34px, 5vw, 64px)',
+                  fontSize: 'clamp(28px, 5vw, 64px)',
+                  overflowWrap: 'anywhere',
                   lineHeight: 1.02,
                   fontWeight: 800,
                   letterSpacing: '-0.03em',
@@ -109,7 +112,7 @@ export default function HomePage() {
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 280px), 1fr))',
               gap: '18px',
             }}
           >
@@ -146,7 +149,7 @@ function MonitorCard({ to, title, description }) {
           background: 'rgba(6, 48, 74, 0.42)',
           border: '1px solid rgba(34, 211, 238, 0.22)',
           borderRadius: '22px',
-          padding: '24px',
+          padding: 'clamp(16px, 3vw, 24px)',
           minHeight: '190px',
           boxSizing: 'border-box',
           cursor: 'pointer',

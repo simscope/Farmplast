@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import './employeeResponsive.css'
 import { supabase } from '../lib/supabase'
 
 export default function EmployeeRestoreDialog({ employee, onClose, onRestored }) {
@@ -61,16 +62,16 @@ export default function EmployeeRestoreDialog({ employee, onClose, onRestored })
     }
   }
 
-  return <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/75 p-3" onKeyDown={keyDown}>
+  return <div className="employee-form-overlay fixed inset-0 z-[70] flex items-center justify-center bg-black/75 p-3" onKeyDown={keyDown}>
     <section ref={dialog} tabIndex={-1} role="dialog" aria-modal="true"
       aria-labelledby="employee-restore-title"
-      className="max-h-[95vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-700 bg-[#07111f] p-5 text-white shadow-2xl">
+      className="employee-form-dialog max-h-[95vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-slate-700 bg-[#07111f] p-5 text-white shadow-2xl">
       <h2 id="employee-restore-title" className="text-xl font-bold">Restore employee</h2>
       <div className="mt-4 flex items-center gap-4">
         {employee.photo_url
-          ? <img src={employee.photo_url} alt={name} className="h-20 w-20 rounded-xl object-cover" />
-          : <div aria-label="No saved photo" className="flex h-20 w-20 items-center justify-center rounded-xl bg-slate-800 text-xs text-slate-400">No photo</div>}
-        <div>
+          ? <img src={employee.photo_url} alt={name} className="h-20 w-20 shrink-0 rounded-xl object-cover" />
+          : <div aria-label="No saved photo" className="flex h-20 w-20 shrink-0 items-center justify-center rounded-xl bg-slate-800 text-xs text-slate-400">No photo</div>}
+        <div className="min-w-0 break-words">
           <p className="font-semibold">{name}</p>
           <p className="text-sm text-slate-300">Original #{employee.employee_number} · {employee.plant_location}</p>
         </div>

@@ -140,11 +140,11 @@ export default function BackupPage() {
                       key={table.name}
                       className="flex items-center justify-between gap-3 rounded-lg border border-slate-800 bg-slate-950/40 px-3 py-2 text-sm"
                     >
-                      <div>
+                      <div className="min-w-0 break-words">
                         <div className="font-semibold text-slate-100">{table.label}</div>
-                        <div className="text-xs text-slate-500">{table.name}</div>
+                        <div className="break-all text-xs text-slate-500">{table.name}</div>
                       </div>
-                      <div className="text-right">
+                      <div className="shrink-0 text-right">
                         <div className="font-bold text-slate-100">{item.count || 0}</div>
                         <div className="text-xs uppercase text-slate-500">{item.status || 'pending'}</div>
                       </div>
@@ -166,7 +166,7 @@ export default function BackupPage() {
                   className="rounded-lg border border-slate-800 bg-slate-950/40 px-3 py-2 text-sm"
                 >
                   <div className="font-semibold text-slate-100">{bucket.label}</div>
-                  <div className="text-xs text-slate-500">{bucket.name}</div>
+                  <div className="break-all text-xs text-slate-500">{bucket.name}</div>
                 </div>
               ))}
             </div>

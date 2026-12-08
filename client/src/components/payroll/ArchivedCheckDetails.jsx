@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
+import '../employeeResponsive.css'
 import { createRoot } from 'react-dom/client'
 import { flushSync } from 'react-dom'
 import { Printer, X } from 'lucide-react'
@@ -123,9 +124,9 @@ export default function ArchivedCheckDetails({ check, onClose, client = supabase
     }
   }
 
-  return <div data-archived-check-dialog className="fixed inset-0 z-[1200] flex items-center justify-center bg-black/80 p-2 sm:p-4" onKeyDown={keyDown}>
+  return <div data-archived-check-dialog className="payroll-dialog-overlay fixed inset-0 z-[1200] flex items-center justify-center bg-black/80 p-2 sm:p-4" onKeyDown={keyDown}>
     <style>{'@media print{[data-archived-check-dialog]{display:none!important}}'}</style>
-    <section ref={dialog} role="dialog" aria-modal="true" aria-labelledby="archived-check-title" className="flex max-h-[96vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-slate-700 bg-[#07111f] text-white shadow-2xl">
+    <section ref={dialog} role="dialog" aria-modal="true" aria-labelledby="archived-check-title" className="payroll-dialog-frame flex max-h-[96vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-slate-700 bg-[#07111f] text-white shadow-2xl">
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-slate-800 px-4 py-4">
         <div><h2 id="archived-check-title" className="text-lg font-bold">Check #{view?.checkNumber || check?.check_number}</h2>
           <p className="mt-1 text-xs text-slate-300">{view ? `${view.kind === 'manual' ? 'Manual check' : 'Payroll check'} · ${view.voided ? 'Voided' : ({printing:'Needs confirmation',printed:'Saved',void:'Voided',draft:'Draft',reprint:'Reprint'})[view.row.status] || view.row.status}` : 'Loading check details...'}</p>
@@ -135,7 +136,7 @@ export default function ArchivedCheckDetails({ check, onClose, client = supabase
           <button type="button" aria-label="Close check" disabled={printing} onClick={onClose} className="rounded-lg border border-slate-600 px-3 py-2 text-sm disabled:opacity-50"><X size={18}/></button>
         </div>
       </header>
-      <div className="overflow-y-auto">
+      <div className="payroll-dialog-body overflow-y-auto">
         {error && <p role="alert" className="border-b border-red-600/40 bg-red-950/30 px-4 py-3 text-sm text-red-200">{error}</p>}
         {loading && <p role="status" className="p-6 text-sm text-slate-300">Loading saved details...</p>}
         {!loading && !view && <button type="button" onClick={() => setRevision(value => value + 1)} className="m-4 rounded border border-slate-500 px-4 py-2 text-sm">Reload check</button>}
@@ -156,7 +157,8 @@ export default function ArchivedCheckDetails({ check, onClose, client = supabase
             {view.restoration?.warnings?.map(warning => <p key={warning} className="mt-1 text-amber-200">{warning}</p>)}
             {view.detail.restorationError && <p className="mt-1 text-amber-200">{view.detail.restorationError}</p>}
           </div>}
-          <div className="overflow-x-auto bg-slate-800 p-2 sm:p-4"><div className="mx-auto w-fit"><ArchivedCheckPreview view={view}/></div></div>
+          <p className="employee-scroll-hint">Swipe the check preview sideways to see the full page.</p>
+          <div role="region" aria-label="Saved check preview" tabIndex={0} className="employee-scroll-region overflow-x-auto bg-slate-800 p-2 sm:p-4"><div className="mx-auto w-fit"><ArchivedCheckPreview view={view}/></div></div>
         </>}
       </div>
     </section>

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import '../employeeResponsive.css'
 import { Check, Eye, RefreshCw, Search, X } from 'lucide-react'
 import { supabase } from '../../lib/supabase'
 import { confirmArchivedCheckPrinted, loadPrintedChecks, recoverArchivedCheckPrint } from '../../utils/printedCheckArchive'
@@ -97,8 +98,8 @@ export default function PrintedChecksDialog({ onClose, onOpenCheck, onSaved, ref
     else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus() }
   }
 
-  return <div className="no-print fixed inset-0 z-[1100] flex items-center justify-center bg-black/75 p-2 sm:p-4" onKeyDown={keyDown}>
-    <section ref={dialog} role="dialog" aria-modal="true" aria-labelledby="printed-checks-title" className="flex max-h-[94vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-slate-700 bg-[#07111f] text-white shadow-2xl">
+  return <div className="payroll-dialog-overlay no-print fixed inset-0 z-[1100] flex items-center justify-center bg-black/75 p-2 sm:p-4" onKeyDown={keyDown}>
+    <section ref={dialog} role="dialog" aria-modal="true" aria-labelledby="printed-checks-title" className="payroll-dialog-frame flex max-h-[94vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-slate-700 bg-[#07111f] text-white shadow-2xl">
       <header className="flex shrink-0 items-start justify-between gap-3 border-b border-slate-800 p-4 sm:px-5">
         <div><h2 id="printed-checks-title" className="text-lg font-bold">Printed checks</h2><p className="mt-1 text-xs text-slate-300">Saved payroll and manual checks, plus checks awaiting print confirmation. Confirm a check that already printed to save it.</p></div>
         <button type="button" aria-label="Close printed checks" className="rounded-lg p-2 text-slate-300 hover:bg-slate-800 disabled:opacity-50" disabled={working} onClick={closeDialog}><X size={20}/></button>
@@ -115,20 +116,20 @@ export default function PrintedChecksDialog({ onClose, onOpenCheck, onSaved, ref
         {notice && <p role="status" className="mt-3 rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-sm text-emerald-200">{notice}</p>}
         {actionError && <p role="alert" className="mt-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-200">{actionError}</p>}
       </div>
-      <div className="min-h-0 overflow-auto" aria-busy={loading}>
+      <div className="payroll-dialog-body min-h-0 overflow-auto" aria-busy={loading}>
         {error ? <div role="alert" className="p-5 text-sm text-amber-200">Unable to load printed checks. {error}<button type="button" className={`${buttonClass} ml-3`} onClick={() => setRefresh(value => value + 1)}>Retry loading</button></div>
           : loading ? <p role="status" className="p-5 text-sm text-slate-300">Loading checks…</p>
             : !rows.length ? <p className="p-5 text-sm text-slate-300">{searchTerm || status !== 'all' ? 'No matching checks found.' : 'No printed checks yet.'}</p>
-              : <table aria-label="Printed checks list" className="w-full min-w-[850px] border-collapse text-left text-sm">
+              : <table aria-label="Printed checks list" className="printed-checks-list w-full min-w-[850px] border-collapse text-left text-sm">
                 <thead className="sticky top-0 bg-slate-900 text-xs text-slate-400"><tr>{['Date', 'Check number', 'Payee / company', 'Amount', 'Type', 'Status', 'Actions'].map(label => <th key={label} className="border-b border-slate-700 px-4 py-3 font-semibold">{label}</th>)}</tr></thead>
                 <tbody>{rows.map(row => <tr key={row.archive_id} data-archive-id={row.archive_id} className="border-b border-slate-800 align-top hover:bg-slate-800/30">
-                  <td className="whitespace-nowrap px-4 py-3 text-slate-300">{dateLabel(row.pay_date)}{row.period_start && <p className="mt-1 text-[10px] text-slate-500">{dateLabel(row.period_start)}–{dateLabel(row.period_end)}</p>}</td>
-                  <td className="px-4 py-3 font-semibold text-cyan-100">#{row.check_number}</td>
-                  <td className="max-w-[260px] px-4 py-3"><p className="break-words font-medium">{row.payee || '—'}</p><p className="mt-1 break-words text-xs text-slate-400">{row.company || '—'}</p></td>
-                  <td className="whitespace-nowrap px-4 py-3 font-semibold tabular-nums">{money.format(Number(row.amount))}</td>
-                  <td className="px-4 py-3 text-xs text-slate-300">{row.kind === 'manual' ? 'Manual' : 'Payroll'}</td>
-                  <td className="px-4 py-3"><span className={`inline-block rounded-md border px-2 py-1 text-xs ${statusClass[row.status]}`}>{statusLabels[row.status]}</span></td>
-                  <td className="px-4 py-3"><div className="flex flex-col items-stretch gap-2">
+                  <td data-label="Date" className="whitespace-nowrap px-4 py-3 text-slate-300">{dateLabel(row.pay_date)}{row.period_start && <p className="mt-1 text-[10px] text-slate-500">{dateLabel(row.period_start)}–{dateLabel(row.period_end)}</p>}</td>
+                  <td data-label="Check number" className="px-4 py-3 font-semibold text-cyan-100">#{row.check_number}</td>
+                  <td data-label="Payee / company" className="max-w-[260px] px-4 py-3"><p className="break-words font-medium">{row.payee || '—'}</p><p className="mt-1 break-words text-xs text-slate-400">{row.company || '—'}</p></td>
+                  <td data-label="Amount" className="whitespace-nowrap px-4 py-3 font-semibold tabular-nums">{money.format(Number(row.amount))}</td>
+                  <td data-label="Type" className="px-4 py-3 text-xs text-slate-300">{row.kind === 'manual' ? 'Manual' : 'Payroll'}</td>
+                  <td data-label="Status" className="px-4 py-3"><span className={`inline-block rounded-md border px-2 py-1 text-xs ${statusClass[row.status]}`}>{statusLabels[row.status]}</span></td>
+                  <td data-label="Actions" className="px-4 py-3"><div className="flex flex-col items-stretch gap-2">
                     <button type="button" aria-label={`Open check #${row.check_number}`} onClick={() => openCheck(row)} disabled={working || !onOpenCheck} className={`${buttonClass} inline-flex items-center justify-center gap-2`}><Eye size={14}/>{opening === row.archive_id ? 'Opening…' : 'Open'}</button>
                     {row.can_confirm && <button type="button" aria-label={`Printed — save check #${row.check_number}`} onClick={() => confirmPrinted(row)} disabled={working || readOnly} className="inline-flex items-center justify-center gap-2 rounded-lg bg-cyan-600 px-3 py-2 text-xs font-semibold text-white hover:bg-cyan-500 disabled:opacity-50"><Check size={14}/>{saving === row.archive_id ? 'Saving…' : 'Printed — save'}</button>}
                   </div></td>

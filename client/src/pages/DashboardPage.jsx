@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
+import '../components/employeeResponsive.css'
 import {usePayrollReserveReadOnly, getPayrollReserveReadOnly} from '../context/usePayrollReserveReadOnly'
 import { Link } from 'react-router-dom'
 import {
@@ -1918,7 +1919,7 @@ export default function DashboardPage() {
   }, [employees])
 
   return (
-    <div className="min-h-screen bg-[#020817] text-white">
+    <div className="employee-dashboard min-h-screen bg-[#020817] text-white">
       <div className="mx-auto max-w-[1900px] px-3 py-4 sm:px-4 lg:px-5">
         <div className={`${cardClass} mb-4 p-3`}>
           <div className="flex flex-col gap-3 xl:flex-row xl:flex-wrap xl:items-center xl:justify-between">

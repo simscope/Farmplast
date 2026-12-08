@@ -157,7 +157,7 @@ export default function WorkersList({
             placeholder="Search by number, name, presence..."
             value={search}
             onChange={(event) => setSearch(event.target.value)}
-            className="w-full min-w-[320px] rounded-lg border border-slate-700 bg-[#08101c] px-3 py-2 text-sm text-white outline-none focus:border-cyan-500"
+            className="employee-workers-search w-full min-w-0 sm:min-w-[320px] rounded-lg border border-slate-700 bg-[#08101c] px-3 py-2 text-sm text-white outline-none focus:border-cyan-500"
           />
           <button
             onClick={handlePrintSelectedChecks}
@@ -438,7 +438,7 @@ export default function WorkersList({
                   className="flex min-w-0 gap-3 rounded-xl text-left transition hover:text-cyan-300 focus:outline-none focus:ring-2 focus:ring-cyan-500/60"
                   title="Edit employee"
                 >
-                  <div className="h-12 w-12 overflow-hidden rounded-xl border border-slate-700 bg-[#07101d]">
+                  <div className="employee-worker-photo h-12 w-12 overflow-hidden rounded-xl border border-slate-700 bg-[#07101d]">
                     <EmployeePhoto employee={employee} getFullName={getFullName} />
                   </div>
 
@@ -447,7 +447,7 @@ export default function WorkersList({
                       <Hash size={13} />
                       {employee.employee_number ?? '--'}
                     </div>
-                    <div className="mt-1 flex items-center gap-2 text-sm font-semibold text-white">
+                    <div className="employee-worker-name mt-1 flex flex-wrap items-center gap-2 text-sm font-semibold text-white">
                       <User size={14} />
                       {getFullName(employee)}
                       {employee.exclude_from_payroll_report ? (
@@ -465,7 +465,7 @@ export default function WorkersList({
                 </button>
 
                 <span
-                  className={`inline-flex rounded-full px-2 py-1 text-[10px] font-bold uppercase ${getPresenceBadgeClass(employee)}`}
+                  className={`employee-presence-badge inline-flex rounded-full px-2 py-1 text-[10px] font-bold uppercase ${getPresenceBadgeClass(employee)}`}
                 >
                   {getPresenceLabel(employee)}
                 </span>

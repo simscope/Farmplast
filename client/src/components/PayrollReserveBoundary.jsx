@@ -17,7 +17,7 @@ export default function PayrollReserveBoundary({children}){
  if(!reserveBuild)return children
  if(location.pathname==='/'||location.pathname.startsWith('/monitoring'))return <Navigate to="/dashboard" replace/>
  return <>
-  <aside role="status" className="sticky top-0 z-50 border-b border-amber-500/40 bg-amber-950 px-4 py-2 text-center text-sm text-amber-100 print:hidden">
+  <aside role="status" className="farmplast-reserve-banner sticky z-40 border-b border-amber-500/40 bg-amber-950 px-4 py-2 text-center text-sm text-amber-100 print:hidden">
    {status?.mode==='active'?'Payroll on MSI':'Payroll reserve · Read only'}
    {status?.snapshotAt&&<> · Copy: {new Date(status.snapshotAt).toLocaleString()}</>}
    {status?.refreshing&&' · Updating reserve…'}
