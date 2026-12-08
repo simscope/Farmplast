@@ -172,6 +172,19 @@ try {
   await page.locator('.cl-zone-dialog[open]').waitFor()
   await widthCheck(page, 'PA zone controls dialog 390')
   await page.locator('.cl-zone-dialog .cl-zone-close').click()
+  // Lazy route CSS can arrive after the map styles in production. A later
+  // general container reset must not shrink the floor plan to phone width.
+  const lateReset = await page.addStyleTag({ content: '.pa-dashboard :where(div, section, article, header, main) { min-width: 0; }' })
+  await page.getByRole('button', { name: 'Show map', exact: true }).click()
+  await page.locator('.cl-map-scroll').waitFor({ state: 'visible' })
+  const mapGeometry = await page.locator('.cl-map-scroll').evaluate(el => ({
+    width: el.clientWidth, scroll: el.scrollWidth,
+    minimum: Number.parseFloat(getComputedStyle(el.querySelector('.cl-map-surface')).minWidth),
+  }))
+  assert.ok(mapGeometry.minimum >= 560, 'Late route CSS must preserve the readable floor plan minimum width')
+  assert.ok(mapGeometry.scroll > mapGeometry.width, 'Floor plan must scroll inside its local region')
+  await widthCheck(page, 'PA floor plan after late container CSS 390')
+  await lateReset.evaluate(el => el.remove())
   await page.goto(origin + `/employees/${pa}/paystub?periodStart=2026-11-23&periodEnd=2026-11-29`)
   await page.getByText('Net pay', { exact: true }).first().waitFor()
   await page.emulateMedia({ media: 'print' })
