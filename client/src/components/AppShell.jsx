@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { Archive, ChevronRight, Database, Factory, Fingerprint, Menu, ReceiptText, Users, X } from 'lucide-react'
+import { Archive, ChevronRight, Database, Factory, Fingerprint, Menu, Users, X } from 'lucide-react'
 import { useAuth } from '../context/useAuth'
 import PwaInstall from './PwaInstall'
 import './appShell.css'
@@ -8,7 +8,6 @@ import './appShell.css'
 const reserveBuild = import.meta.env.VITE_PAYROLL_STANDBY === '1'
 const mainLinks = [
   { to: '/dashboard', label: 'Employees', short: 'Employees', icon: Users },
-  { to: '/dashboard#payroll', label: 'Payroll & checks', icon: ReceiptText },
   { to: '/monitoring/nj', label: 'Monitoring NJ', short: 'NJ', icon: Factory },
   { to: '/monitoring/pa', label: 'Monitoring PA', short: 'PA', icon: Factory },
 ]
@@ -18,15 +17,14 @@ const adminLinks = [
   { to: '/admin/backup', label: 'Database backup', icon: Database },
 ]
 
-function isSelected(to, pathname, hash) {
-  if (to.includes('#')) return pathname === '/dashboard' && hash === '#payroll'
-  if (to === '/dashboard') return (pathname === '/dashboard' && hash !== '#payroll')
+function isSelected(to, pathname) {
+  if (to === '/dashboard') return pathname === '/dashboard'
     || (pathname.startsWith('/employees/') && !['/employees/former', '/employees/zkt-review'].includes(pathname))
   return pathname === to || pathname.startsWith(to + '/')
 }
 
-function routeLabel(pathname, hash) {
-  if (pathname === '/dashboard') return hash === '#payroll' ? 'Payroll & checks' : 'Employees'
+function routeLabel(pathname) {
+  if (pathname === '/dashboard') return 'Employees'
   if (pathname === '/login') return 'Sign in'
   if (pathname === '/employees/former') return 'Former employees'
   if (pathname === '/employees/zkt-review') return 'ZKT attendance'
@@ -72,18 +70,17 @@ function ScrollToRoute() {
 
 export default function AppShell({ children }) {
   const { user, profile } = useAuth()
-  const { pathname, hash } = useLocation()
+  const { pathname } = useLocation()
   const menu = useRef(null)
   const available = mainLinks.filter(link => !reserveBuild || link.to.startsWith('/dashboard'))
   const administrative = profile?.role === 'admin' ? adminLinks : []
-  const bottomLinks = available.filter(link => !link.to.includes('#'))
-  const moreSelected = [...available.filter(link => link.to.includes('#')), ...administrative]
-    .some(link => isSelected(link.to, pathname, hash))
-  const label = routeLabel(pathname, hash)
+  const bottomLinks = available
+  const moreSelected = administrative.some(link => isSelected(link.to, pathname))
+  const label = routeLabel(pathname)
 
   function navLink(link, mobile = false) {
     const Icon = link.icon
-    const active = isSelected(link.to, pathname, hash)
+    const active = isSelected(link.to, pathname)
     return <Link key={link.to} to={link.to} className={'farmplast-nav-link' + (active ? ' is-active' : '')}
       aria-current={active ? 'page' : undefined} onClick={() => menu.current?.close()}>
       <Icon size={mobile ? 21 : 18} aria-hidden="true" /><span>{mobile ? link.short : link.label}</span>

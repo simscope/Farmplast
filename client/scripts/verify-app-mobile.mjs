@@ -96,10 +96,12 @@ const monitoringRoutes = ['/monitoring/nj', ...[1, 2, 3].map(i => `/monitoring/n
 const interactionsOnly = process.env.FARMPLAST_MOBILE_INTERACTIONS_ONLY === '1'
 const navOnly = process.env.FARMPLAST_MOBILE_NAV_ONLY === '1'
 
-async function noHomeNavigation(page) {
+async function noRemovedNavigation(page) {
   assert.equal(await page.locator('.farmplast-sidebar a[href="/"], .farmplast-bottom-nav a[href="/"], .farmplast-menu-dialog a[href="/"]').count(), 0, 'Navigation must not expose the removed Home page')
   assert.equal(await page.getByRole('link', { name: /^(Home|Back to Home|Farmplast home)$/i }).count(), 0)
   assert.equal(await page.locator('.farmplast-breadcrumb').filter({ hasText: /\bHome\b/ }).count(), 0)
+  assert.equal(await page.getByRole('link', { name: 'Payroll & checks', exact: true }).count(), 0, 'Payroll tools must not have a duplicate menu link')
+  assert.equal(await page.locator('.farmplast-sidebar a[href="/dashboard#payroll"], .farmplast-menu-dialog a[href="/dashboard#payroll"]').count(), 0)
 }
 
 async function installGuide(page, iphone) {
@@ -119,7 +121,7 @@ async function navigationAcceptance(browser, engine, width) {
     await page.goto(origin + '/')
     await page.waitForURL('**/dashboard')
     await page.getByRole('heading', { name: 'Employees', exact: true }).waitFor()
-    await noHomeNavigation(page)
+    await noRemovedNavigation(page)
     await widthCheck(page, `${engine} ${width} authenticated root opens Employees`)
     await page.goto(origin + '/monitoring/pa')
     await page.getByRole('heading', { name: 'PA PLANT', exact: true }).waitFor()
@@ -133,23 +135,35 @@ async function navigationAcceptance(browser, engine, width) {
     if (iphone) {
       await page.getByRole('button', { name: 'More', exact: true }).click()
       const menu = page.getByRole('dialog', { name: 'All Farmplast sections' })
-      await noHomeNavigation(page)
-      await menu.getByRole('link', { name: 'Payroll & checks', exact: true }).click()
+      await noRemovedNavigation(page)
+      await menu.getByRole('link', { name: 'Employees', exact: true }).click()
       assert.equal(await menu.isVisible(), false)
-    } else await page.locator('.farmplast-sidebar').getByRole('link', { name: 'Payroll & checks', exact: true }).click()
+      const bottom = page.getByRole('navigation', { name: 'Mobile navigation', exact: true })
+      assert.deepEqual(await bottom.getByRole('link').allTextContents(), ['Employees', 'NJ', 'PA'])
+    }
+    await page.goto(origin + '/dashboard#payroll')
     await page.waitForURL('**/dashboard#payroll')
     await page.locator('#payroll').waitFor()
-    await page.waitForFunction(() => document.querySelector('.farmplast-sidebar a[href="/dashboard#payroll"]')?.getAttribute('aria-current') === 'page')
-    assert.equal(await page.locator('.farmplast-sidebar a[href="/dashboard#payroll"]').getAttribute('aria-current'), 'page')
+    await page.waitForFunction(() => document.querySelector('.farmplast-sidebar .farmplast-nav-link[href="/dashboard"]')?.getAttribute('aria-current') === 'page')
+    assert.equal(await page.locator('.farmplast-sidebar .farmplast-nav-link[href="/dashboard"]').getAttribute('aria-current'), 'page')
+    assert.equal(await page.locator('.farmplast-breadcrumb strong').textContent(), 'Employees')
+    await page.waitForFunction(() => {
+      const anchor = document.getElementById('payroll')?.getBoundingClientRect()
+      return anchor && anchor.top >= 0 && anchor.top < innerHeight
+    })
+    await page.locator('#payroll').getByRole('heading', { name: 'Payroll report', exact: true }).waitFor()
+    for (const name of ['Blank check', 'Printed checks']) assert.ok(await page.getByRole('button', { name, exact: true }).isVisible())
     if (iphone) {
-      assert.ok((await page.getByRole('button', { name: 'More', exact: true }).getAttribute('class')).includes('is-active'), 'More must highlight the active payroll section on phones')
+      assert.equal(await page.getByRole('navigation', { name: 'Mobile navigation', exact: true }).getByRole('link', { name: 'Employees', exact: true }).getAttribute('aria-current'), 'page')
+      assert.ok(!(await page.getByRole('button', { name: 'More', exact: true }).getAttribute('class')).includes('is-active'), 'Payroll is part of Employees, not a separate More section')
       await page.getByRole('button', { name: 'More', exact: true }).click()
       const menu = page.getByRole('dialog', { name: 'All Farmplast sections' })
-      assert.equal(await menu.getByRole('link', { name: 'Payroll & checks', exact: true }).getAttribute('aria-current'), 'page')
+      assert.equal(await menu.getByRole('link', { name: 'Employees', exact: true }).getAttribute('aria-current'), 'page')
+      assert.equal(await menu.getByRole('link', { name: 'Payroll & checks', exact: true }).count(), 0)
       await page.getByRole('button', { name: 'Close navigation', exact: true }).click()
     }
-    await widthCheck(page, `${engine} ${width} Payroll reachable and highlighted`)
-    await noHomeNavigation(page)
+    await widthCheck(page, `${engine} ${width} legacy payroll anchor retains Employees selection and payroll/check tools`)
+    await noRemovedNavigation(page)
     await page.screenshot({ path: `${output}/nav-only-${engine}-${width}-employees.png`, fullPage: false })
   } finally { await authenticated.context.close() }
 
@@ -158,15 +172,16 @@ async function navigationAcceptance(browser, engine, width) {
     await anonymous.page.goto(origin + '/')
     await anonymous.page.waitForURL('**/login')
     await anonymous.page.getByPlaceholder('Enter your email').waitFor()
-    await noHomeNavigation(anonymous.page)
+    await noRemovedNavigation(anonymous.page)
     await widthCheck(anonymous.page, `${engine} ${width} anonymous root opens Login`)
     await installGuide(anonymous.page, iphone)
     results.states.push(`${engine} ${width} installation guide from Login`)
     for (const [route, title] of [['/monitoring/nj', 'Plant HMI Dashboard'], ['/monitoring/pa', 'PA PLANT']]) {
       await anonymous.page.goto(origin + route)
       await anonymous.page.getByRole('heading', { name: title, exact: true }).waitFor()
+      await anonymous.page.waitForLoadState('networkidle')
       assert.equal(new URL(anonymous.page.url()).pathname, route)
-      await noHomeNavigation(anonymous.page)
+      await noRemovedNavigation(anonymous.page)
       assert.equal(await anonymous.page.getByRole('link', { name: /Back to Home/i }).count(), 0)
       await widthCheck(anonymous.page, `${engine} ${width} anonymous direct ${route}`)
     }
@@ -214,7 +229,10 @@ try {
   await page.getByRole('button', { name: 'More', exact: true }).click()
   const allSections = page.getByRole('dialog', { name: 'All Farmplast sections' })
   await allSections.getByRole('link', { name: 'Former employees', exact: true }).waitFor()
-  await allSections.getByRole('link', { name: 'Payroll & checks', exact: true }).click()
+  assert.equal(await allSections.getByRole('link', { name: 'Payroll & checks', exact: true }).count(), 0)
+  await allSections.getByRole('link', { name: 'Employees', exact: true }).click()
+  assert.equal(await allSections.isVisible(), false)
+  await page.goto(origin + '/dashboard#payroll')
   await page.waitForURL('**/dashboard#payroll')
   await page.waitForFunction(() => {
     const position = document.getElementById('payroll')?.getBoundingClientRect()
