@@ -102,6 +102,28 @@ async function noRemovedNavigation(page) {
   assert.equal(await page.locator('.farmplast-breadcrumb').filter({ hasText: /\bHome\b/ }).count(), 0)
   assert.equal(await page.getByRole('link', { name: 'Payroll & checks', exact: true }).count(), 0, 'Payroll tools must not have a duplicate menu link')
   assert.equal(await page.locator('.farmplast-sidebar a[href="/dashboard#payroll"], .farmplast-menu-dialog a[href="/dashboard#payroll"]').count(), 0)
+  assert.equal(await page.locator('.farmplast-sidebar a[href="/employees/zkt-review"], .farmplast-menu-dialog a[href="/employees/zkt-review"]').count(), 0, 'ZKT attendance must not appear in navigation')
+}
+
+async function dashboardAdministration(page, iphone) {
+  // Wait for the actual admin profile before checking role-dependent controls.
+  await page.locator('.farmplast-sidebar a[href="/employees/former"]').waitFor({ state: 'attached' })
+  const header = page.locator('.employee-dashboard > div > div').first()
+  assert.equal(await header.locator('a[href="/employees/former"], a[href="/admin/backup"]').count(), 0, 'Dashboard header must not duplicate administration tabs')
+  for (const role of ['link', 'button']) assert.equal(await header.getByRole(role, { name: /^(Former employees|Database backup)$/i }).count(), 0)
+  for (const [label, route, heading] of [['Former employees', '/employees/former', 'Former Employees'], ['Database backup', '/admin/backup', 'Database Backup']]) {
+    let navigation
+    if (iphone) {
+      await page.getByRole('button', { name: 'More', exact: true }).click()
+      navigation = page.getByRole('dialog', { name: 'All Farmplast sections' })
+    } else navigation = page.locator('.farmplast-sidebar')
+    await noRemovedNavigation(page)
+    const link = navigation.getByRole('link', { name: label, exact: true })
+    assert.ok(await link.isVisible(), `${label} remains available as a separate administration tab`)
+    await link.click()
+    await page.waitForURL(origin + route)
+    await page.getByRole('heading', { name: heading, exact: true }).waitFor()
+  }
 }
 
 async function installGuide(page, iphone) {
@@ -122,6 +144,9 @@ async function navigationAcceptance(browser, engine, width) {
     await page.waitForURL('**/dashboard')
     await page.getByRole('heading', { name: 'Employees', exact: true }).waitFor()
     await noRemovedNavigation(page)
+    await dashboardAdministration(page, iphone)
+    await page.goto(origin + '/dashboard')
+    await page.getByRole('heading', { name: 'Employees', exact: true }).waitFor()
     await widthCheck(page, `${engine} ${width} authenticated root opens Employees`)
     await page.goto(origin + '/monitoring/pa')
     await page.getByRole('heading', { name: 'PA PLANT', exact: true }).waitFor()

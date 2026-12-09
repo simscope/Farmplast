@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { Archive, ChevronRight, Database, Factory, Fingerprint, Menu, Users, X } from 'lucide-react'
+import { Archive, ChevronRight, Database, Factory, Menu, Users, X } from 'lucide-react'
 import { useAuth } from '../context/useAuth'
 import PwaInstall from './PwaInstall'
 import './appShell.css'
@@ -13,7 +13,6 @@ const mainLinks = [
 ]
 const adminLinks = [
   { to: '/employees/former', label: 'Former employees', icon: Archive },
-  { to: '/employees/zkt-review', label: 'ZKT attendance', icon: Fingerprint },
   { to: '/admin/backup', label: 'Database backup', icon: Database },
 ]
 

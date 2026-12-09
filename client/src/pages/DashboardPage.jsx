@@ -1,10 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import '../components/employeeResponsive.css'
 import {usePayrollReserveReadOnly, getPayrollReserveReadOnly} from '../context/usePayrollReserveReadOnly'
-import { Link } from 'react-router-dom'
 import {
   LayoutDashboard,
-  Archive,
   LogOut,
   Plus,
   RefreshCw,
@@ -14,7 +12,6 @@ import {
   BadgeCheck,
   ShieldCheck,
   Zap,
-  FileText,
   Printer,
   X,
 } from 'lucide-react'
@@ -50,11 +47,6 @@ import {
   loadPayrollPaymentHistory,
 } from '../utils/payrollYtd'
 import { calculatePaystubDetails, paPayrollCheckFields } from '../utils/payrollTaxSnapshot'
-import {
-  createFarmplastBackup,
-  downloadJson,
-  getBackupFileName,
-} from '../utils/backupExport'
 import { createPayrollPrintWindow, renderPayrollPrintWindow } from '../utils/payrollPrintWindow'
 import { mapPayrollRowToCheckTotals } from '../utils/payrollPrint'
 import { hydrateSavedPayrollRows } from '../utils/savedPayrollChecks'
@@ -373,8 +365,6 @@ export default function DashboardPage() {
   const transfer = useEmployeePlantTransfer({ open: modalOpen, allowed: role === 'admin', form, setForm })
   const [reportLoading, setReportLoading] = useState(false)
   const [reportError, setReportError] = useState('')
-  const [backupLoading, setBackupLoading] = useState(false)
-  const [backupStatus, setBackupStatus] = useState('')
   const [selectedCheckIds, setSelectedCheckIds] = useState([])
   const {
     employeeSort,
@@ -1623,42 +1613,6 @@ export default function DashboardPage() {
     }
   }
 
-  async function handleDownloadBackup() {
-    try {
-      setBackupLoading(true)
-      setBackupStatus('Creating backup...')
-      setError('')
-
-      const backup = await createFarmplastBackup({
-        onProgress: (tableName, progress) => {
-          if (progress.status === 'running') {
-            setBackupStatus(`Backing up ${tableName}...`)
-          }
-
-          if (progress.status === 'done') {
-            setBackupStatus(`Backed up ${tableName}: ${progress.count || 0}`)
-          }
-        },
-      })
-
-      const fileName = getBackupFileName()
-      downloadJson(fileName, backup)
-
-      setBackupStatus(
-        backup.summary.warnings.length > 0
-          ? `Backup downloaded with warnings: ${fileName}`
-          : `Backup downloaded: ${fileName}`
-      )
-    } catch (err) {
-      console.error('handleDownloadBackup error:', err)
-      const message = err.message || 'Failed to create backup'
-      setBackupStatus(`Backup error: ${message}`)
-      setError(message)
-    } finally {
-      setBackupLoading(false)
-    }
-  }
-
   async function handleLogout() {
     await signOut()
   }
@@ -2033,26 +1987,6 @@ export default function DashboardPage() {
                 Add employee
               </button>
 
-              {role === 'admin' && (
-                <Link
-                  to="/employees/former"
-                  className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-slate-500/40 bg-slate-500/10 px-2.5 py-2 text-center text-sm font-medium leading-tight text-slate-200 transition hover:bg-slate-500/20"
-                >
-                  <Archive size={15} />
-                  <span>Former<br />Employees</span>
-                </Link>
-              )}
-
-              <button
-                type="button"
-                onClick={handleDownloadBackup}
-                disabled={backupLoading}
-                className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-sky-500/30 bg-sky-500/10 px-2.5 py-2 text-center text-sm font-medium leading-tight text-sky-300 transition hover:bg-sky-500/20 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                {backupLoading ? <Loader2 size={15} className="animate-spin" /> : <FileText size={15} />}
-                {backupLoading ? 'Backup...' : <span>Database<br />Backup</span>}
-              </button>
-
               <button
                 onClick={handleLogout}
                 className="inline-flex items-center gap-2 rounded-lg border border-red-500/40 bg-red-600/10 px-3 py-2 text-sm font-medium text-red-300 transition hover:bg-red-600/20"
@@ -2088,19 +2022,6 @@ export default function DashboardPage() {
             </div>
           ) : null}
 
-          {backupStatus ? (
-            <div
-              className={`mt-3 rounded-lg border px-3 py-2 text-xs ${
-                backupStatus.startsWith('Backup error:')
-                  ? 'border-red-500/30 bg-red-500/10 text-red-300'
-                  : backupStatus.includes('downloaded')
-                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                    : 'border-sky-500/20 bg-sky-500/10 text-sky-200'
-              }`}
-            >
-              {backupStatus}
-            </div>
-          ) : null}
         </div>
 
         <div className="mb-3 grid items-stretch gap-3 md:grid-cols-[minmax(0,3fr)_minmax(228px,1fr)]">
