@@ -143,7 +143,7 @@ export default function WorkersList({
 
   return (
     <div className={cardClass}>
-      <div className="flex flex-col gap-3 border-b border-slate-800 p-3 lg:flex-row lg:items-center lg:justify-between">
+      <div className="employee-workers-toolbar flex flex-col gap-2 border-b border-slate-800 px-3 py-2 lg:flex-row lg:items-center lg:justify-between">
         <div>
           <h2 className="text-base font-semibold text-white">Workers list</h2>
           <p className="mt-0.5 text-xs text-slate-400">
@@ -151,22 +151,23 @@ export default function WorkersList({
           </p>
         </div>
 
-        <div className="flex flex-col gap-2 sm:flex-row">
+        <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center">
           <input
             type="text"
+            aria-label="Search workers by number, name or presence"
             placeholder="Search by number, name, presence..."
             value={search}
             onChange={(event) => setSearch(event.target.value)}
-            className="employee-workers-search w-full min-w-0 sm:min-w-[320px] rounded-lg border border-slate-700 bg-[#08101c] px-3 py-2 text-sm text-white outline-none focus:border-cyan-500"
+            className="employee-workers-search h-9 w-full min-w-0 rounded-lg border border-slate-700 bg-[#08101c] px-3 py-1.5 text-sm text-white outline-none focus:border-cyan-500 sm:w-60"
           />
           <button
             onClick={handlePrintSelectedChecks}
             disabled={checksReadOnly || reportLoading || selectedCheckIds.length === 0}
-            className="inline-flex items-center justify-center gap-2 rounded-lg border border-blue-500/30 bg-blue-500/10 px-3 py-2 text-sm font-medium text-blue-300 transition hover:bg-blue-500/20 disabled:cursor-not-allowed disabled:opacity-60"
+            className="inline-flex h-9 shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-blue-500/30 bg-blue-500/10 px-3 py-1.5 text-xs font-medium text-blue-300 transition hover:bg-blue-500/20 disabled:cursor-not-allowed disabled:opacity-60"
             title={selectedCheckIds.length === 0 ? 'Select employees first' : `Print ${selectedCheckIds.length} selected checks`}
           >
-            {reportLoading ? <Loader2 size={16} className="animate-spin" /> : <Printer size={16} />}
-            Print selected checks{selectedCheckIds.length ? ` (${selectedCheckIds.length})` : ''}
+            {reportLoading ? <Loader2 size={16} className="shrink-0 animate-spin" /> : <Printer size={16} className="shrink-0" />}
+            <span className="whitespace-nowrap">Print selected checks{selectedCheckIds.length ? ` (${selectedCheckIds.length})` : ''}</span>
           </button>
         </div>
       </div>
