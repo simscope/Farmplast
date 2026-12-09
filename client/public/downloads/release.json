@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "version": "1.0.1",
+  "platform": "Windows",
+  "signature": "unsigned",
+  "files": [
+    {
+      "name": "Farmplast-Setup.exe",
+      "bytes": 91136,
+      "sha256": "30519a8c0a82c78601f1d4d7c1200993426622e95730c6efd96791f9b6a48dfd"
+    },
+    {
+      "name": "Farmplast.zip",
+      "bytes": 55285,
+      "sha256": "704633e8bf8095bd4272601998124857bf1ff9d6b343661ff0629239dcec68d4"
+    }
+  ]
+}

@@ -1,0 +1,18 @@
+FARMPLAST FOR WINDOWS
+
+1. Run Farmplast-Setup.exe.
+2. Click Install, then Open.
+3. Sign in with your own Farmplast account.
+
+The application appears as Farmplast MSI on your desktop and in the Start menu. It opens the full Farmplast site in a separate window using Microsoft Edge or Google Chrome. Internet access is required.
+
+Farmplast server: https://msi.tail4626fb.ts.net:10000/
+
+Employees, payroll and equipment use the shared Farmplast data. No passwords, browser profiles or sign-in sessions from the owner's computer are included. Installing the application does not create an account or grant access.
+
+Setup installs for the current Windows user without administrator privileges. Remove the application through Windows Installed apps or Start menu > Farmplast MSI > Uninstall Farmplast. The shared server database and browser sign-in data are kept.
+
+This installer is not digitally signed yet. Windows may show an unknown-publisher warning. Installation, launch and removal were verified on the owner's Windows 11 computer. This English release is version 1.0.1.
+
+iPHONE
+This EXE is for Windows. On iPhone, open the Farmplast server address in Safari, then choose Share > Add to Home Screen.
