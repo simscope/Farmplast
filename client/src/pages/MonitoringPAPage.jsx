@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import { ArrowLeft, ArrowUpRight, Snowflake, Cylinder, Zap, Thermometer } from 'lucide-react'
+import { ArrowUpRight, Snowflake, Cylinder, Zap, Thermometer } from 'lucide-react'
 import PlantSummary from '../components/monitoring/pa/PlantSummary'
 import AlarmSummary from '../components/monitoring/pa/AlarmSummary'
 import StatusBadge from '../components/monitoring/pa/StatusBadge'
@@ -17,7 +17,6 @@ export default function MonitoringPAPage() {
   return <main className="pa-dashboard pa-overview"><div className="pa-container">
     <header className="pa-header">
       <div><p className="pa-eyebrow">PENNSYLVANIA</p><h1>PA PLANT</h1><p className="pa-muted">Plant overview · Monitoring only</p></div>
-      <Link className="pa-home" to="/"><ArrowLeft size={16} aria-hidden="true" /> Back to Home</Link>
     </header>
     <PlantSummary plant={plant} />
     <AlarmSummary alarms={plant.alarms} />

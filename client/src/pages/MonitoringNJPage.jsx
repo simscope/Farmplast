@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { AlertTriangle, ArrowLeft } from 'lucide-react'
+import { AlertTriangle } from 'lucide-react'
 import { monitoring } from '../lib/monitoring'
 import BarrelIllustration from '../components/monitoring/BarrelIllustration'
 import useMonitoringPolling from '../hooks/useMonitoringPolling'
 import { OVERVIEW_COLUMNS } from '../utils/monitoringColumns'
-import { statCardStyle, pageButtonStyle } from '../utils/monitoringHelpers'
+import { statCardStyle } from '../utils/monitoringHelpers'
 import '../components/monitoring/monitoringResponsive.css'
 
 function useViewport() {
@@ -191,22 +191,6 @@ export default function MonitoringNJPage() {
           }}
         >
           <div style={{ minWidth: 0, flex: '1 1 320px' }}>
-            <button
-              onClick={() => {
-                window.location.href = '/'
-              }}
-              style={{
-                ...pageButtonStyle(true, isMobile),
-                marginBottom: 14,
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 8,
-              }}
-            >
-              <ArrowLeft size={16} />
-              Back to locations
-            </button>
-
             <div
               style={{
                 color: '#67e8f9',

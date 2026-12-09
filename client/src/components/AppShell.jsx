@@ -1,13 +1,12 @@
 import { useEffect, useRef } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { Archive, ChevronRight, Database, Factory, Fingerprint, Home, Menu, ReceiptText, Users, X } from 'lucide-react'
+import { Archive, ChevronRight, Database, Factory, Fingerprint, Menu, ReceiptText, Users, X } from 'lucide-react'
 import { useAuth } from '../context/useAuth'
 import PwaInstall from './PwaInstall'
 import './appShell.css'
 
 const reserveBuild = import.meta.env.VITE_PAYROLL_STANDBY === '1'
 const mainLinks = [
-  { to: '/', label: 'Home', short: 'Home', icon: Home },
   { to: '/dashboard', label: 'Employees', short: 'Employees', icon: Users },
   { to: '/dashboard#payroll', label: 'Payroll & checks', icon: ReceiptText },
   { to: '/monitoring/nj', label: 'Monitoring NJ', short: 'NJ', icon: Factory },
@@ -21,7 +20,6 @@ const adminLinks = [
 
 function isSelected(to, pathname, hash) {
   if (to.includes('#')) return pathname === '/dashboard' && hash === '#payroll'
-  if (to === '/') return pathname === '/'
   if (to === '/dashboard') return (pathname === '/dashboard' && hash !== '#payroll')
     || (pathname.startsWith('/employees/') && !['/employees/former', '/employees/zkt-review'].includes(pathname))
   return pathname === to || pathname.startsWith(to + '/')
@@ -45,7 +43,7 @@ function routeLabel(pathname, hash) {
   if (pathname.startsWith('/monitoring/pa')) return 'Monitoring PA'
   if (pathname.startsWith('/monitoring/nj')) return 'Monitoring NJ'
   if (pathname === '/monitoring') return 'Monitoring'
-  return 'Home'
+  return 'Farmplast'
 }
 
 function ScrollToRoute() {
@@ -79,6 +77,8 @@ export default function AppShell({ children }) {
   const available = mainLinks.filter(link => !reserveBuild || link.to.startsWith('/dashboard'))
   const administrative = profile?.role === 'admin' ? adminLinks : []
   const bottomLinks = available.filter(link => !link.to.includes('#'))
+  const moreSelected = [...available.filter(link => link.to.includes('#')), ...administrative]
+    .some(link => isSelected(link.to, pathname, hash))
   const label = routeLabel(pathname, hash)
 
   function navLink(link, mobile = false) {
@@ -94,7 +94,7 @@ export default function AppShell({ children }) {
     <ScrollToRoute />
     <a className="farmplast-skip-link" href="#farmplast-route">Skip to content</a>
     <aside className="farmplast-sidebar" aria-label="Farmplast navigation">
-      <Link className="farmplast-brand" to={reserveBuild ? '/dashboard' : '/'}><Factory aria-hidden="true" size={26} />Farmplast</Link>
+      <Link className="farmplast-brand" to="/dashboard"><Factory aria-hidden="true" size={26} />Farmplast</Link>
       <div className="farmplast-nav-group">Workspace</div>
       <nav aria-label="Main navigation">{available.map(link => navLink(link))}</nav>
       {administrative.length > 0 && <><div className="farmplast-nav-group">Administration</div>
@@ -103,7 +103,7 @@ export default function AppShell({ children }) {
     </aside>
     <div className="farmplast-workspace">
       <header className="farmplast-topbar">
-        <Link className="farmplast-mobile-brand" to={reserveBuild ? '/dashboard' : '/'} aria-label="Farmplast home"><Factory size={22} aria-hidden="true" /><span>Farmplast</span></Link>
+        <Link className="farmplast-mobile-brand" to="/dashboard" aria-label="Farmplast dashboard"><Factory size={22} aria-hidden="true" /><span>Farmplast</span></Link>
         <div className="farmplast-breadcrumb"><span>Farmplast</span><ChevronRight size={15} aria-hidden="true" /><strong>{label}</strong></div>
         <div className="farmplast-topbar-actions"><PwaInstall /><Link to={user ? '/dashboard' : '/login'} className="farmplast-account-link">{user ? 'Account' : 'Sign in'}</Link></div>
       </header>
@@ -111,7 +111,7 @@ export default function AppShell({ children }) {
     </div>
     <nav className="farmplast-bottom-nav" aria-label="Mobile navigation" style={{ '--farmplast-nav-count': bottomLinks.length + 1 }}>
       {bottomLinks.map(link => navLink(link, true))}
-      <button type="button" className={'farmplast-nav-link' + (administrative.some(link => isSelected(link.to, pathname, hash)) ? ' is-active' : '')}
+      <button type="button" className={'farmplast-nav-link' + (moreSelected ? ' is-active' : '')}
         aria-haspopup="dialog" onClick={() => menu.current?.showModal()}><Menu size={21} aria-hidden="true" /><span>More</span></button>
     </nav>
     <dialog ref={menu} className="farmplast-menu-dialog" aria-label="All Farmplast sections"

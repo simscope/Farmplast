@@ -91,13 +91,104 @@ async function widthCheck(page, label) {
   return geometry
 }
 
-const core = [['/', 'Farmplast Monitoring System'], ['/dashboard', 'Employees'], [`/employees/${nj}`, 'Synthetic New Jersey'], [`/employees/${pa}`, 'Synthetic Pennsylvania'], [`/employees/${pa}/paystub?periodStart=2026-11-23&periodEnd=2026-11-29`, null], ['/employees/former', 'Former Employees'], [`/employees/${former}`, 'Synthetic Former'], ['/employees/zkt-review', 'ZKT Attendance Review'], ['/admin/backup', 'Database Backup']]
+const core = [['/', 'Employees'], ['/dashboard', 'Employees'], [`/employees/${nj}`, 'Synthetic New Jersey'], [`/employees/${pa}`, 'Synthetic Pennsylvania'], [`/employees/${pa}/paystub?periodStart=2026-11-23&periodEnd=2026-11-29`, null], ['/employees/former', 'Former Employees'], [`/employees/${former}`, 'Synthetic Former'], ['/employees/zkt-review', 'ZKT Attendance Review'], ['/admin/backup', 'Database Backup']]
 const monitoringRoutes = ['/monitoring/nj', ...[1, 2, 3].map(i => `/monitoring/nj/chiller-${i}`), ...[1, 2].map(i => `/monitoring/nj/barrel-${i}`), '/monitoring/pa', ...['chillers', 'barrels', 'machines', 'climate', 'climate/programming'].map(section => '/monitoring/pa/' + section)]
 const interactionsOnly = process.env.FARMPLAST_MOBILE_INTERACTIONS_ONLY === '1'
+const navOnly = process.env.FARMPLAST_MOBILE_NAV_ONLY === '1'
+
+async function noHomeNavigation(page) {
+  assert.equal(await page.locator('.farmplast-sidebar a[href="/"], .farmplast-bottom-nav a[href="/"], .farmplast-menu-dialog a[href="/"]').count(), 0, 'Navigation must not expose the removed Home page')
+  assert.equal(await page.getByRole('link', { name: /^(Home|Back to Home|Farmplast home)$/i }).count(), 0)
+  assert.equal(await page.locator('.farmplast-breadcrumb').filter({ hasText: /\bHome\b/ }).count(), 0)
+}
+
+async function installGuide(page, iphone) {
+  await page.getByRole('button', { name: 'Install Farmplast app', exact: true }).click()
+  const guide = page.getByRole('dialog', { name: 'Install Farmplast', exact: true })
+  await guide.waitFor()
+  if (iphone) await guide.getByText('Add to Home Screen', { exact: true }).waitFor()
+  await guide.getByRole('button', { name: 'Got it', exact: true }).click()
+  assert.equal(await guide.isVisible(), false)
+}
+
+async function navigationAcceptance(browser, engine, width) {
+  const iphone = width === 390
+  const authenticated = await setup(browser, { width, iphone })
+  const page = authenticated.page
+  try {
+    await page.goto(origin + '/')
+    await page.waitForURL('**/dashboard')
+    await page.getByRole('heading', { name: 'Employees', exact: true }).waitFor()
+    await noHomeNavigation(page)
+    await widthCheck(page, `${engine} ${width} authenticated root opens Employees`)
+    await page.goto(origin + '/monitoring/pa')
+    await page.getByRole('heading', { name: 'PA PLANT', exact: true }).waitFor()
+    assert.equal(await page.getByRole('link', { name: /Back to Home/i }).count(), 0)
+    const brand = page.locator(iphone ? '.farmplast-mobile-brand' : '.farmplast-brand')
+    assert.equal(await brand.getAttribute('href'), '/dashboard')
+    await brand.click()
+    await page.waitForURL('**/dashboard')
+    await page.getByRole('heading', { name: 'Employees', exact: true }).waitFor()
+    results.states.push(`${engine} ${width} brand opens Employees`)
+    if (iphone) {
+      await page.getByRole('button', { name: 'More', exact: true }).click()
+      const menu = page.getByRole('dialog', { name: 'All Farmplast sections' })
+      await noHomeNavigation(page)
+      await menu.getByRole('link', { name: 'Payroll & checks', exact: true }).click()
+      assert.equal(await menu.isVisible(), false)
+    } else await page.locator('.farmplast-sidebar').getByRole('link', { name: 'Payroll & checks', exact: true }).click()
+    await page.waitForURL('**/dashboard#payroll')
+    await page.locator('#payroll').waitFor()
+    await page.waitForFunction(() => document.querySelector('.farmplast-sidebar a[href="/dashboard#payroll"]')?.getAttribute('aria-current') === 'page')
+    assert.equal(await page.locator('.farmplast-sidebar a[href="/dashboard#payroll"]').getAttribute('aria-current'), 'page')
+    if (iphone) {
+      assert.ok((await page.getByRole('button', { name: 'More', exact: true }).getAttribute('class')).includes('is-active'), 'More must highlight the active payroll section on phones')
+      await page.getByRole('button', { name: 'More', exact: true }).click()
+      const menu = page.getByRole('dialog', { name: 'All Farmplast sections' })
+      assert.equal(await menu.getByRole('link', { name: 'Payroll & checks', exact: true }).getAttribute('aria-current'), 'page')
+      await page.getByRole('button', { name: 'Close navigation', exact: true }).click()
+    }
+    await widthCheck(page, `${engine} ${width} Payroll reachable and highlighted`)
+    await noHomeNavigation(page)
+    await page.screenshot({ path: `${output}/nav-only-${engine}-${width}-employees.png`, fullPage: false })
+  } finally { await authenticated.context.close() }
+
+  const anonymous = await setup(browser, { role: 'anonymous', width, iphone })
+  try {
+    await anonymous.page.goto(origin + '/')
+    await anonymous.page.waitForURL('**/login')
+    await anonymous.page.getByPlaceholder('Enter your email').waitFor()
+    await noHomeNavigation(anonymous.page)
+    await widthCheck(anonymous.page, `${engine} ${width} anonymous root opens Login`)
+    await installGuide(anonymous.page, iphone)
+    results.states.push(`${engine} ${width} installation guide from Login`)
+    for (const [route, title] of [['/monitoring/nj', 'Plant HMI Dashboard'], ['/monitoring/pa', 'PA PLANT']]) {
+      await anonymous.page.goto(origin + route)
+      await anonymous.page.getByRole('heading', { name: title, exact: true }).waitFor()
+      assert.equal(new URL(anonymous.page.url()).pathname, route)
+      await noHomeNavigation(anonymous.page)
+      assert.equal(await anonymous.page.getByRole('link', { name: /Back to Home/i }).count(), 0)
+      await widthCheck(anonymous.page, `${engine} ${width} anonymous direct ${route}`)
+    }
+    await installGuide(anonymous.page, iphone)
+    results.states.push(`${engine} ${width} installation guide from Monitoring`)
+    await anonymous.page.screenshot({ path: `${output}/nav-only-${engine}-${width}-monitoring-pa.png`, fullPage: false })
+  } finally { await anonymous.context.close() }
+}
+
 let chromiumBrowser, webkitBrowser
 try {
   await server.listen()
   chromiumBrowser = await chromium.launch({ headless: true, channel: 'msedge' })
+  if (navOnly) {
+    results.mode = 'navigation-only'
+    webkitBrowser = await webkit.launch({ headless: true })
+    for (const [engine, browser] of [['edge', chromiumBrowser], ['webkit', webkitBrowser]]) {
+      for (const width of [1440, 390]) await navigationAcceptance(browser, engine, width)
+      console.log(`${engine} navigation-only acceptance passed at 1440px and 390px`)
+    }
+    assert.deepEqual(results.mockedMutations.filter(({ resource }) => ['reserve_check_number', 'cancel_check_print', 'create_payroll_check', 'mark_payroll_check_printed'].includes(resource)), [], 'Navigation must not reserve or issue financial records')
+  } else {
   const { context, page } = await setup(chromiumBrowser)
   for (const width of interactionsOnly ? [] : [320, 375, 390, 430, 768, 1440]) {
     await page.setViewportSize({ width, height: 900 })
@@ -237,7 +328,8 @@ try {
   await anonymous.context.close()
   const installed = await setup(chromiumBrowser, { role: 'anonymous', standalone: true })
   await installed.page.goto(origin)
-  await installed.page.getByRole('heading', { name: 'Farmplast Monitoring System' }).waitFor()
+  await installed.page.waitForURL('**/login')
+  await installed.page.getByPlaceholder('Enter your email').waitFor()
   assert.equal(await installed.page.getByRole('button', { name: 'Install Farmplast app', exact: true }).count(), 0)
   await installed.context.close()
 
@@ -253,6 +345,7 @@ try {
   await iphone.page.getByRole('dialog', { name: 'Install Farmplast', exact: true }).getByText('Add to Home Screen', { exact: true }).waitFor()
   await iphone.page.screenshot({ path: `${output}/webkit-iphone-install.png`, fullPage: true })
   await iphone.context.close()
+  }
   await fs.writeFile(`${output}/results.json`, JSON.stringify(results, null, 2))
   assert.deepEqual(results.unexpected, [], 'No production or other remote request may escape interception')
   assert.deepEqual(results.errors, [], 'Actual app must have no runtime errors')

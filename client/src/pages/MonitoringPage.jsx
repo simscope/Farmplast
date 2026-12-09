@@ -13,23 +13,6 @@ function MonitoringPAPageStub() {
       }}
     >
       <div style={{ maxWidth: 1200, margin: '0 auto' }}>
-        <button
-          onClick={() => {
-            window.location.href = '/'
-          }}
-          style={{
-            padding: '10px 16px',
-            borderRadius: 12,
-            border: '1px solid rgba(148, 163, 184, 0.18)',
-            background: 'rgba(15, 23, 42, 0.72)',
-            color: '#e2e8f0',
-            cursor: 'pointer',
-            marginBottom: 16,
-          }}
-        >
-          ← Back to locations
-        </button>
-
         <div style={{ color: '#67e8f9', fontSize: 13, fontWeight: 900, letterSpacing: 1.2 }}>
           FARMPLAST / PENNSYLVANIA
         </div>

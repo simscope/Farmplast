@@ -6,7 +6,6 @@ import ProtectedRoute from './components/ProtectedRoute'
 import PayrollReserveBoundary from './components/PayrollReserveBoundary'
 import AppShell from './components/AppShell'
 
-const HomePage = lazy(() => import('./pages/HomePage'))
 const LoginPage = lazy(() => import('./pages/LoginPage'))
 const DashboardPage = lazy(() => import('./pages/DashboardPage'))
 const MonitoringPage = lazy(() => import('./pages/MonitoringPage'))
@@ -39,7 +38,7 @@ export default function App() {
       <PayrollReserveBoundary>
       <Suspense fallback={<PageFallback />}>
         <Routes>
-          <Route path="/" element={<HomePage />} />
+          <Route path="/" element={<Navigate to="/dashboard" replace />} />
           <Route path="/login" element={<LoginPage />} />
 
           <Route path="/monitoring" element={<MonitoringPage />} />
