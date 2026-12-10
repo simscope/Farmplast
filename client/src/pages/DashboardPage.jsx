@@ -10,7 +10,6 @@ import {
   DownloadCloud,
   Loader2,
   BadgeCheck,
-  ShieldCheck,
   Zap,
   Printer,
   X,
@@ -30,7 +29,6 @@ import { deliverEmployeeIntegrations } from '../utils/deliverEmployeeIntegration
 import EmployeeModal from '../components/EmployeeModal'
 import EmployeeTerminationDialog from '../components/EmployeeTerminationDialog'
 import PayrollReport from '../components/PayrollReport'
-import SacsLink from '../components/SacsLink'
 import { runEmployeeSyncTargets } from '../utils/employeeSyncTargets'
 import WorkersList from '../components/workers/WorkersList'
 import { useEmployeeList } from '../hooks/useEmployeeList'
@@ -2024,18 +2022,8 @@ export default function DashboardPage() {
 
         </div>
 
-        <div className="mb-3 grid items-stretch gap-3 md:grid-cols-[minmax(0,3fr)_minmax(228px,1fr)]">
+        <div className="mb-3">
           <PayrollReport employees={employees} onCheckSaved={loadEmployees} />
-          <section className={`${cardClass} flex min-w-0 flex-wrap items-center justify-between gap-3 p-3`} aria-labelledby="safety-title">
-            <div className="flex items-center gap-2">
-              <ShieldCheck size={22} className="shrink-0 text-emerald-300" aria-hidden="true" />
-              <div>
-                <h2 id="safety-title" className="text-base font-bold text-white">Safety</h2>
-                <p className="text-xs text-slate-400">SACS</p>
-              </div>
-            </div>
-            <SacsLink className="inline-flex w-fit shrink-0 items-center rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-3 py-2 text-sm font-semibold text-cyan-300 transition hover:bg-cyan-500/20 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cyan-400" />
-          </section>
         </div>
 
         {employeeCreationNotice && <p role="status" className="mb-3 rounded-lg border border-cyan-500/30 bg-cyan-500/10 p-3 text-sm text-cyan-200">{employeeCreationNotice}</p>}

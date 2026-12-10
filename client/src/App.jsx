@@ -8,6 +8,7 @@ import AppShell from './components/AppShell'
 
 const LoginPage = lazy(() => import('./pages/LoginPage'))
 const DashboardPage = lazy(() => import('./pages/DashboardPage'))
+const SafetyPage = lazy(() => import('./pages/SafetyPage'))
 const MonitoringPage = lazy(() => import('./pages/MonitoringPage'))
 const MonitoringNJPage = lazy(() => import('./pages/MonitoringNJPage'))
 const MonitoringPAPage = lazy(() => import('./pages/MonitoringPAPage'))
@@ -74,6 +75,11 @@ export default function App() {
                 <DashboardPage />
               </ProtectedRoute>
             }
+          />
+
+          <Route
+            path="/safety"
+            element={<ProtectedRoute roles={['admin']}><SafetyPage /></ProtectedRoute>}
           />
 
           <Route

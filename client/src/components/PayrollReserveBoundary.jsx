@@ -15,7 +15,7 @@ export default function PayrollReserveBoundary({children}){
   return()=>{stopped=true;controller.abort();clearInterval(timer);updatePayrollReserveStatus(null)}
  },[])
  if(!reserveBuild)return children
- if(location.pathname==='/'||location.pathname.startsWith('/monitoring'))return <Navigate to="/dashboard" replace/>
+ if(location.pathname==='/'||location.pathname==='/safety'||location.pathname.startsWith('/monitoring'))return <Navigate to="/dashboard" replace/>
  return <>
   <aside role="status" className="farmplast-reserve-banner sticky z-40 border-b border-amber-500/40 bg-amber-950 px-4 py-2 text-center text-sm text-amber-100 print:hidden">
    {status?.mode==='active'?'Payroll on MSI':'Payroll reserve · Read only'}

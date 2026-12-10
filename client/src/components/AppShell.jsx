@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { Archive, ChevronRight, Database, Factory, Menu, Users, X } from 'lucide-react'
+import { Archive, ChevronRight, Database, Factory, Menu, ShieldCheck, Users, X } from 'lucide-react'
 import { useAuth } from '../context/useAuth'
 import PwaInstall from './PwaInstall'
 import './appShell.css'
@@ -8,6 +8,7 @@ import './appShell.css'
 const reserveBuild = import.meta.env.VITE_PAYROLL_STANDBY === '1'
 const mainLinks = [
   { to: '/dashboard', label: 'Employees', short: 'Employees', icon: Users },
+  { to: '/safety', label: 'Safety', short: 'Safety', icon: ShieldCheck, adminOnly: true },
   { to: '/monitoring/nj', label: 'Monitoring NJ', short: 'NJ', icon: Factory },
   { to: '/monitoring/pa', label: 'Monitoring PA', short: 'PA', icon: Factory },
 ]
@@ -24,6 +25,7 @@ function isSelected(to, pathname) {
 
 function routeLabel(pathname) {
   if (pathname === '/dashboard') return 'Employees'
+  if (pathname === '/safety') return 'Safety'
   if (pathname === '/login') return 'Sign in'
   if (pathname === '/employees/former') return 'Former employees'
   if (pathname === '/employees/zkt-review') return 'ZKT attendance'
@@ -71,7 +73,8 @@ export default function AppShell({ children }) {
   const { user, profile } = useAuth()
   const { pathname } = useLocation()
   const menu = useRef(null)
-  const available = mainLinks.filter(link => !reserveBuild || link.to.startsWith('/dashboard'))
+  const available = mainLinks.filter(link => (!reserveBuild || link.to.startsWith('/dashboard'))
+    && (!link.adminOnly || (user && profile?.role === 'admin')))
   const administrative = profile?.role === 'admin' ? adminLinks : []
   const bottomLinks = available
   const moreSelected = administrative.some(link => isSelected(link.to, pathname))

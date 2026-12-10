@@ -164,7 +164,7 @@ async function navigationAcceptance(browser, engine, width) {
       await menu.getByRole('link', { name: 'Employees', exact: true }).click()
       assert.equal(await menu.isVisible(), false)
       const bottom = page.getByRole('navigation', { name: 'Mobile navigation', exact: true })
-      assert.deepEqual(await bottom.getByRole('link').allTextContents(), ['Employees', 'NJ', 'PA'])
+      assert.deepEqual(await bottom.getByRole('link').allTextContents(), ['Employees', 'Safety', 'NJ', 'PA'])
     }
     await page.goto(origin + '/dashboard#payroll')
     await page.waitForURL('**/dashboard#payroll')
