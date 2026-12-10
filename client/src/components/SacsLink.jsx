@@ -6,7 +6,7 @@ export default function SacsLink({ className }) {
   const [blocked,setBlocked]=useState(false);
   const adminUrl=import.meta.env.VITE_SACS_ADMIN_URL;
   if (!adminUrl) return <span className="text-sm text-slate-400">SACS link unavailable</span>;
-  const loginUrl=new URL('/login',adminUrl).href;
+  const loginUrl=new URL('login',adminUrl.endsWith('/') ? adminUrl : `${adminUrl}/`).href;
   async function open(event) {
     event.preventDefault();
     if (opening) return;

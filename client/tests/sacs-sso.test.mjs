@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import {createSacsSso} from '../server/sacsSso.mjs';
 import {readFile} from 'node:fs/promises';
 import {PGlite} from '@electric-sql/pglite';
+import {createServer} from 'vite';
+import {createElement} from 'react';
+import {renderToStaticMarkup} from 'react-dom/server';
 const id='00000000-0000-0000-0000-000000000001', code='a'.repeat(64);
 function fixture({user={id},profile={id,role:'admin'},target=`https://sacs.test/auth/farmplast?code=${code}`}={}) {
  let calls=0;
@@ -26,6 +29,25 @@ test('browser cannot select a company, user, role, email or source identity',asy
 });
 test('rejects unsafe destinations and upstream failures without leaking secrets',async()=>{
  for(const target of ['https://evil.test/auth/farmplast?code='+code,'https://sacs.test/login?code='+code,'https://sacs.test/auth/farmplast?code='+code+'&token=x','https://sacs.test/auth/farmplast?code=x'])assert.equal((await fixture({target}).run(req)).status,502);
+});
+
+test('SACS normal sign-in link keeps its configured hosting subpath',async()=>{
+ for(const [base,expected] of [
+  ['https://sacs.test/','https://sacs.test/login'],
+  ['https://msi.test:10000/sacs/','https://msi.test:10000/sacs/login'],
+  ['https://msi.test:10000/sacs','https://msi.test:10000/sacs/login'],
+ ]){
+  const server=await createServer({server:{middlewareMode:true,watch:null,hmr:false},appType:'custom',optimizeDeps:{noDiscovery:true,include:[]},define:{
+   'import.meta.env.VITE_SACS_ADMIN_URL':JSON.stringify(base),
+   'import.meta.env.VITE_SUPABASE_URL':JSON.stringify('https://fixture.supabase.co'),
+   'import.meta.env.VITE_SUPABASE_ANON_KEY':JSON.stringify('fixture-public-key'),
+  }});
+  try{
+   const {default:Link}=await server.ssrLoadModule('/src/components/SacsLink.jsx');
+   const html=renderToStaticMarkup(createElement(Link));
+   assert.ok(html.includes(`href="${expected}"`),base);
+  }finally{await server.close()}
+ }
 });
 test('role RPC sees the caller under RLS, accepts no target and denies non-admins',async()=>{
  const db=new PGlite();try{
