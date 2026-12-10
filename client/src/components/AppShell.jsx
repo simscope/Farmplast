@@ -8,9 +8,9 @@ import './appShell.css'
 const reserveBuild = import.meta.env.VITE_PAYROLL_STANDBY === '1'
 const mainLinks = [
   { to: '/dashboard', label: 'Employees', short: 'Employees', icon: Users },
-  { to: '/safety', label: 'Safety', short: 'Safety', icon: ShieldCheck, adminOnly: true },
   { to: '/monitoring/nj', label: 'Monitoring NJ', short: 'NJ', icon: Factory },
   { to: '/monitoring/pa', label: 'Monitoring PA', short: 'PA', icon: Factory },
+  { to: '/safety', label: 'Safety', short: 'Safety', icon: ShieldCheck, adminOnly: true },
 ]
 const adminLinks = [
   { to: '/employees/former', label: 'Former employees', icon: Archive },
