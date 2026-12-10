@@ -3,7 +3,6 @@ import '../components/employeeResponsive.css'
 import {usePayrollReserveReadOnly, getPayrollReserveReadOnly} from '../context/usePayrollReserveReadOnly'
 import {
   LayoutDashboard,
-  LogOut,
   Plus,
   RefreshCw,
   UploadCloud,
@@ -304,7 +303,7 @@ function buildTaxProfilePayload(form, employeeId, addressVersion) {
 
 export default function DashboardPage() {
   const reserveReadOnly = usePayrollReserveReadOnly()
-  const { signOut, role } = useAuth()
+  const { role } = useAuth()
   const { flags } = useEmployeeFeatureFlags()
 
   const emptyForm = {
@@ -1654,10 +1653,6 @@ export default function DashboardPage() {
     }
   }
 
-  async function handleLogout() {
-    await signOut()
-  }
-
   function getFullName(employee) {
     return [employee.first_name, employee.last_name].filter(Boolean).join(' ') || '—'
   }
@@ -1952,14 +1947,6 @@ export default function DashboardPage() {
               >
                 <Plus size={15} />
                 Add employee
-              </button>
-
-              <button
-                onClick={handleLogout}
-                className="inline-flex items-center gap-2 rounded-lg border border-red-500/40 bg-red-600/10 px-3 py-2 text-sm font-medium text-red-300 transition hover:bg-red-600/20"
-              >
-                <LogOut size={15} />
-                Logout
               </button>
             </div>
           </div>
