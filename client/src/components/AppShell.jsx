@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
-import { Link, useLocation } from 'react-router-dom'
-import { Archive, ChevronRight, Database, Factory, Menu, ShieldCheck, Users, X } from 'lucide-react'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { Archive, ChevronRight, Database, Factory, LogOut, Menu, ShieldCheck, Users, X } from 'lucide-react'
 import { useAuth } from '../context/useAuth'
 import PwaInstall from './PwaInstall'
 import './appShell.css'
@@ -70,8 +70,9 @@ function ScrollToRoute() {
 }
 
 export default function AppShell({ children }) {
-  const { user, profile } = useAuth()
+  const { user, profile, signOut } = useAuth()
   const { pathname } = useLocation()
+  const navigate = useNavigate()
   const menu = useRef(null)
   const available = mainLinks.filter(link => (!reserveBuild || link.to.startsWith('/dashboard'))
     && (!link.adminOnly || (user && profile?.role === 'admin')))
@@ -79,6 +80,18 @@ export default function AppShell({ children }) {
   const bottomLinks = available
   const moreSelected = administrative.some(link => isSelected(link.to, pathname))
   const label = routeLabel(pathname)
+
+  async function handleLogout() {
+    menu.current?.close()
+    await signOut()
+    navigate('/login', { replace: true })
+  }
+
+  function logoutButton() {
+    return user && <button type="button" className="farmplast-nav-link farmplast-logout-button" onClick={handleLogout}>
+      <LogOut size={18} aria-hidden="true" /><span>Logout</span>
+    </button>
+  }
 
   function navLink(link, mobile = false) {
     const Icon = link.icon
@@ -98,7 +111,10 @@ export default function AppShell({ children }) {
       <nav aria-label="Main navigation">{available.map(link => navLink(link))}</nav>
       {administrative.length > 0 && <><div className="farmplast-nav-group">Administration</div>
         <nav aria-label="Administration">{administrative.map(link => navLink(link))}</nav></>}
-      <div className="farmplast-sidebar-footer">New Jersey / Pennsylvania</div>
+      <div className="farmplast-sidebar-footer">
+        {logoutButton()}
+        <div className="farmplast-sidebar-location">New Jersey / Pennsylvania</div>
+      </div>
     </aside>
     <div className="farmplast-workspace">
       <header className="farmplast-topbar">
@@ -119,6 +135,7 @@ export default function AppShell({ children }) {
       <nav aria-label="All sections">{available.map(link => navLink(link))}{administrative.map(link => navLink(link))}
         <Link className="farmplast-nav-link" to={user ? '/dashboard' : '/login'} onClick={() => menu.current.close()}><Users size={18} aria-hidden="true" />{user ? 'Account' : 'Sign in'}</Link>
       </nav>
+      {user && <div className="farmplast-menu-footer">{logoutButton()}</div>}
     </dialog>
   </div>
 }
