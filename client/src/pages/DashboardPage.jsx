@@ -386,6 +386,49 @@ export default function DashboardPage() {
     return icon
   }
 
+  function renderPlantZktActions(location) {
+    return (
+      <div role="group" aria-label={`ZKT ${location}`} className="flex flex-wrap items-center gap-2 font-medium normal-case tracking-normal">
+        <button
+          type="button"
+          onClick={() => handleZkTest(location)}
+          disabled={zkLoading || sacsLoading}
+          className="inline-flex items-center gap-2 whitespace-nowrap rounded-lg border border-yellow-500/30 bg-yellow-500/10 px-3 py-2 text-sm text-yellow-300 transition hover:bg-yellow-500/20 disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          {renderZktActionIcon(`test-${location}`, <Zap size={15} />)}
+          Test {location}
+        </button>
+        <button
+          type="button"
+          onClick={() => handleZkSyncEmployees(location)}
+          disabled={zkLoading || sacsLoading}
+          className="inline-flex items-center gap-2 whitespace-nowrap rounded-lg border border-blue-500/30 bg-blue-500/10 px-3 py-2 text-sm text-blue-300 transition hover:bg-blue-500/20 disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          {renderZktActionIcon(`sync-${location}`, <UploadCloud size={15} />)}
+          Sync {location} → ZKT
+        </button>
+        <button
+          type="button"
+          onClick={() => handleZkVerifyEmployees(location)}
+          disabled={zkLoading || sacsLoading}
+          className="inline-flex items-center gap-2 whitespace-nowrap rounded-lg border border-purple-500/30 bg-purple-500/10 px-3 py-2 text-sm text-purple-300 transition hover:bg-purple-500/20 disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          {renderZktActionIcon(`verify-${location}`, <BadgeCheck size={15} />)}
+          Verify {location}
+        </button>
+        <button
+          type="button"
+          onClick={() => handleZkPullLogs(location)}
+          disabled={zkLoading || sacsLoading}
+          className="inline-flex items-center gap-2 whitespace-nowrap rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-300 transition hover:bg-emerald-500/20 disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          {renderZktActionIcon(`pull-${location}`, <DownloadCloud size={15} />)}
+          Pull {location}
+        </button>
+      </div>
+    )
+  }
+
   useEffect(() => {
     loadEmployees()
     if(import.meta.env.VITE_PAYROLL_STANDBY==='1'){
@@ -1903,80 +1946,6 @@ export default function DashboardPage() {
                 {refreshingPresence ? 'Refreshing…' : 'Refresh'}
               </button>
 
-              <div className="grid max-w-full grid-cols-2 gap-2 rounded-lg border border-slate-800 bg-slate-950/40 p-2 sm:grid-flow-col sm:grid-cols-none sm:grid-rows-2">
-              <button
-                onClick={() => handleZkTest('NJ')}
-                disabled={zkLoading || sacsLoading}
-                className="inline-flex items-center gap-2 rounded-lg border border-yellow-500/30 bg-yellow-500/10 px-3 py-2 text-sm font-medium text-yellow-300 transition hover:bg-yellow-500/20 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                {renderZktActionIcon('test-NJ', <Zap size={15} />)}
-                Test NJ
-              </button>
-
-              <button
-                onClick={() => handleZkTest('PA')}
-                disabled={zkLoading || sacsLoading}
-                className="inline-flex items-center gap-2 rounded-lg border border-yellow-500/30 bg-yellow-500/10 px-3 py-2 text-sm font-medium text-yellow-300 transition hover:bg-yellow-500/20 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                {renderZktActionIcon('test-PA', <Zap size={15} />)}
-                Test PA
-              </button>
-
-              <button
-                onClick={() => handleZkSyncEmployees('NJ')}
-                disabled={zkLoading || sacsLoading}
-                className="inline-flex items-center gap-2 rounded-lg border border-blue-500/30 bg-blue-500/10 px-3 py-2 text-sm font-medium text-blue-300 transition hover:bg-blue-500/20 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                {renderZktActionIcon('sync-NJ', <UploadCloud size={15} />)}
-                Sync NJ → ZKT
-              </button>
-
-              <button
-                onClick={() => handleZkSyncEmployees('PA')}
-                disabled={zkLoading || sacsLoading}
-                className="inline-flex items-center gap-2 rounded-lg border border-blue-500/30 bg-blue-500/10 px-3 py-2 text-sm font-medium text-blue-300 transition hover:bg-blue-500/20 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                {renderZktActionIcon('sync-PA', <UploadCloud size={15} />)}
-                Sync PA → ZKT
-              </button>
-
-              <button
-                onClick={() => handleZkVerifyEmployees('NJ')}
-                disabled={zkLoading || sacsLoading}
-                className="inline-flex items-center gap-2 rounded-lg border border-purple-500/30 bg-purple-500/10 px-3 py-2 text-sm font-medium text-purple-300 transition hover:bg-purple-500/20 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                {renderZktActionIcon('verify-NJ', <BadgeCheck size={15} />)}
-                Verify NJ
-              </button>
-
-              <button
-                onClick={() => handleZkVerifyEmployees('PA')}
-                disabled={zkLoading || sacsLoading}
-                className="inline-flex items-center gap-2 rounded-lg border border-purple-500/30 bg-purple-500/10 px-3 py-2 text-sm font-medium text-purple-300 transition hover:bg-purple-500/20 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                {renderZktActionIcon('verify-PA', <BadgeCheck size={15} />)}
-                Verify PA
-              </button>
-
-              <button
-                onClick={() => handleZkPullLogs('NJ')}
-                disabled={zkLoading || sacsLoading}
-                className="inline-flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm font-medium text-emerald-300 transition hover:bg-emerald-500/20 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                {renderZktActionIcon('pull-NJ', <DownloadCloud size={15} />)}
-                Pull NJ
-              </button>
-
-              <button
-                onClick={() => handleZkPullLogs('PA')}
-                disabled={zkLoading || sacsLoading}
-                className="inline-flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm font-medium text-emerald-300 transition hover:bg-emerald-500/20 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                {renderZktActionIcon('pull-PA', <DownloadCloud size={15} />)}
-                Pull PA
-              </button>
-              </div>
-
               <button
                 onClick={openAddModal}
                 className="inline-flex items-center gap-2 rounded-lg bg-cyan-600 px-3 py-2 text-sm font-medium text-white transition hover:bg-cyan-500"
@@ -2062,6 +2031,7 @@ export default function DashboardPage() {
           openEditModal={openEditModal}
           reportError={reportError}
           reportLoading={reportLoading}
+          renderPlantActions={renderPlantZktActions}
           checksReadOnly={reserveReadOnly}
           search={search}
           selectedCheckIds={selectedCheckIds}

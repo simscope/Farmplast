@@ -98,6 +98,7 @@ export default function WorkersList({
   openEditModal,
   reportError,
   reportLoading,
+  renderPlantActions,
   checksReadOnly = false,
   search,
   selectedCheckIds,
@@ -125,6 +126,7 @@ export default function WorkersList({
     openEditModal(employee)
   }
 
+  const hasPlantActions = typeof renderPlantActions === 'function'
   const employeeSections = useMemo(() => {
     return ['NJ', 'PA']
       .map((location) => {
@@ -138,8 +140,8 @@ export default function WorkersList({
           employees,
         }
       })
-      .filter((section) => section.employees.length > 0)
-  }, [filteredEmployees])
+      .filter((section) => hasPlantActions || section.employees.length > 0)
+  }, [filteredEmployees, hasPlantActions])
 
   return (
     <div className={cardClass}>
@@ -245,18 +247,21 @@ export default function WorkersList({
                 </button>
               </div>
 
-              {filteredEmployees.length === 0 ? (
+              {employeeSections.length === 0 ? (
                 <div className="bg-[#08101c] px-4 py-8 text-center text-sm text-slate-400">
                   No employees found
                 </div>
               ) : (
                 employeeSections.map((section) => (
                   <Fragment key={section.key}>
-                    <div className="border-t border-slate-700/80 bg-slate-900 px-3 py-2 text-xs font-extrabold uppercase tracking-wide text-cyan-200">
-                      {section.label}
-                      <span className="ml-2 font-semibold normal-case text-slate-400">
-                        {section.employees.length} worker{section.employees.length === 1 ? '' : 's'}
-                      </span>
+                    <div className="flex flex-wrap items-center gap-x-6 gap-y-2 border-t border-slate-700/80 bg-slate-900 px-3 py-2 text-xs font-extrabold uppercase tracking-wide text-cyan-200">
+                      <div className="min-w-56">
+                        {section.label}
+                        <span className="ml-2 font-semibold normal-case text-slate-400">
+                          {section.employees.length} worker{section.employees.length === 1 ? '' : 's'}
+                        </span>
+                      </div>
+                      {renderPlantActions?.(section.key)}
                     </div>
 
                     {section.employees.map((employee) => {
@@ -410,11 +415,14 @@ export default function WorkersList({
         <div className="space-y-3 lg:hidden">
           {employeeSections.map((section) => (
             <Fragment key={section.key}>
-              <div className="rounded-xl border border-slate-700/80 bg-slate-900 px-3 py-2 text-xs font-extrabold uppercase tracking-wide text-cyan-200">
-                {section.label}
-                <span className="ml-2 font-semibold normal-case text-slate-400">
-                  {section.employees.length} worker{section.employees.length === 1 ? '' : 's'}
-                </span>
+              <div className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-xl border border-slate-700/80 bg-slate-900 px-3 py-2 text-xs font-extrabold uppercase tracking-wide text-cyan-200">
+                <div className="min-w-56">
+                  {section.label}
+                  <span className="ml-2 font-semibold normal-case text-slate-400">
+                    {section.employees.length} worker{section.employees.length === 1 ? '' : 's'}
+                  </span>
+                </div>
+                {renderPlantActions?.(section.key)}
               </div>
 
               {section.employees.map((employee) => {
