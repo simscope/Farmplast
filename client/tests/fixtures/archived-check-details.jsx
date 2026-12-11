@@ -48,7 +48,11 @@ export default function Fixture() {
     const original=window.open.bind(window)
     window.open=(...args)=>{
       const popup=original(...args)
-      popup.print=()=>{activity.prints.push([...popup.document.querySelectorAll('.payroll-check-stock')].map(stock=>({text:stock.innerText,micr:stock.querySelector('.payroll-micr')?.textContent,number:stock.children[1].textContent.trim()})));notify()}
+      popup.print=()=>{
+        popup.dispatchEvent(new Event('beforeprint'))
+        activity.prints.push([...popup.document.querySelectorAll('.payroll-check-stock')].map(stock=>({text:stock.innerText,micr:stock.querySelector('.payroll-micr')?.textContent,number:stock.dataset.checkNumber,mode:stock.dataset.printMode})))
+        popup.dispatchEvent(new Event('afterprint'));notify()
+      }
       return popup
     }
     return()=>{window.open=original}

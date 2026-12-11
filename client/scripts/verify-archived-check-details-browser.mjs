@@ -26,12 +26,18 @@ async function open(scenario) {
 }
 async function reprint(expectedStocks) {
  const pending=page.waitForEvent('popup')
- await page.getByRole('button',{name:'Reprint check',exact:true}).click()
+ await page.getByRole('button',{name:'Print copy',exact:true}).click()
  const popup=await pending
  await page.waitForFunction(()=>JSON.parse(document.querySelector('[data-testid="archive-record"]').textContent).prints.length===1)
  const value=await record()
  assert.equal(value.prints[0].length,expectedStocks)
- value.prints[0].forEach(stock=>{assert.equal(stock.number,'12761');assert.ok(stock.micr.startsWith('C012761C '))})
+ value.prints[0].forEach(stock=>{assert.equal(stock.number,'12761');assert.equal(stock.mode,'copy');assert.equal(stock.micr,undefined);assert.match(stock.text,/COPY — NOT NEGOTIABLE/)})
+ assert.equal(await popup.locator('.payroll-micr').count(),0)
+ assert.equal(await popup.locator('.payroll-check-stock[data-print-mode="original"]').count(),0)
+ await popup.evaluate(()=>window.print())
+ await page.waitForFunction(()=>JSON.parse(document.querySelector('[data-testid="archive-record"]').textContent).prints.length===2)
+ const repeated=await record()
+ repeated.prints[1].forEach(stock=>{assert.equal(stock.mode,'copy');assert.equal(stock.micr,undefined);assert.match(stock.text,/COPY — NOT NEGOTIABLE/)})
  assert.ok(value.calls.every(call=>['get_printed_check_details','get_archived_check_reconstruction'].includes(call.name)||call.table==='manual_checks'),'Viewing/reprinting must never reserve, stage or save')
  await popup.close()
  return value
@@ -44,17 +50,19 @@ try {
  assert.doesNotMatch(await stocks().innerText(),/Current Renamed/)
  await reprint(1)
  await page.screenshot({path:`${output}/payroll-original.png`,fullPage:true})
- stories.push('Frozen payroll preserves original payee, amount, date, number, MICR and both stubs; fresh reprint uses only reads')
+ stories.push('Frozen payroll preserves saved payee, amount, date, number and both stubs; archive printing and keyboard repeats are non-negotiable copies without MICR and use only reads')
  await open('company');await reprint(1)
  assert.match(await stocks().innerText(),/Original Company/)
  stories.push('Frozen company check uses its original company payee and component summary')
  await open('manual');assert.equal(await stocks().count(),3)
  for(const stock of await stocks().all()) {assert.match(await stock.innerText(),/Original Vendor/);assert.match(await stock.innerText(),/123/);assert.match(await stock.innerText(),/45\/100/)}
  const manual=await reprint(3);assert.equal(manual.calls.filter(call=>call.table==='manual_checks').length,1)
- stories.push('Saved manual check renders and reprints three original copies after its independent fresh VOID read')
+ stories.push('Saved manual check prints three non-negotiable copies without MICR after its independent fresh VOID read')
  for(const scenario of ['legacy','legacy-modified','snapshot-pa','draft','pending','void','manual-void']) {
   await open(scenario)
-  assert.equal(await page.getByRole('button',{name:'Reprint check',exact:true}).count(),0)
+  assert.equal(await page.getByRole('button',{name:'Print copy',exact:true}).count(),0)
+  assert.equal(await page.locator('.payroll-micr').count(),0)
+  assert.equal(await page.locator('.payroll-check-stock[data-print-mode="original"]').count(),0)
   if(['legacy','legacy-modified','snapshot-pa'].includes(scenario)) {
    const restored=page.getByLabel('Restored check details',{exact:true});await restored.waitFor()
    const time=page.locator('[data-archive-section="time"]'),taxes=page.locator('[data-archive-section="taxes"]')
@@ -90,7 +98,7 @@ try {
  stories.push('Drafts, pending and VOID stay read-only and VOID covers the original check copies')
  await open('manual-void-race')
  const racePopup=page.waitForEvent('popup')
- await page.getByRole('button',{name:'Reprint check',exact:true}).click();await racePopup
+ await page.getByRole('button',{name:'Print copy',exact:true}).click();await racePopup
  await page.getByRole('alert').filter({hasText:'voided'}).waitFor()
  assert.equal((await record()).prints.length,0);assert.equal(await page.getByLabel('VOID check preview',{exact:true}).count(),3)
  stories.push('A manual check voided after detail opening is blocked by the final independent read before native printing')
