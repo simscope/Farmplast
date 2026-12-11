@@ -24,6 +24,18 @@ handles legacy test/bulk/verify/delete commands; it is not replaced by the commo
 worker. `ZKTAttendance` handles attendance, individual sync and the newly routed
 identity actions through `pending_attendance`.
 
+`Repair-NjUnattendedSleep.ps1` is a bounded helper for the hidden unattended-wake
+sleep timeout. Its default is read-only; `-Apply` sets only that setting to zero
+on AC and battery in the current scheme, and verifies both values. Normal
+sleep/hibernate timers and every other power value remain untouched. One
+protected `unattended-sleep-before.json` preserves the original scheme and values;
+repeated runs do not overwrite it. Startup repair invokes this reviewed helper;
+it can also be applied alone without changing services or scheduled tasks.
+[Microsoft documents](https://learn.microsoft.com/en-us/windows-hardware/customize/power-settings/sleep-settings-sleep-unattended-idle-timeout)
+that timer or Wake-on-LAN resume uses this timeout instead of normal sleep idle.
+Leaving its default two minutes could put a headless bridge back to sleep shortly
+after the 07:00 wake, even when normal idle sleep is disabled.
+
 ## Device actions and recovery
 
 The identity migration preserves RPC permissions and feature gates. It rechecks
@@ -48,6 +60,11 @@ uncertain SDK outcome stays fenced for inspection rather than being replayed or
 reported as successful. Never clear a claim, discard an unresolved journal or
 reset an old failed command to manufacture an acknowledgement. Retry creates a
 new queue delivery for the retained operation and preserves the old history.
+
+Mapping closure uses its historical shift: a day period ends at the following
+local midnight, and a night period at the following local noon. This preserves
+the overnight exit belonging to the final work day. The permanent ownership
+trigger still rejects a closure that would exclude any already owned event.
 
 ## Claimed integration validation
 
@@ -111,7 +128,7 @@ dependencies, then run from the repository root on Windows:
 
 ```powershell
 node --test client/zkt-bridge/test/*.test.cjs client/zkt-bridge/linux/test/*.test.cjs
-node --test operations/zkt/startup.test.mjs operations/zkt/tests/identity-queue.test.mjs
+node --test operations/zkt/*.test.mjs operations/zkt/tests/*.test.mjs
 ```
 
 SDK tests use mocked COM and synthetic TCP packets, never a production terminal.

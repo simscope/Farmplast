@@ -12,7 +12,7 @@ foreach($name in $services){
 }
 foreach($name in $tasks){$null=Get-ScheduledTask -TaskName $name}
 if(!$Apply){
- [Console]::WriteLine('{"plan":"automatic services, restart on failure, idempotent daily tasks, missed-start catchup, wake and battery-independent tasks","changesApplied":false}')
+ [Console]::WriteLine('{"plan":"automatic services, restart on failure, idempotent daily tasks, missed-start catchup, wake and battery-independent tasks, unattended-wake sleep disabled","changesApplied":false}')
  exit 0
 }
 New-Item -ItemType Directory -Path $root -Force|Out-Null
@@ -36,6 +36,10 @@ if(!(Test-Path -LiteralPath $backup)){
 $schedule=Join-Path $root 'Run-NjBridgeSchedule.ps1'
 if(!(Test-Path -LiteralPath $schedule -PathType Leaf)){throw 'Reviewed schedule helper must be staged before applying startup repair'}
 $powerShell='C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'
+$powerHelper=Join-Path $root 'Repair-NjUnattendedSleep.ps1'
+if(!(Test-Path -LiteralPath $powerHelper -PathType Leaf)){throw 'Reviewed unattended-sleep helper must be staged before applying startup repair'}
+& $powerShell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $powerHelper -Apply
+if($LASTEXITCODE -ne 0){throw 'Unattended-wake sleep policy did not verify'}
 foreach($name in $services){
  Set-Service -Name $name -StartupType Automatic
  & sc.exe failure $name reset= 86400 actions= restart/5000/restart/15000/restart/60000|Out-Null

@@ -233,7 +233,115 @@ await story('the validation migration also refuses replay or definition drift wi
  assert.equal((await query(`select md5(pg_get_functiondef('public.claim_employee_integration(uuid,text)'::regprocedure)) hash`)).rows[0].hash,before)
  assert.deepEqual((await query(tableAclSql)).rows,protectedAclBefore)
 })
+// Model the real permanent-ownership trigger. Its exact Cloud definition stays
+// unchanged; only finish's historical-shift cutoff is replaced by migration 3.
+await db.exec(`alter table public.zkt_identifier_history add shift_type text default 'day',add hourly_rate numeric default 0,add default_lunch_hours numeric default 1,add evidence text;
+ alter table public.employees add shift_type text default 'day',add hourly_rate numeric default 0,add default_lunch_hours numeric default 1,add zkt_sync_status text,add zkt_synced_at timestamptz;
+ create table public.zkt_identity_events(id bigint primary key,event_at timestamptz);
+ create table public.zkt_event_ownership(event_id bigint primary key,mapping_id bigint,employee_id uuid);`)
+const finishDefinitions=JSON.parse(await fs.readFile(new URL('./fixtures/finish-integration-before.json',import.meta.url),'utf8'))
+for(const item of finishDefinitions)await db.exec(item.definition)
+await db.exec(`revoke all on function public.finish_employee_integration(uuid,uuid,jsonb) from public,anon,authenticated;
+ grant execute on function public.finish_employee_integration(uuid,uuid,jsonb) to service_role;
+ create trigger fixture_protect_mapping before insert or update on public.zkt_identifier_history for each row execute function public.protect_zkt_mapping();`)
+for(const item of finishDefinitions)assert.equal((await query('select md5(pg_get_functiondef(oid)) hash from pg_proc where proname=$1',[item.proname])).rows[0].hash,item.definition_md5)
+const finishMigration=await fs.readFile(root+'/supabase/migrations/20261211182739_zkt_night_shift_integration_ack_cutoff.sql','utf8')
+const finish=async(job,proof=validProof(job))=>query('select public.finish_employee_integration($1,$2,$3::jsonb)',[job.id,job.claim_token,JSON.stringify(proof)])
+const validProof=job=>({ok:true,serialNumber:'FIXTURE-PA',userId:job.terminal_user_id,readBackVerified:true,enabled:false,state:'disabled'})
+async function ownEvents(times,shift='night'){
+ await query('update public.zkt_identifier_history set shift_type=$1',[shift])
+ const mapping=(await query('select id from public.zkt_identifier_history')).rows[0].id
+ for(let n=0;n<times.length;n++){
+  await query('insert into public.zkt_identity_events values($1,$2)',[n+1,times[n]])
+  await query('insert into public.zkt_event_ownership values($1,$2,$3)',[n+1,mapping,employee])
+ }
+}
+const rowState=async()=>({operations:(await query('select row_to_json(t) value from public.employee_integration_operations t order by id')).rows,
+ mappings:(await query('select row_to_json(t) value from public.zkt_identifier_history t order by id')).rows,
+ events:(await query('select row_to_json(t) value from public.zkt_identity_events t order by id')).rows,
+ ownership:(await query('select row_to_json(t) value from public.zkt_event_ownership t order by event_id')).rows,
+ employees:(await query('select row_to_json(t) value from public.employees t order by id')).rows,
+ reservations:(await query('select row_to_json(t) value from public.employee_number_reservations t order by period_id')).rows})
+await story('old finish reproduces the overnight owned-OUT rejection and rolls back its acknowledgement',async()=>{
+ await ownEvents(['2026-12-01 17:28:48 America/New_York','2026-12-02 01:09:49 America/New_York'])
+ const job=await claim('PA'),before=await rowState()
+ await rejects(()=>finish(job),/Mapping cannot exclude permanently owned events/)
+ assert.deepEqual(await rowState(),before)
+})
+const beforeFinishDDL=await rowState()
+const finishMetadataSql=`select proowner,proacl::text acl,proconfig,prosecdef from pg_proc where oid='public.finish_employee_integration(uuid,uuid,jsonb)'::regprocedure`
+const beforeFinishMetadata=(await query(finishMetadataSql)).rows
+await db.exec(finishMigration)
+await story('cutoff migration changes no employee, mapping, event, ownership, reservation or operation data',async()=>{
+ assert.deepEqual(await rowState(),beforeFinishDDL)
+ assert.deepEqual((await query(finishMetadataSql)).rows,beforeFinishMetadata)
+ assert.equal((await query(`select md5(pg_get_functiondef('public.protect_zkt_mapping()'::regprocedure)) hash`)).rows[0].hash,'cefb77aeb83cbba33108a877ac3c4280')
+ assert.deepEqual((await query(tableAclSql)).rows,protectedAclBefore)
+})
+await story('night acknowledgement retains Dec1 IN and Dec2 01:09 OUT under the same permanent ownership',async()=>{
+ await ownEvents(['2026-12-01 17:28:48 America/New_York','2026-12-02 01:09:49 America/New_York'])
+ await db.exec(`update public.employees set shift_type='day'`)
+ const job=await claim('PA'),before=await rowState()
+ await finish(job)
+ const after=await rowState()
+ assert.deepEqual(after.events,before.events);assert.deepEqual(after.ownership,before.ownership);assert.deepEqual(after.employees,before.employees)
+ assert.equal((await query(`select valid_to='2026-12-02 12:00 America/New_York'::timestamptz correct from public.zkt_identifier_history`)).rows[0].correct,true)
+ const status=(await query('select status,result,claim_token from public.employee_integration_operations where id=$1',[job.id])).rows[0]
+ assert.equal(status.status,'succeeded');assert.equal(status.claim_token,job.claim_token);assert.deepEqual(status.result,validProof(job))
+ assert.equal((await query('select released_at from public.employee_number_reservations')).rows[0].released_at,null)
+})
+for(const time of ['2026-12-02 12:00 America/New_York','2026-12-02 12:00:01 America/New_York'])await story('night closure still rejects permanently owned event at or after its exclusive noon boundary: '+time,async()=>{
+ await ownEvents([time]);const job=await claim('PA'),before=await rowState()
+ await rejects(()=>finish(job),/Mapping cannot exclude permanently owned events/)
+ assert.deepEqual(await rowState(),before)
+})
+await story('historical day shift still closes at midnight even when the current employee is night shift',async()=>{
+ await ownEvents(['2026-12-01 19:08:29 America/New_York'],'day')
+ await db.exec(`update public.employees set shift_type='night'`)
+ await finish(await claim('PA'))
+ assert.equal((await query(`select valid_to='2026-12-02 00:00 America/New_York'::timestamptz correct from public.zkt_identifier_history`)).rows[0].correct,true)
+})
+await story('day closure still rejects a next-day owned event',async()=>{
+ await ownEvents(['2026-12-02 00:00 America/New_York'],'day')
+ const job=await claim('PA'),before=await rowState()
+ await rejects(()=>finish(job),/Mapping cannot exclude permanently owned events/)
+ assert.deepEqual(await rowState(),before)
+})
+await story('mapping overlap protection still rejects an extended night boundary',async()=>{
+ await ownEvents(['2026-12-02 01:09:49 America/New_York'])
+ await db.exec(`update public.zkt_identifier_history set valid_to='2026-12-02 02:00 America/New_York';
+ insert into public.employee_employment_periods values(84,'${other}',111,110,null,'2026-12-02',false,'PA');
+ insert into public.zkt_identifier_history(device_key,terminal_user_id,employee_id,period_id,valid_from,processing_verified) values('${PA}','110','${other}',84,'2026-12-02 02:00 America/New_York',true);`)
+ await rejects(()=>query(`update public.zkt_identifier_history set valid_to='2026-12-02 12:00 America/New_York' where period_id=83`),/Overlapping terminal identifier ownership/)
+})
+await story('finish remains service-only and its nonce is required before any acknowledgement change',async()=>{
+ const job=await claim('PA'),before=await rowState()
+ await rejects(()=>finish({...job,claim_token:'30000000-0000-0000-0000-000000000099'}),/query returned no rows/)
+ for(const role of ['anon','authenticated']){await db.exec('set local role '+role);await rejects(()=>finish(job),/permission denied/);await db.exec('reset role')}
+ await db.exec(`select set_config('request.jwt.claim.role','authenticated',true)`)
+ await rejects(()=>finish(job),/Service access required/);assert.deepEqual(await rowState(),before)
+})
+for(const [field,value]of [['ok',false],['serialNumber','WRONG'],['userId','999'],['readBackVerified',false],['enabled',true]])await story('finish preserves its negative acknowledgement guard for '+field,async()=>{
+ const job=await claim('PA');await finish(job,{...validProof(job),[field]:value})
+ assert.equal((await query('select status from public.employee_integration_operations where id=$1',[job.id])).rows[0].status,'failed')
+ assert.equal((await query('select valid_to from public.zkt_identifier_history')).rows[0].valid_to,null)
+ assert.equal((await query('select released_at from public.employee_number_reservations')).rows[0].released_at,null)
+})
+for(const [termination,end]of [['2026-03-07','2026-03-08 12:00 America/New_York'],['2026-10-31','2026-11-01 12:00 America/New_York']])await story('night cutoff stays local noon across the DST transition after '+termination,async()=>{
+ await db.exec(`delete from public.zkt_identifier_history;
+ insert into public.zkt_identifier_history(device_key,terminal_user_id,employee_id,period_id,valid_from,shift_type,processing_verified) values('${PA}','110','${employee}',83,'2026-01-01','night',true);
+ update public.employee_employment_periods set termination_date='${termination}',hire_date='2026-01-01'`)
+ await finish(await claim('PA'))
+ assert.equal((await query('select valid_to=$1::timestamptz correct from public.zkt_identifier_history',[end])).rows[0].correct,true)
+})
+await story('third migration refuses definition replay without weakening metadata or protected table ACLs',async()=>{
+ const before=(await query(`select md5(pg_get_functiondef('public.finish_employee_integration(uuid,uuid,jsonb)'::regprocedure)) hash`)).rows[0].hash
+ await rejects(()=>db.exec(finishMigration),/baseline/)
+ assert.equal((await query(`select md5(pg_get_functiondef('public.finish_employee_integration(uuid,uuid,jsonb)'::regprocedure)) hash`)).rows[0].hash,before)
+ assert.deepEqual((await query(finishMetadataSql)).rows,beforeFinishMetadata)
+ assert.deepEqual((await query(tableAclSql)).rows,protectedAclBefore)
+})
 const finalDefinitions=(await query(`select proname,md5(pg_get_functiondef(oid)) definition_md5 from pg_proc
- where oid in('public.claim_employee_integration(uuid,text)'::regprocedure,'public.validate_zkt_integration_claim(uuid,uuid,text)'::regprocedure) order by proname`)).rows
-console.log(JSON.stringify({passed,cloudMutations:0,fixtures:'isolated PGlite with exact Cloud function definitions; both migrations chained',finalDefinitions}))
+ where oid in('public.claim_employee_integration(uuid,text)'::regprocedure,'public.validate_zkt_integration_claim(uuid,uuid,text)'::regprocedure,'public.finish_employee_integration(uuid,uuid,jsonb)'::regprocedure,'public.protect_zkt_mapping()'::regprocedure) order by proname`)).rows
+console.log(JSON.stringify({passed,cloudMutations:0,fixtures:'isolated PGlite with exact Cloud function definitions; all three migrations chained',finalDefinitions}))
 await db.close()
