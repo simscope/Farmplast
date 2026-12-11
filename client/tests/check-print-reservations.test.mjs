@@ -19,11 +19,11 @@ function database() {
       let row = rows.get(args.p_request_id)
       if (name === 'reserve_check_number') {
         if (!row) {
-          row = { request_id:args.p_request_id, kind:args.p_kind, check_number:free.shift() || ++next,
+          row = { request_id:args.p_request_id, kind:args.p_kind, check_number:++next,
             status:'reserved', payload:null, receipt:null, created_by:owner, created_at:'2026-12-05T18:00:00Z' }
           rows.set(row.request_id, row)
         }
-      } else if (name === 'stage_check_print') {
+      } else if (name === 'stage_check_print_v2') {
         if (!row || !['reserved', 'printing'].includes(row.status)) return { error:Error('Reservation cannot be staged') }
         if (row.payload && JSON.stringify(row.payload) !== JSON.stringify(args.p_payload)) return { error:Error('Frozen details differ') }
         row.status = 'printing'; row.payload = clone(args.p_payload)
@@ -35,7 +35,7 @@ function database() {
         }
       } else if (name === 'cancel_check_print') {
         if (!row || row.status === 'confirmed') return { error:Error('Cannot release an issued check') }
-        if (row.status !== 'canceled') { row.status = 'canceled'; free.push(row.check_number); free.sort((a, b) => a - b) }
+        if (row.status !== 'canceled') { row.status = 'canceled' }
       } else throw Error(`Unexpected RPC ${name}`)
       if (lose === name) { lose = null; return { error:Error('Response lost after commit') } }
       return { data:clone(name === 'confirm_check_printed' ? row.receipt : row), error:null }
@@ -58,13 +58,13 @@ test('opening reserves one number across concurrent clicks without posting a che
   assert.equal((await reserveCheckNumber(db, request)).check_number, 17001)
   assert.equal(db.calls.length, 1)
 })
-test('different windows get distinct numbers and only explicit cancellation releases a number globally', async () => {
+test('different windows get distinct numbers and cancellation never reuses one', async () => {
   const db = database(), first = createCheckPrintRequest('manual'), second = createCheckPrintRequest('payroll')
   await Promise.all([reserveCheckNumber(db, first), reserveCheckNumber(db, second)])
   assert.notEqual(first.reservation.check_number, second.reservation.check_number)
   await cancelCheckPrint(db, first)
   const third = createCheckPrintRequest('payroll')
-  assert.equal((await reserveCheckNumber(db, third)).check_number, first.reservation.check_number)
+  assert.notEqual((await reserveCheckNumber(db, third)).check_number, first.reservation.check_number)
   assert.equal(db.checks.length, 0)
   await assert.rejects(reserveCheckNumber(db, first), /was canceled/)
   const stale = createCheckPrintRequest('manual'); stale.requestId = first.requestId
@@ -77,7 +77,7 @@ test('stage freezes details, repeated clicks share the same snapshot, changed de
   const payload = clone(manual)
   const [a, b] = await Promise.all([stageCheckPrint(db, request, payload), stageCheckPrint(db, request, payload)])
   assert.deepEqual(a, b); assert.equal(a.status, 'printing'); assert.equal(db.checks.length, 0)
-  assert.equal(db.calls.filter(call => call.name === 'stage_check_print').length, 1)
+  assert.equal(db.calls.filter(call => call.name === 'stage_check_print_v2').length, 1)
   payload.amount_cents = 1
   assert.equal(request.payload.amount_cents, manual.amount_cents)
   await assert.rejects(stageCheckPrint(db, request, payload), /before changing/)
@@ -107,7 +107,7 @@ test('lost reserve, stage, and confirm responses recover the same UUID and never
   const db = database(), request = createCheckPrintRequest('manual')
   db.lose('reserve_check_number'); await assert.rejects(reserveCheckNumber(db, request), /lost/)
   await reserveCheckNumber(db, request); assert.equal(request.reservation.check_number, 17001)
-  db.lose('stage_check_print'); await assert.rejects(stageCheckPrint(db, request, manual), /lost/)
+  db.lose('stage_check_print_v2'); await assert.rejects(stageCheckPrint(db, request, manual), /lost/)
   assert.equal(request.reservation.status, 'reserved')
   await assert.rejects(confirmCheckPrinted(db, request), /Recover the prepared/)
   assert.equal(request.outcome, null)
@@ -120,19 +120,19 @@ test('lost reserve, stage, and confirm responses recover the same UUID and never
 })
 test('a deterministic stage failure cannot lock an unprinted number into Printed', async () => {
   const db = database(), request = createCheckPrintRequest('manual')
-  await reserveCheckNumber(db, request); db.reject('stage_check_print')
+  await reserveCheckNumber(db, request); db.reject('stage_check_print_v2')
   await assert.rejects(stageCheckPrint(db, request, manual), /Rejected/)
   await assert.rejects(confirmCheckPrinted(db, request), /Recover/)
   assert.equal(request.outcome, null)
   await cancelCheckPrint(db, request)
-  assert.deepEqual(db.free, [17001]); assert.equal(db.checks.length, 0)
+  assert.deepEqual(db.free, []); assert.equal(db.checks.length, 0)
 })
 test('lost cancellation response is retried as cancellation and stale confirmations stay impossible', async () => {
   const db = database(), request = await prepared(db)
   db.lose('cancel_check_print'); await assert.rejects(cancelCheckPrint(db, request), /lost/)
   assert.equal(request.outcome, 'canceled'); await assert.rejects(confirmCheckPrinted(db, request), /Cancellation was already/)
   await cancelCheckPrint(db, request); assert.equal(request.reservation.status, 'canceled')
-  assert.deepEqual(db.free, [17001]); assert.equal(db.checks.length, 0)
+  assert.deepEqual(db.free, []); assert.equal(db.checks.length, 0)
 })
 test('chosen print outcome survives a page reload after an unknown response', async () => {
   const prior = Object.getOwnPropertyDescriptor(globalThis, 'localStorage'), values = new Map()

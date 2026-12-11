@@ -1,6 +1,7 @@
 import React from 'react'
 import micrFontUrl from '../../assets/fonts/MICRE13B.ttf'
 import CheckStockPrint from './CheckStockPrint'
+import { canonicalCheckNumber } from '../../utils/checkStock'
 
 const stubTableStyle = {
   width: '100%',
@@ -96,8 +97,7 @@ function CompanyStubCopy({
     netPay: checkAmount ?? totals?.netPay,
   }
   const payDateText = payDate ? formatDate(payDate) : new Date().toLocaleDateString('en-US')
-  const rawCheckNumber = Number(checkNumber || 0)
-  const checkNumberTop = checkNumber === 'pending' ? 'Automatic' : String(rawCheckNumber)
+  const checkNumberTop = canonicalCheckNumber(checkNumber) ?? '—'
   const companyRows = getCompanyRows(groupedItems)
 
   const totalHours = companyRows.reduce((sum, row) => sum + Number(row.hours || 0), 0)
@@ -273,6 +273,8 @@ export default function CompanyPayrollCheck({
   payDate,
   checkAmount,
   preloadedMicrFont = false,
+  printMode = 'copy',
+  originalPrintPermit,
   payerName = 'FARMPLAST LLC',
   payerAddress1 = '125 EAST HALSEY ROAD',
   payerAddress2 = 'PARSIPPANY, NJ 07054',
@@ -291,8 +293,13 @@ export default function CompanyPayrollCheck({
         }`}
 
         .payroll-micr {
-          font-family: 'MICR E13B', 'Courier New', monospace !important;
-          letter-spacing: 0.35mm;
+          font-family: 'MICR E13B' !important;
+          font-size: 12pt;
+          font-weight: 400;
+          font-synthesis: none;
+          font-kerning: none;
+          font-variant-ligatures: none;
+          letter-spacing: 0;
           white-space: nowrap;
         }
 
@@ -393,6 +400,8 @@ export default function CompanyPayrollCheck({
           periodStart={periodStart}
           periodEnd={periodEnd}
           checkNumber={checkNumber}
+          printMode={printMode}
+          originalPrintPermit={originalPrintPermit}
           payDate={payDate}
           checkAmount={checkAmount ?? totals?.netPay ?? totals?.totalLabor ?? 0}
           companyName={payerName}

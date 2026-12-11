@@ -1,4 +1,6 @@
 import React from 'react'
+import { checkMicrFieldLayout, checkStockPresentation } from '../../utils/checkStock'
+import { isOriginalCheckPrintPermit } from '../../utils/checkPrintReservations'
 
 const CHECK_SIZE = {
   width: '215.9mm',
@@ -30,7 +32,7 @@ const CHECK_COORDS = {
   memoLine: { x: 22, y: 70, w: 75 },
   memoLine2: { x: 120, y: 70, w: 80 },
 
-  micr: { x: 34, y: 80 },
+  micr: { x: 0, y: 80 },
 
   globalOffset: { x: 0, y: 0 },
 }
@@ -168,6 +170,8 @@ export default function CheckStockPrint({
   periodStart,
   periodEnd,
   checkNumber,
+  printMode = 'copy',
+  originalPrintPermit,
   payDate,
   checkAmount,
   manualFields,
@@ -194,14 +198,24 @@ export default function CheckStockPrint({
   const amountNumberCents = manual ? manualFields.amount?.fraction ?? '' : String(cents).padStart(2, '0')
   const amountWords = manual ? manualFields.amount?.words ?? '' : capitalizeFirstLetter(amountToWords(amount))
 
-  const rawCheckNumber = Number(checkNumber || employee?.last_check_number || 0)
-  const checkNumberTop = manual ? String(checkNumber || 'Automatic') : checkNumber === 'pending' ? 'Automatic' : String(rawCheckNumber)
-  const checkNumberMicr = (manual && !checkNumber) || checkNumber === 'pending' ? '' : String(rawCheckNumber).padStart(6, '0')
+  const presentation = checkStockPresentation({
+    checkNumber,
+    printMode,
+    originalAuthorized: isOriginalCheckPrintPermit(originalPrintPermit, checkNumber),
+  })
 
   const memoText =
     manual ? manualFields.memo : periodStart && periodEnd ? `${formatDate(periodStart)} - ${formatDate(periodEnd)}` : ''
 
-  const micrText = `${manual && !checkNumberMicr ? '' : `C${checkNumberMicr}C `}A031201360A 4431871254C`
+  // Copies/drafts must omit the bank encoding from the DOM and saved PDF, not
+  // merely cover it with a watermark. The same canonical number supplies both
+  // the human-readable serial and its MICR representation on an original.
+  const micrFields = presentation.original ? [
+    { name: 'serial', text: `C${presentation.micrNumber}C` },
+    { name: 'transit', text: 'A031201360A' },
+    { name: 'account', text: '4431871254C' },
+  ] : []
+  const micrLayout = presentation.original ? checkMicrFieldLayout(presentation.micrNumber) : null
 
   const posStyle = (name, extra = {}) => {
     const pos = CHECK_COORDS[name]
@@ -242,6 +256,10 @@ export default function CheckStockPrint({
   return (
     <div
       className="payroll-check-stock"
+      data-check-print-mode={presentation.mode}
+      data-print-mode={presentation.mode}
+      data-check-number={presentation.number ?? undefined}
+      data-micr-check-number={presentation.micrNumber ?? undefined}
       style={{
         position: 'relative',
         width: CHECK_SIZE.width,
@@ -255,6 +273,12 @@ export default function CheckStockPrint({
         boxSizing: 'border-box',
       }}
     >
+      <style>{`
+        @media print {
+          .payroll-check-stock[data-print-mode="original"] { visibility: hidden !important; }
+          html[data-check-original-print-active="true"] .payroll-check-stock[data-print-mode="original"] { visibility: visible !important; }
+        }
+      `}</style>
       <div
         style={posStyle('company', {
           width: '46mm',
@@ -270,13 +294,14 @@ export default function CheckStockPrint({
       </div>
 
       <div
+        className="payroll-check-number"
         style={posStyle('checkNumber', {
           fontSize: '4.6mm',
           fontWeight: 500,
           lineHeight: 1,
         })}
       >
-        {checkNumberTop}
+        {presentation.visibleNumber}
       </div>
 
       <div
@@ -293,6 +318,7 @@ export default function CheckStockPrint({
       </div>
 
       <div
+        className="payroll-check-payee"
         style={posStyle('payeeText', {
           fontSize: manual ? manualTextSize(payeeName, 112, 5.1 * 72 / 25.4, '5.1mm') : '5.1mm',
           fontWeight: 500,
@@ -418,17 +444,45 @@ export default function CheckStockPrint({
       <div style={lineStyle('memoLine')} />
       <div style={lineStyle('memoLine2')} />
 
-      <div
+      {presentation.original ? <div
         className="payroll-micr"
         style={posStyle('micr', {
-          fontSize: '4.7mm',
-          fontWeight: 500,
+          fontFamily: "'MICR E13B'",
+          fontSize: '12pt',
+          fontWeight: 400,
+          fontSynthesis: 'none',
+          fontKerning: 'none',
+          fontVariantLigatures: 'none',
+          letterSpacing: 0,
           lineHeight: 1,
           whiteSpace: 'nowrap',
+          width: CHECK_SIZE.width,
+          height: '12pt',
         })}
       >
-        {micrText}
-      </div>
+        {micrFields.map(({ name, text }, index) => <React.Fragment key={name}>
+          {index > 0 ? ' ' : null}
+          <span data-micr-field={name} data-micr-first-position={micrLayout[name].first}
+            data-micr-last-position={micrLayout[name].last}
+            style={{ position: 'absolute', right: `${micrLayout[name].rightMm}mm`, top: 0 }}>{text}</span>
+        </React.Fragment>)}
+      </div> : <>
+        <div className="payroll-check-copy-label" style={{
+          position: 'absolute', left: '84mm', top: '13mm', width: '100mm',
+          fontSize: '12pt', fontWeight: 800, textAlign: 'center',
+          border: '0.4mm solid black', padding: '2mm 1mm', boxSizing: 'border-box',
+        }}>{presentation.label}</div>
+        <div className="payroll-check-signature-mask" style={{
+          position: 'absolute', left: '120mm', top: '65.5mm', width: '80mm',
+          fontSize: '9pt', fontWeight: 700, textAlign: 'center', background: 'white',
+          padding: '1mm 0',
+        }}>NOT VALID FOR PAYMENT</div>
+        <div className="payroll-check-micr-mask" style={{
+          position: 'absolute', left: '34mm', top: '80mm', width: '166mm',
+          fontFamily: 'Arial, Helvetica, sans-serif', fontSize: '9pt',
+          fontWeight: 700, lineHeight: 1, whiteSpace: 'nowrap',
+        }}>{presentation.label} — BANK ENCODING OMITTED</div>
+      </>}
     </div>
   )
 }

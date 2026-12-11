@@ -47,16 +47,25 @@ const client = {
     let data,error=null
     if(name==='reserve_check_number') {
       if(!row) {
-        row={request_id:args.p_request_id,kind:args.p_kind,check_number:scenario==='missing-number' ? null : free.length ? free.shift() : ++nextNumber,status:'reserved',payload:null,receipt:null,created_at:'2026-12-05T17:00:00Z',created_by:'synthetic-user'}
+        row={request_id:args.p_request_id,kind:args.p_kind,check_number:scenario==='missing-number' ? null : ++nextNumber,status:'reserved',payload:null,receipt:null,created_at:'2026-12-05T17:00:00Z',created_by:'synthetic-user',original_print_attempt:null,original_print_claimed_at:null}
         tables.check_print_reservations.push(row);activity.reserved++
       }
       data=row
-    } else if(name==='stage_check_print') {
+    } else if(name==='stage_check_print_v2') {
       if(row.status==='canceled') throw Error('Canceled request')
       row.status='printing';row.payload ||= structuredClone(args.p_payload);data=row
       if(scenario==='stage-loss' && activity.calls.filter(call=>call.name===name).length===1) error={message:'Synthetic stage response was lost. No native print happened.'}
+    } else if(name==='claim_check_original_print_batch') {
+      const pairs=args.p_requests.map(attempt=>({attempt,reservation:tables.check_print_reservations.find(value=>value.request_id===attempt.request_id)}))
+      if(pairs.some(({reservation})=>!reservation || reservation.status!=='printing' || reservation.original_print_claimed_at)) data={granted:false,permits:[]}
+      else {
+        pairs.forEach(({attempt,reservation})=>{reservation.original_print_attempt=attempt.attempt_id;reservation.original_print_claimed_at='2026-12-05T17:01:00Z'})
+        data={granted:true,permits:pairs.map(({attempt,reservation})=>({granted:true,attempt_id:attempt.attempt_id,reservation}))}
+        if(scenario==='claim-loss') error={message:'Synthetic original claim response was lost. No native print happened.'}
+      }
     } else if(name==='confirm_check_printed') {
       if(row.status==='canceled') throw Error('Canceled request')
+      if(!row.original_print_claimed_at) return {data:null,error:{message:'An original claim is required before confirming printing.'}}
       if(scenario==='partial' && row.payload.employee_id==='company-a' && activity.calls.filter(call=>call.name===name && call.payload.p_request_id===row.request_id).length===1) {
         changed();return {data:null,error:{message:'Synthetic save interruption on second check. Retry the same result.'}}
       }
@@ -72,7 +81,7 @@ const client = {
       if(scenario==='confirm-loss' && activity.calls.filter(call=>call.name===name).length===1) error={message:'Synthetic confirmation response was lost. Retry Printed — save.'}
     } else if(name==='cancel_check_print') {
       if(row?.status==='confirmed') throw Error('Already confirmed')
-      if(row && row.status!=='canceled') {row.status='canceled';free.push(row.check_number);free.sort((a,b)=>a-b)}
+      if(row && row.status!=='canceled') row.status='canceled'
       data=row
     } else throw Error(`Unexpected synthetic RPC ${name}`)
     changed()
@@ -119,7 +128,7 @@ if(scenario==='actual-card') {
 }
 
 const report = () => ({...structuredClone(activity),checks:structuredClone(tables.payroll_checks),payments:structuredClone(tables.employee_payments),reservations:structuredClone(tables.check_print_reservations),free:[...free]})
-const rawRows = scenario==='saved' ? [savedRow] : scenario==='mixed' ? [savedRow,newRow] : scenario==='company' ? [company] : ['mixed-company-pa','partial'].includes(scenario) ? [savedRow,paRow,company] : [newRow]
+const rawRows = scenario==='saved' ? [savedRow] : scenario==='mixed' ? [savedRow,newRow] : scenario==='company' ? [company] : scenario==='new-pa' ? [paRow] : ['mixed-company-pa','partial'].includes(scenario) ? [savedRow,paRow,company] : [newRow]
 
 export default function Fixture() {
   const [rows,setRows]=useState(null)
@@ -133,11 +142,15 @@ export default function Fixture() {
   },[epoch])
   function targetFor(target) {
     target.print=()=>{
+      target.dispatchEvent(new Event('beforeprint'))
       activity.prints.push([...target.document.querySelectorAll('.print-payroll-sheet')].map(sheet=>({
-        number:sheet.querySelector('.payroll-check-stock')?.children[1]?.textContent.trim(),
+        number:sheet.querySelector('.payroll-check-stock')?.dataset.checkNumber,
+        mode:sheet.querySelector('.payroll-check-stock')?.dataset.printMode,
+        active:target.document.documentElement.dataset.checkOriginalPrintActive || null,
         micr:sheet.querySelector('.payroll-micr')?.textContent.trim(),stock:sheet.querySelector('.payroll-check-stock')?.innerText,
         stubs:[...sheet.querySelectorAll('.payroll-stub-copy')].map(stub=>stub.innerText),
       })))
+      target.dispatchEvent(new Event('afterprint'))
       changed()
     }
     return target

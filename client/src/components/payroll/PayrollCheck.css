@@ -1,6 +1,6 @@
 @font-face {
   font-family: 'MICR E13B';
-  src: url('/fonts/micr.ttf') format('truetype');
+  src: url('../../assets/fonts/MICRE13B.ttf') format('truetype');
   font-weight: normal;
   font-style: normal;
   font-display: swap;
@@ -131,8 +131,13 @@
 }
 
 .payroll-micr {
-  font-family: 'MICR E13B', 'Courier New', monospace;
-  letter-spacing: 0.35mm;
+  font-family: 'MICR E13B';
+  font-size: 12pt;
+  font-weight: 400;
+  font-synthesis: none;
+  font-kerning: none;
+  font-variant-ligatures: none;
+  letter-spacing: 0;
   white-space: nowrap;
 }
 

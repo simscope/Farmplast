@@ -13,7 +13,7 @@ import {
 } from '../../utils/payrollPrint'
 import PrintResultPanel from './PrintResultPanel'
 import { preparePayrollReservations, stagePayrollRows, resolvePayrollReservation, cancelUnprintedPayrollReservations } from '../../utils/payrollPrintReservations'
-import { createCheckPrintRequest, confirmCheckPrinted, cancelCheckPrint } from '../../utils/checkPrintReservations'
+import { createCheckPrintRequest, confirmCheckPrinted, cancelCheckPrint, claimOriginalCheckPrints, printClaimedCheckOriginals } from '../../utils/checkPrintReservations'
 
 async function prepareMicrFont(target) {
   const controller=new AbortController()
@@ -75,6 +75,7 @@ export default function PayrollPrintDocument({
   const [loading, setLoading] = useState(true)
   const [printing, setPrinting] = useState(false)
   const [micrPreloaded,setMicrPreloaded]=useState(false)
+  const [originalClaims, setOriginalClaims] = useState([])
   const [error, setError] = useState('')
   const [otherPending, setOtherPending] = useState([])
   const [preparation, setPreparation] = useState(0)
@@ -155,7 +156,15 @@ export default function PayrollPrintDocument({
       if (target.closed) return
       flushSync(()=>{setRows(staged);setMicrPreloaded(true)})
       await new Promise(resolve=>target.requestAnimationFrame(()=>target.requestAnimationFrame(resolve)))
-      if (!target.closed && !getPayrollReserveReadOnly()) target.print()
+      if (target.closed || getPayrollReserveReadOnly()) return
+      const requests = staged.filter(item=>!item.recordedCheck).map(item=>item.printRequest)
+      if (!requests.length) { target.print(); return }
+      const claims = await claimOriginalCheckPrints(client,requests)
+      printClaimedCheckOriginals(target,claims,{
+        renderOriginal:values=>flushSync(()=>setOriginalClaims(values)),
+        renderCopy:()=>flushSync(()=>setOriginalClaims([])),
+        isReadOnly:getPayrollReserveReadOnly,
+      })
     } catch (err) {
       // Shared requests retain both the frozen payload and UUID after uncertain responses.
       setRows(previous=>[...previous])
@@ -211,7 +220,7 @@ export default function PayrollPrintDocument({
       await cancelUnprintedPayrollReservations(client,rows,journalRef.current,week)
       if (onClose) onClose()
       else (printWindow || window).close()
-    } catch (err) { setRows(previous=>[...previous]); setError(err.message || 'Could not release the unprinted numbers. Retry Close.') }
+    } catch (err) { setRows(previous=>[...previous]); setError(err.message || 'Could not cancel the unused drafts. Retry Close.') }
     finally { busyRef.current=false; setPrinting(false) }
   }
 
@@ -229,9 +238,9 @@ export default function PayrollPrintDocument({
           <div>
             <div className="text-sm font-bold">Payroll checks</div>
             <div className="text-xs text-slate-400">
-              {displayedRows.length} {paRowsReady ? 'ready to print' : 'checks · PA tax setup required'} · {allRecorded ? 'Saved checks — original numbers' : 'Review dates before saving'}
+              {displayedRows.length} {paRowsReady ? 'checks' : 'checks · PA tax setup required'} · {allRecorded ? 'Saved checks — non-negotiable copies' : 'One original print attempt per new number'}
             </div>
-            <p aria-label="Payroll check status" className="mt-1 text-xs text-cyan-200">{[newCount > 0 ? `New checks to create: ${newCount}` : '', savedCount > 0 ? `Saved checks to reprint: ${savedCount}` : ''].filter(Boolean).join(' · ')}</p>
+            <p aria-label="Payroll check status" className="mt-1 text-xs text-cyan-200">{[newCount > 0 ? `New checks to create: ${newCount}` : '', savedCount > 0 ? `Saved checks to copy: ${savedCount}` : ''].filter(Boolean).join(' · ')}</p>
           </div>
           <div className="flex flex-wrap items-end gap-2">
             <label className="text-xs font-semibold text-slate-300">
@@ -248,7 +257,7 @@ export default function PayrollPrintDocument({
               className="inline-flex items-center gap-2 rounded-lg bg-cyan-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-cyan-500 disabled:opacity-50"
             >
               <Printer size={16} />
-              {printing ? 'Preparing...' : 'Print'}
+              {printing ? 'Preparing...' : allRecorded ? 'Print copies' : 'Print new originals'}
             </button>
             <button
               type="button" disabled={printing || loading} onClick={closePreview}
@@ -257,19 +266,20 @@ export default function PayrollPrintDocument({
           </div>
         </div>
         {!allNumbered && <p className="mx-auto mt-2 max-w-[215.9mm] text-xs text-slate-300">The check number is reserved before preview. Printing does not save a payment until you confirm Printed — save.</p>}
+        <p className="mx-auto mt-2 max-w-[215.9mm] text-xs text-slate-300">Choose one copy in the print dialog. Saved checks print as non-negotiable copies. Canceled numbers are never reused.</p>
         {!loading && !allNumbered && <button type="button" className="mt-2 rounded border border-slate-500 px-3 py-1 text-sm" disabled={reserveReadOnly} onClick={()=>{if(getPayrollReserveReadOnly())return;setLoading(true);setPreparation(value=>value+1)}}>Retry reserving numbers</button>}
         {reserveReadOnly && <p role="status" className="mx-auto mt-2 max-w-[215.9mm] text-sm text-amber-200">Payroll reserve is read-only. Open Printed checks to view saved checks.</p>}
         {error ? <p role="alert" className="mx-auto mt-2 max-w-[215.9mm] text-sm text-red-300">{error}</p> : null}
       </div>
 
       <div className="no-print mx-auto max-w-[215.9mm]">
-        <PrintResultPanel items={pendingRows.map(item=>({requestId:item.printRequest.requestId,checkNumber:assignedNumber(item),label:item.fullName || getFullName(item.employee),outcome:item.printRequest.outcome,canConfirm:item.printRequest.reservation?.status==='printing'}))} busy={printing || reserveReadOnly} error={pendingRows.length ? error : ''} onPrinted={ids=>resolveResult(ids,true)} onCanceled={ids=>resolveResult(ids,false)} />
+        <PrintResultPanel items={pendingRows.map(item=>({requestId:item.printRequest.requestId,checkNumber:assignedNumber(item),label:item.fullName || getFullName(item.employee),outcome:item.printRequest.outcome,canConfirm:Boolean(item.printRequest.reservation?.original_print_claimed_at)}))} busy={printing || reserveReadOnly} error={pendingRows.length ? error : ''} onPrinted={ids=>resolveResult(ids,true)} onCanceled={ids=>resolveResult(ids,false)} />
         {otherPending.length > 0 && <details className="m-3 rounded border border-amber-500/50 p-3 text-white"><summary>Other unfinished payroll checks ({otherPending.length})</summary>
-          <PrintResultPanel items={otherPending.filter(item=>item.reservation.status==='printing').map(item=>({requestId:item.request.requestId,checkNumber:item.reservation.check_number,label:`${item.reservation.payload?.display?.row?.fullName || 'Payroll check'} · ${item.reservation.payload?.pay_period_start || ''}`,outcome:item.request.outcome}))} busy={printing || reserveReadOnly} error={error} onPrinted={ids=>resolveOther(ids,true)} onCanceled={ids=>resolveOther(ids,false)} />
-          {otherPending.filter(item=>item.reservation.status==='reserved').map(item=><div key={item.request.requestId} className="mt-2 flex justify-between gap-3 text-sm"><span>Unprinted reservation #{item.reservation.check_number}</span><button disabled={printing || reserveReadOnly} className="rounded border border-amber-500 px-2 py-1" onClick={()=>resolveOther([item.request.requestId],false)}>Release unprinted number</button></div>)}
+          <PrintResultPanel items={otherPending.filter(item=>item.reservation.status==='printing').map(item=>({requestId:item.request.requestId,checkNumber:item.reservation.check_number,label:`${item.reservation.payload?.display?.row?.fullName || 'Payroll check'} · ${item.reservation.payload?.pay_period_start || ''}`,outcome:item.request.outcome,canConfirm:Boolean(item.request.reservation?.original_print_claimed_at)}))} busy={printing || reserveReadOnly} error={error} onPrinted={ids=>resolveOther(ids,true)} onCanceled={ids=>resolveOther(ids,false)} />
+          {otherPending.filter(item=>item.reservation.status==='reserved').map(item=><div key={item.request.requestId} className="mt-2 flex justify-between gap-3 text-sm"><span>Unused draft #{item.reservation.check_number}</span><button disabled={printing || reserveReadOnly} className="rounded border border-amber-500 px-2 py-1" onClick={()=>resolveOther([item.request.requestId],false)}>Cancel draft — keep number</button></div>)}
         </details>}
       </div>
-      {!loading && !rows.length && <p role="status" className="no-print p-6 text-center text-white">All checks in this preview were canceled. Their numbers are available for new checks.</p>}
+      {!loading && !rows.length && <p role="status" className="no-print p-6 text-center text-white">All checks in this preview were canceled. Their numbers will never be reused.</p>}
       {displayedRows.map((item) => {
         const employee = item.employee
         const checkNumber = assignedNumber(item) || 'pending'
@@ -283,6 +293,8 @@ export default function PayrollPrintDocument({
         const readinessErrors = rowErrors.get(rowKey) || []
         const taxWarnings = paTaxWarnings(item)
         const fullName = item.fullName || getFullName(employee)
+        const original = originalClaims.find(claim=>claim.requestId===item.printRequest?.requestId)
+        const stockMode = original ? 'original' : item.recordedCheck || item.printRequest?.payload ? 'copy' : 'draft'
         return (
           <div key={rowKey} className="dashboard-selected-check-page" data-check-number-pending={checkNumber === 'pending' ? 'true' : undefined} data-print-request-id={item.printRequest?.requestId} data-native-print-ready={!reserveReadOnly && !item.nativePrintBlocked && item.printRequest?.outcome !== 'canceled' && (item.recordedCheck || item.printRequest?.reservation?.status === 'printing') ? 'true' : 'false'}>
             <div className="no-print mx-auto my-4 grid max-w-[215.9mm] gap-3 rounded-lg border border-slate-700 bg-[#07111f] p-3 text-white md:grid-cols-[1fr_160px_160px]">
@@ -310,7 +322,7 @@ export default function PayrollPrintDocument({
                   className="mt-1 w-full rounded-lg border border-slate-700 bg-[#0b1220] px-3 py-2 text-sm text-white outline-none transition focus:border-cyan-500 disabled:opacity-60"
                 />
               </label>
-              {item.recordedCheck && <p className="text-xs text-slate-300 md:col-span-3">Recorded payment — original check number, payment date and net pay are preserved.</p>}
+              {item.recordedCheck && <p className="text-xs text-slate-300 md:col-span-3">Recorded payment — non-negotiable copy with the saved number, date and amount.</p>}
               {readinessErrors.length > 0 && (
                 <div role="alert" className="rounded-lg border border-amber-600 bg-amber-950/40 p-3 text-xs text-amber-200 md:col-span-3">
                   <p className="font-semibold">PA payroll calculation needs review.</p>
@@ -332,12 +344,14 @@ export default function PayrollPrintDocument({
             <p className="pending-check-print-message">Use the Print button in the payroll preview to prepare this check before printing. Then confirm the print result.</p>
             {item.grouped_company ? (
               <CompanyPayrollCheck
+                printMode={stockMode} originalPrintPermit={original?.permit}
                 preloadedMicrFont={micrPreloaded} companyName={fullName} groupedItems={item.grouped_items || []} totals={totals}
                 periodStart={week.startText} periodEnd={week.endText}
                 checkNumber={checkNumber} payDate={payDate || item.paymentDate} checkAmount={checkAmount}
               />
             ) : (
               <PayrollCheck
+                printMode={stockMode} originalPrintPermit={original?.permit}
                 preloadedMicrFont={micrPreloaded} employee={employee} fullName={fullName} totals={totals}
                 periodStart={week.startText} periodEnd={week.endText}
                 checkNumber={checkNumber} payDate={payDate || item.paymentDate} checkAmount={checkAmount}

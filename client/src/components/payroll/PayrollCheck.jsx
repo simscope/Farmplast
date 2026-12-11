@@ -1,6 +1,7 @@
 import React from 'react'
 import micrFontUrl from '../../assets/fonts/MICRE13B.ttf'
 import CheckStockPrint from './CheckStockPrint'
+import { canonicalCheckNumber } from '../../utils/checkStock'
 
 const stubTableStyle = {
   width: '100%',
@@ -352,8 +353,7 @@ function PayrollStubCopy({
   }
 
   const payDateText = payDate ? formatDate(payDate) : new Date().toLocaleDateString('en-US')
-  const rawCheckNumber = Number(checkNumber || employee?.last_check_number || 0)
-  const checkNumberTop = checkNumber === 'pending' ? 'Automatic' : String(rawCheckNumber)
+  const checkNumberTop = canonicalCheckNumber(checkNumber) ?? '—'
 
   const deductionRows = [
     { label: 'Employee Tax', value: displayTotals?.employeeTaxNum, ytdValue: displayTotals?.ytdEmployeeTaxes },
@@ -532,6 +532,8 @@ export default function PayrollCheck({
   payDate,
   checkAmount,
   manualFields,
+  printMode = 'copy',
+  originalPrintPermit,
   preloadedMicrFont = false,
   archiveLayout = false,
   companyName = 'FARMPLAST LLC',
@@ -558,12 +560,17 @@ export default function PayrollCheck({
         }`}
 
         .payroll-micr {
-          font-family: 'MICR E13B', 'Courier New', monospace !important;
-          letter-spacing: 0.35mm;
+          font-family: 'MICR E13B' !important;
+          font-size: 12pt;
+          font-weight: 400;
+          font-synthesis: none;
+          font-kerning: none;
+          font-variant-ligatures: none;
+          letter-spacing: 0;
           white-space: nowrap;
         }
 
-        .print-payroll-sheet[data-archive-layout] > .print-modal-sheet > .payroll-check-stock > div:nth-child(4) {
+        .print-payroll-sheet[data-archive-layout] > .print-modal-sheet > .payroll-check-stock > .payroll-check-payee {
           max-width: 112mm !important;
           font-size: var(--archive-payee-font-size) !important;
         }
@@ -666,6 +673,8 @@ export default function PayrollCheck({
           periodStart={periodStart}
           periodEnd={periodEnd}
           checkNumber={checkNumber}
+          printMode={copy === 0 ? printMode : 'copy'}
+          originalPrintPermit={copy === 0 ? originalPrintPermit : undefined}
           payDate={payDate}
           checkAmount={checkAmount}
           manualFields={manualFields}

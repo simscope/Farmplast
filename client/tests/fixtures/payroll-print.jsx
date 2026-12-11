@@ -24,13 +24,20 @@ function recalculateRow(item, paymentDate) {
 const initialRows=[person,company]
 
 export default function Fixture({ targetWindow = window }) {
-  const [record, setRecord] = useState({ saves: 0, prints: 0, rows: [] })
+  const [record, setRecord] = useState({ saves: 0, prints: 0, rows: [], native:[] })
   const fail = new URLSearchParams(location.search).has('fail')
   const [printTarget] = useState(() => ({
     document: targetWindow.document,
     requestAnimationFrame: targetWindow.requestAnimationFrame.bind(targetWindow),
+    addEventListener:targetWindow.addEventListener.bind(targetWindow),
+    removeEventListener:targetWindow.removeEventListener.bind(targetWindow),
     sessionStorage:targetWindow.sessionStorage,
-    print() { setRecord((previous) => ({ ...previous, prints: previous.prints + 1 })) },
+    print() {
+      targetWindow.dispatchEvent(new Event('beforeprint'))
+      const native=[...targetWindow.document.querySelectorAll('.payroll-check-stock')].map(stock=>({number:stock.dataset.checkNumber,mode:stock.dataset.printMode,micr:stock.querySelector('.payroll-micr')?.textContent || null}))
+      setRecord((previous) => ({ ...previous, prints: previous.prints + 1,native:[...previous.native,native] }))
+      targetWindow.dispatchEvent(new Event('afterprint'))
+    },
     close() {},
   }))
   const [client]=useState(()=>{
@@ -45,11 +52,17 @@ export default function Fixture({ targetWindow = window }) {
       async rpc(name,args) {
         let reservation=reservations.find(row=>row.request_id===args.p_request_id)
         if(name==='reserve_check_number') {
-          if(!reservation) {reservation={request_id:args.p_request_id,kind:'payroll',check_number:99001+reservations.length,status:'reserved',payload:null,receipt:null};reservations.push(reservation)}
-        } else if(name==='stage_check_print') {
+          if(!reservation) {reservation={request_id:args.p_request_id,kind:'payroll',check_number:99001+reservations.length,status:'reserved',payload:null,receipt:null,original_print_attempt:null,original_print_claimed_at:null};reservations.push(reservation)}
+        } else if(name==='stage_check_print_v2') {
           if(fail) return {data:null,error:Error('Simulated staging failure')}
           reservation.status='printing';reservation.payload=structuredClone(args.p_payload)
+        } else if(name==='claim_check_original_print_batch') {
+          const pairs=args.p_requests.map(attempt=>({attempt,row:reservations.find(value=>value.request_id===attempt.request_id)}))
+          if(pairs.some(({row})=>!row || row.status!=='printing' || row.original_print_claimed_at)) return {data:{granted:false,permits:[]},error:null}
+          pairs.forEach(({attempt,row})=>{row.original_print_attempt=attempt.attempt_id;row.original_print_claimed_at='2026-12-31T17:00:00Z'})
+          journal();return {data:structuredClone({granted:true,permits:pairs.map(({attempt,row})=>({granted:true,attempt_id:attempt.attempt_id,reservation:row}))}),error:null}
         } else if(name==='confirm_check_printed') {
+          if(!reservation.original_print_claimed_at) return {data:null,error:Error('An original claim is required before confirming printing')}
           const {payments,display,...payload}=reservation.payload
           void display
           const check={...payload,id:`check-${reservation.check_number}`,check_number:reservation.check_number,status:'printed',printed_at:`${payload.pay_date}T17:00:00Z`}

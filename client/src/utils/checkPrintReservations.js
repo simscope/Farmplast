@@ -1,6 +1,8 @@
 import { getPayrollPaymentDate } from './payrollYtd.js'
 
-const reservationFields = 'request_id,kind,check_number,status,payload,receipt,created_by,created_at,staged_at,completed_at'
+const reservationFields = 'request_id,kind,check_number,status,payload,receipt,created_by,created_at,staged_at,completed_at,original_print_attempt,original_print_claimed_at'
+const originalPermits = new WeakMap()
+const originalWindows = new WeakSet()
 const outcomeKey = requestId => `farmplast.check-print-outcome.v1.${requestId}`
 function savedOutcome(requestId) {
   try {
@@ -125,7 +127,7 @@ async function rpc(client, name, args) {
 export function createCheckPrintRequest(kind, reservation = null, requestId = null) {
   if (!kinds.has(kind)) throw Error('Unknown check type.')
   const request = { requestId:reservation?.request_id || requestId || crypto.randomUUID(), kind,
-    reservation:null, payload:null, receipt:null, outcome:null, inFlight:null, operation:null }
+    reservation:null, payload:null, receipt:null, outcome:null, inFlight:null, operation:null, originalClaimAttempted:false }
   request.outcome = savedOutcome(request.requestId)
   if (reservation) remember(request, verifyReservation(reservation, request))
   return request
@@ -146,11 +148,11 @@ export function stageCheckPrint(client, request, payload) {
   return operation(request, `stage:${JSON.stringify(stable(payload))}`, async () => {
     if (!object(payload)) throw Error('The check details are required before printing.')
     if (request.reservation?.status === 'canceled') throw Error('This number reservation was canceled and cannot be printed.')
-    if (request.reservation?.status === 'confirmed') throw Error('This check was already saved. Reprint the saved check instead.')
+    if (request.reservation?.status === 'confirmed') throw Error('This check was already saved. Print a non-negotiable copy of the saved check instead.')
     if (request.outcome) throw Error('Resolve the previous print result before printing this check again.')
     if (request.payload && !same(request.payload, payload)) throw Error('Resolve the previous print result before changing this check.')
     request.payload ||= structuredClone(payload)
-    const row = verifyReservation(one(await rpc(client, 'stage_check_print', { p_request_id:request.requestId, p_payload:request.payload })), request)
+    const row = verifyReservation(one(await rpc(client, 'stage_check_print_v2', { p_request_id:request.requestId, p_payload:request.payload })), request)
     if (row.status !== 'printing' || !same(row.payload, request.payload)) throw Error('The prepared check details could not be verified. Recover the same request before printing.')
     return remember(request, row)
   })
@@ -158,7 +160,7 @@ export function stageCheckPrint(client, request, payload) {
 
 export function confirmCheckPrinted(client, request) {
   return operation(request, 'confirm', () => outcomeLock(request, async () => {
-    if (request.outcome === 'canceled') throw Error('Cancellation was already selected. Retry releasing this number.')
+    if (request.outcome === 'canceled') throw Error('Cancellation was already selected. Retry canceling this check; its number stays protected.')
     if (request.reservation?.status === 'canceled') throw Error('This reservation was canceled. Its number cannot be saved by this request.')
     if (request.receipt) return verifyReceipt(request.receipt, request)
     if (request.reservation?.status !== 'printing' || !request.payload) throw Error('Recover the prepared check before confirming its printing.')
@@ -179,7 +181,7 @@ export function cancelCheckPrint(client, request) {
     if (request.reservation?.status === 'canceled') return request.reservation
     recordOutcome(request, 'canceled')
     const row = verifyReservation(one(await rpc(client, 'cancel_check_print', { p_request_id:request.requestId })), request)
-    if (row.status !== 'canceled') throw Error('The number release could not be verified. Retry canceling the same reservation.')
+    if (row.status !== 'canceled') throw Error('Cancellation could not be verified. Retry canceling the same reservation.')
     remember(request, row)
     clearOutcome(request)
     return row
@@ -209,5 +211,93 @@ export async function loadPendingCheckPrints(client, { kind } = {}) {
       rows.push(request.reservation)
     }
     if (!result.data || result.data.length < 500) return rows
+  }
+}
+
+// These opaque permissions exist only in the window that received the first
+// successful server claim. Rehydrating a reservation never recreates one.
+export function isOriginalCheckPrintPermit(permit, checkNumber) {
+  const saved = permit && typeof permit === 'object' ? originalPermits.get(permit) : null
+  return Boolean(saved?.active && saved.checkNumber === Number(checkNumber))
+}
+
+export async function claimOriginalCheckPrints(client, requests) {
+  if (!Array.isArray(requests) || !requests.length || requests.length > 200 ||
+    new Set(requests.map(request => request?.requestId)).size !== requests.length) {
+    throw Error('Choose a valid batch of original checks.')
+  }
+  for (const request of requests) {
+    if (!request?.requestId || request.reservation?.status !== 'printing' || !request.payload ||
+      request.outcome || request.originalClaimAttempted || request.reservation.original_print_claimed_at) {
+      throw Error('An original was already prepared for this check. Confirm its result or print a non-negotiable copy.')
+    }
+  }
+  const attempts = requests.map(request => ({request_id:request.requestId, attempt_id:crypto.randomUUID()}))
+  // Set this before the request: a lost HTTP reply must not cause a second
+  // native print, and concurrent callers must not share a granted permission.
+  requests.forEach(request => { request.originalClaimAttempted = true })
+  const result = one(await rpc(client, 'claim_check_original_print_batch', {p_requests:attempts}))
+  if (!object(result) || result.granted !== true || !Array.isArray(result.permits) || result.permits.length !== requests.length) {
+    throw Error('No new original was authorized. Its number remains protected; review the existing print result.')
+  }
+  const verified = requests.map((request, index) => {
+    const matches = result.permits.filter(value => value?.reservation?.request_id === request.requestId)
+    if (matches.length !== 1) throw Error('The original check permissions could not be verified.')
+    const value = matches[0], row = verifyReservation(value.reservation, request)
+    if (value.granted !== true || value.attempt_id !== attempts[index].attempt_id ||
+      row.original_print_attempt !== attempts[index].attempt_id || !row.original_print_claimed_at ||
+      row.status !== 'printing' || !same(row.payload, request.payload)) {
+      throw Error('The original check details changed. Do not print this check.')
+    }
+    return {request, row}
+  })
+  return verified.map(({request, row}) => {
+    remember(request, row)
+    const permit = Object.freeze({})
+    originalPermits.set(permit, {requestId:request.requestId, checkNumber:row.check_number, active:false, used:false})
+    return {requestId:request.requestId, checkNumber:row.check_number, reservation:row, permit}
+  })
+}
+
+// Finish font loading and layout BEFORE entering this synchronous function.
+// No await is allowed between making an original visible and invoking print.
+export function printClaimedCheckOriginals(target, claims, {renderOriginal, renderCopy, isReadOnly = () => false}) {
+  const metadata = claims.map(claim => originalPermits.get(claim?.permit))
+  if (!target || target.closed || typeof target.print !== 'function' || !target.document?.documentElement ||
+    !claims.length || metadata.some((saved, index) => !saved || saved.used || saved.active || saved.checkNumber !== claims[index].checkNumber) ||
+    new Set(claims.map(claim => claim.permit)).size !== claims.length || originalWindows.has(target) || isReadOnly()) {
+    throw Error('A fresh original check permission is required before printing.')
+  }
+  const html = target.document.documentElement
+  let nativeCall = false, beforeSeen = false, cleaned = false
+  const cleanup = () => {
+    html.removeAttribute('data-check-original-print-active')
+    metadata.forEach(saved => { saved.active = false })
+    if (!cleaned) {
+      cleaned = true
+      try { renderCopy() }
+      catch { if (typeof target.close === 'function' && target !== globalThis.window) target.close() }
+    }
+  }
+  const beforePrint = () => {
+    if (!nativeCall || beforeSeen || isReadOnly()) { cleanup(); return }
+    beforeSeen = true
+  }
+  originalWindows.add(target)
+  target.addEventListener?.('beforeprint', beforePrint)
+  target.addEventListener?.('afterprint', cleanup)
+  try {
+    metadata.forEach(saved => { saved.active = true; saved.used = true })
+    renderOriginal(claims)
+    if (target.closed || cleaned || isReadOnly()) throw Error('The original print was interrupted. Review the saved print result.')
+    nativeCall = true
+    html.setAttribute('data-check-original-print-active', 'true')
+    target.print()
+  } finally {
+    nativeCall = false
+    cleanup()
+    target.removeEventListener?.('beforeprint', beforePrint)
+    target.removeEventListener?.('afterprint', cleanup)
+    originalWindows.delete(target)
   }
 }

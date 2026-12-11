@@ -21,8 +21,8 @@ export function ArchivedCheckPreview({ view, preloadedMicrFont = false }) {
   if (!view.payDate) return <p className="p-6 text-slate-200">The original check date is unavailable. Saved amounts are shown above.</p>
   return <div className="archived-check-preview" style={{position:'relative', width:'215.9mm', height:'279.4mm', background:'white', color:'black', overflow:'hidden'}}>
     {view.grouped
-      ? <CompanyPayrollCheck {...view.bankProps} preloadedMicrFont={preloadedMicrFont}/>
-      : <PayrollCheck {...view.bankProps} archiveLayout={view.archiveLayout} preloadedMicrFont={preloadedMicrFont}/>}
+      ? <CompanyPayrollCheck {...view.bankProps} printMode="copy" preloadedMicrFont={preloadedMicrFont}/>
+      : <PayrollCheck {...view.bankProps} printMode="copy" archiveLayout={view.archiveLayout} preloadedMicrFont={preloadedMicrFont}/>}
     {label && (view.kind === 'manual' ? [0, 1, 2] : [0]).map(copy => <div key={copy} aria-label={`${label} check preview`} style={{position:'absolute', top:`${copy * 88.9}mm`, left:0, right:0, height:view.kind === 'manual' ? '88.9mm' : '279.4mm', display:'flex', alignItems:'center', justifyContent:'center', pointerEvents:'none'}}>
       <span style={{transform:'rotate(-18deg)', border:`6px solid ${view.voided ? '#b91c1c' : '#64748b'}`, color:view.voided ? '#b91c1c' : '#64748b', opacity:0.65, fontSize:view.pending ? '35px' : '70px', fontWeight:900, padding:'8px 22px', letterSpacing:'3px'}}>{label}</span>
     </div>)}
@@ -132,7 +132,7 @@ export default function ArchivedCheckDetails({ check, onClose, client = supabase
           <p className="mt-1 text-xs text-slate-300">{view ? `${view.kind === 'manual' ? 'Manual check' : 'Payroll check'} · ${view.voided ? 'Voided' : ({printing:'Needs confirmation',printed:'Saved',void:'Voided',draft:'Draft',reprint:'Reprint'})[view.row.status] || view.row.status}` : 'Loading check details...'}</p>
         </div>
         <div className="flex gap-2">
-          {view?.canPrint && <button type="button" disabled={readOnly || printing || loading} onClick={reprint} className="inline-flex items-center gap-2 rounded-lg bg-cyan-600 px-4 py-2 text-sm font-semibold disabled:opacity-50"><Printer size={16}/>{printing ? 'Preparing...' : 'Reprint check'}</button>}
+          {view?.canPrint && <button type="button" disabled={readOnly || printing || loading} onClick={reprint} className="inline-flex items-center gap-2 rounded-lg bg-cyan-600 px-4 py-2 text-sm font-semibold disabled:opacity-50"><Printer size={16}/>{printing ? 'Preparing...' : 'Print copy'}</button>}
           <button type="button" aria-label="Close check" disabled={printing} onClick={onClose} className="rounded-lg border border-slate-600 px-3 py-2 text-sm disabled:opacity-50"><X size={18}/></button>
         </div>
       </header>
@@ -141,6 +141,7 @@ export default function ArchivedCheckDetails({ check, onClose, client = supabase
         {loading && <p role="status" className="p-6 text-sm text-slate-300">Loading saved details...</p>}
         {!loading && !view && <button type="button" onClick={() => setRevision(value => value + 1)} className="m-4 rounded border border-slate-500 px-4 py-2 text-sm">Reload check</button>}
         {view && <>
+          <p className="border-b border-slate-700 px-4 py-3 text-xs text-slate-300">Archive prints are non-negotiable copies. The original number, date and saved amounts are preserved.</p>
           <dl className="grid grid-cols-2 gap-3 border-b border-slate-700 px-4 py-4 text-sm sm:grid-cols-4">
             <div><dt className="text-xs text-slate-400">Payee</dt><dd className="mt-1 font-semibold">{view.payee}</dd></div>
             <div><dt className="text-xs text-slate-400">Check date</dt><dd className="mt-1">{view.payDate || 'Unavailable'}</dd></div>
