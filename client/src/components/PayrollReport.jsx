@@ -784,14 +784,6 @@ export default function PayrollReport({ employees = [], onCheckSaved }) {
             <FileText size={22} />
           </div>
           <h2 className="text-lg font-bold text-white">Payroll report</h2>
-          <div className="flex w-52 max-w-full flex-col gap-2" data-testid="check-actions">
-            <button type="button" onClick={()=>{if(!getPayrollReserveReadOnly())setManualCheckOpen(true)}} disabled={reserveReadOnly} title={reserveReadOnly ? 'Payroll reserve is read-only' : undefined} className="inline-flex h-10 w-full items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-3 py-2 text-sm font-semibold text-cyan-300 transition hover:bg-cyan-500/20">
-              <FilePlus2 size={17} className="shrink-0" />Blank check
-            </button>
-            <button type="button" onClick={()=>setPrintedChecksOpen(true)} className="inline-flex h-10 w-full items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-3 py-2 text-sm font-semibold text-cyan-300 transition hover:bg-cyan-500/20">
-              <Files size={17} className="shrink-0" />Printed checks
-            </button>
-          </div>
         </div>
         <div className="flex min-w-0 max-w-full flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-stretch">
           <select
@@ -808,30 +800,40 @@ export default function PayrollReport({ employees = [], onCheckSaved }) {
               </option>
             ))}
           </select>
-          <div className="grid w-full min-w-0 gap-2 rounded-lg border border-slate-800 bg-slate-950/40 p-2 sm:w-[416px]">
-          {PAYROLL_REPORT_LOCATIONS.map(({ code, label }) => (
-            <div key={code} role="group" aria-label={`${label} payroll reports`} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)] items-stretch gap-2">
-              <button
-                type="button"
-                onClick={() => handlePayrollPdfReport(code)}
-                disabled={loading}
-                className="inline-flex min-w-0 items-center justify-center gap-2 rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-3 py-2 text-xs font-semibold text-cyan-300 transition hover:bg-cyan-500/20 disabled:opacity-60 sm:text-sm"
-              >
-                <FileText size={16} className="shrink-0" />
-                Payroll PDF {code}
-              </button>
+          <div className="grid w-full min-w-0 gap-2 rounded-lg border border-slate-800 bg-slate-950/40 p-2 sm:w-[632px] sm:grid-cols-[minmax(0,1fr)_208px]">
+            <div className="grid min-w-0 gap-2">
+              {PAYROLL_REPORT_LOCATIONS.map(({ code, label }) => (
+                <div key={code} role="group" aria-label={`${label} payroll reports`} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)] items-stretch gap-2">
+                  <button
+                    type="button"
+                    onClick={() => handlePayrollPdfReport(code)}
+                    disabled={loading}
+                    className="inline-flex min-w-0 items-center justify-center gap-2 rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-3 py-2 text-xs font-semibold text-cyan-300 transition hover:bg-cyan-500/20 disabled:opacity-60 sm:text-sm"
+                  >
+                    <FileText size={16} className="shrink-0" />
+                    Payroll PDF {code}
+                  </button>
 
-              <button
-                type="button"
-                onClick={() => handlePayrollPdfReport(code, true)}
-                disabled={loading}
-                className="inline-flex min-w-0 items-center justify-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-300 transition hover:bg-amber-500/20 disabled:opacity-60 sm:text-sm"
-              >
-                <FileText size={16} className="shrink-0" />
-                Excluded Payroll PDF {code}
+                  <button
+                    type="button"
+                    onClick={() => handlePayrollPdfReport(code, true)}
+                    disabled={loading}
+                    className="inline-flex min-w-0 items-center justify-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-300 transition hover:bg-amber-500/20 disabled:opacity-60 sm:text-sm"
+                  >
+                    <FileText size={16} className="shrink-0" />
+                    Excluded Payroll PDF {code}
+                  </button>
+                </div>
+              ))}
+            </div>
+            <div className="grid min-w-0 grid-rows-2 gap-2" data-testid="check-actions">
+              <button type="button" onClick={()=>{if(!getPayrollReserveReadOnly())setManualCheckOpen(true)}} disabled={reserveReadOnly} title={reserveReadOnly ? 'Payroll reserve is read-only' : undefined} className="inline-flex h-10 w-full items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-3 py-2 text-sm font-semibold text-cyan-300 transition hover:bg-cyan-500/20">
+                <FilePlus2 size={17} className="shrink-0" />Blank check
+              </button>
+              <button type="button" onClick={()=>setPrintedChecksOpen(true)} className="inline-flex h-10 w-full items-center justify-center gap-2 whitespace-nowrap rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-3 py-2 text-sm font-semibold text-cyan-300 transition hover:bg-cyan-500/20">
+                <Files size={17} className="shrink-0" />Printed checks
               </button>
             </div>
-          ))}
           </div>
         </div>
       </div>

@@ -46,7 +46,7 @@ test('four PDF buttons share one week selector and produce state-specific titles
     const controls = renderToStaticMarkup(createElement(Report, { employees }))
     assert.equal((controls.match(/<select\b/g) || []).length, 1)
     assert.match(controls, /aria-label="Payroll week"/)
-    assert.equal((controls.match(/<button\b/g) || []).length, 5)
+    assert.equal((controls.match(/<button\b/g) || []).length, 6)
     assert.match(controls, /Blank check/)
     for (const location of ['NJ', 'PA']) {
       assert.match(controls, new RegExp(`Payroll PDF ${location}`))
