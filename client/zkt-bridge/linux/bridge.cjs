@@ -5,6 +5,10 @@ const { createClient } = require('@supabase/supabase-js')
 const ZKLib = require('node-zklib')
 const { COMMANDS } = require('node-zklib/constants')
 const commonImport = require('./common-import.cjs')
+const path = require('node:path')
+const { isDeepStrictEqual } = require('node:util')
+const { createAttendanceScheduler } = require('./attendance-schedule.cjs')
+const { runIdentityOperation, createIntegrationProofStore, reconcileIntegrationProof } = require('./identity-operation.cjs')
 
 const SUPABASE_URL = process.env.SUPABASE_URL
 const SUPABASE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_KEY
@@ -26,9 +30,32 @@ if (!SUPABASE_URL || !SUPABASE_KEY) {
   process.exit(1)
 }
 
+function boundedFetch(input, init = {}) {
+  const timeout = AbortSignal.timeout(30000)
+  const signal = init.signal ? AbortSignal.any([init.signal, timeout]) : timeout
+  return fetch(input, { ...init, signal })
+}
+
 const supabase = createClient(SUPABASE_URL, SUPABASE_KEY, {
   auth: { persistSession: false, autoRefreshToken: false },
+  global: { fetch: boundedFetch },
 })
+const integrationProofStore = createIntegrationProofStore(path.resolve(process.env.ZKT_INTEGRATION_PROOF_FILE
+  || path.join(__dirname, '.integration-proof.json')))
+let stopping = false
+
+function identityDependencies(command) {
+  return { client: supabase, withZkt, verifyDevice: verifyAttendanceDevice, deviceKey: VERIFIED_DEVICE_KEY,
+    serialNumber: VERIFIED_SERIAL_NUMBER, plant: PLANT_LOCATION, proofStore: integrationProofStore,
+    completeCommand: async (id, result, pickedAt) => {
+      await markCommandDone(id, result, pickedAt)
+      if (command?.id === id) command.queueAcknowledged = true
+    },
+    failCommand: async (id, error, pickedAt) => {
+      await markCommandError(id, error, pickedAt)
+      if (command?.id === id) command.queueAcknowledged = true
+    } }
+}
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -55,14 +82,6 @@ function isBridgeActive(date = new Date()) {
   }
 
   return hour >= ACTIVE_START_HOUR || hour < ACTIVE_END_HOUR
-}
-
-function autoPullSlotKey(date) {
-  const yyyy = date.getFullYear()
-  const mm = String(date.getMonth() + 1).padStart(2, '0')
-  const dd = String(date.getDate()).padStart(2, '0')
-  const hh = String(date.getHours()).padStart(2, '0')
-  return `${yyyy}-${mm}-${dd}-${hh}`
 }
 
 function normalizePlantLocation(value) {
@@ -166,15 +185,17 @@ async function withDisabledZkt(callback) {
 }
 
 function normalizeZktUsers(result) {
+  if (result?.err) throw new Error('ZKT user inventory read was incomplete')
   if (Array.isArray(result)) return result
   if (Array.isArray(result?.data)) return result.data
-  return []
+  throw new Error('ZKT user inventory returned an unsupported response')
 }
 
 function normalizeZktLogs(result) {
+  if (result?.err) throw new Error('ZKT attendance read was incomplete')
   if (Array.isArray(result)) return result
   if (Array.isArray(result?.data)) return result.data
-  return []
+  throw new Error('ZKT attendance returned an unsupported response')
 }
 
 function toPositiveInt(value, fallback = 0) {
@@ -651,6 +672,7 @@ async function insertAttendanceLogs(logs, identity = null) {
 }
 
 async function runPullAttendance() {
+  await reconcileIntegrationProof(identityDependencies())
   const { logs, identity } = await withZkt(async (zk) => ({
     identity: await verifyAttendanceDevice(zk),
     logs: normalizeZktLogs(await zk.getAttendances()),
@@ -679,10 +701,11 @@ async function getPendingCommands() {
   // Filter with the existing normalization rules. Page past foreign/malformed
   // payloads so they cannot hide PA work behind the first ten queue rows.
   for (let offset = 0; commands.length < 5; offset += pageSize) {
-    const { data, error } = await supabase
+    let query = supabase
       .from('zkt_bridge_commands')
       .select('*')
-      .eq('status', PLANT_LOCATION === 'PA' ? 'pending_pa' : 'pending')
+    query = PLANT_LOCATION === 'PA' ? query.in('status', ['pending_pa', 'pending']) : query.eq('status', 'pending')
+    const { data, error } = await query
       .order('created_at', { ascending: true })
       .order('id', { ascending: true })
       .range(offset, offset + pageSize - 1)
@@ -696,30 +719,48 @@ async function getPendingCommands() {
   return commands.slice(0, 5)
 }
 
-async function markCommandRunning(commandId) {
-  const { error } = await supabase
+async function markCommandRunning(command) {
+  const expected = command.status
+  if (!(PLANT_LOCATION === 'PA' ? ['pending_pa', 'pending'] : ['pending']).includes(expected)) return null
+  const pickedAt = new Date().toISOString()
+  const { data, error } = await supabase
     .from('zkt_bridge_commands')
-    .update({ status: 'running', picked_at: new Date().toISOString(), error: null })
-    .eq('id', commandId)
+    .update({ status: 'running', picked_at: pickedAt, error: null })
+    .eq('id', command.id)
+    .eq('status', expected)
+    .select('id,picked_at')
   if (error) throw error
+  return data?.length === 1 && data[0].id === command.id && data[0].picked_at ? data[0] : null
 }
 
-async function markCommandDone(commandId, result) {
-  const { error } = await supabase
+async function markCommandDone(commandId, result, pickedAt) {
+  if (!pickedAt) throw new Error('Owned command claim required before completion')
+  const savedResult = safeJson(result)
+  const { data, error } = await supabase
     .from('zkt_bridge_commands')
     .update({
       status: 'done',
-      result: safeJson(result),
+      result: savedResult,
       error: null,
       finished_at: new Date().toISOString(),
     })
     .eq('id', commandId)
+    .eq('status', 'running')
+    .eq('picked_at', pickedAt)
+    .select('id')
   if (error) throw error
+  if (data?.length === 1) return
+  const { data: existing, error: readError } = await supabase.from('zkt_bridge_commands')
+    .select('status,picked_at,result').eq('id', commandId).single()
+  if (readError) throw readError
+  if (existing?.status !== 'done' || Date.parse(existing.picked_at) !== Date.parse(pickedAt)
+    || !isDeepStrictEqual(existing.result, savedResult)) throw new Error('Command completion lost its owned queue claim')
 }
 
-async function markCommandError(commandId, err) {
+async function markCommandError(commandId, err, pickedAt) {
+  if (!pickedAt) throw new Error('Owned command claim required before failure acknowledgement')
   const message = errorText(err)
-  const { error } = await supabase
+  const { data, error } = await supabase
     .from('zkt_bridge_commands')
     .update({
       status: 'error',
@@ -728,12 +769,24 @@ async function markCommandError(commandId, err) {
       finished_at: new Date().toISOString(),
     })
     .eq('id', commandId)
+    .eq('status', 'running')
+    .eq('picked_at', pickedAt)
+    .select('id')
   if (error) throw error
+  if (data?.length === 1) return
+  const { data: existing, error: readError } = await supabase.from('zkt_bridge_commands')
+    .select('status,picked_at,error').eq('id', commandId).single()
+  if (readError) throw readError
+  if (existing?.status !== 'error' || Date.parse(existing.picked_at) !== Date.parse(pickedAt)
+    || existing.error !== message) throw new Error('Command failure lost its owned queue claim')
 }
 
 async function executeCommand(command) {
   const payload = command.payload || {}
 
+  if (command.command === 'identity_disable_employee' || command.command === 'identity_activate_employee') {
+    return runIdentityOperation(command, identityDependencies(command))
+  }
   if (command.command === 'test') return await runZktTest()
   if (command.command === 'pull_attendance') return await runPullAttendance()
   if (command.command === 'sync_employees') return await runSyncEmployees(payload)
@@ -747,26 +800,30 @@ async function executeCommand(command) {
 }
 
 async function processCommands(commission = false) {
+  await reconcileIntegrationProof(identityDependencies())
   const commands = await getPendingCommands()
   let processed = 0
 
   for (const command of commands) {
-    if (!commission && !isBridgeActive()) break
+    if (stopping || !commission && !isBridgeActive()) break
 
     logStep(`Processing ${command.command} ${command.id} plant=${commandPlantLocation(command)}`)
     try {
-      await markCommandRunning(command.id)
+      const claim = await markCommandRunning(command)
+      if (!claim) continue
+      command.picked_at = claim.picked_at
       const result = await withTimeout(
         executeCommand(command),
         COMMAND_TIMEOUT_MS,
         `Command timeout: ${command.command}`,
-        (err) => markCommandError(command.id, err)
+        command.command.startsWith('identity_') ? undefined : (err) => markCommandError(command.id, err, command.picked_at)
       )
-      await markCommandDone(command.id, result)
+      if (!command.command.startsWith('identity_')) await markCommandDone(command.id, result, command.picked_at)
       logStep(`Done ${command.command}`)
     } catch (err) {
       logStep(`Error ${command.command}: ${errorText(err)}`)
-      await markCommandError(command.id, err)
+      if (err.code === 'INTEGRATION_ACK_PENDING' || err.code === 'INTEGRATION_OUTCOME_UNCERTAIN') break
+      if (!err.queueAcknowledged && !command.queueAcknowledged && command.picked_at) await markCommandError(command.id, err, command.picked_at)
     }
     processed += 1
     await sleep(700)
@@ -778,7 +835,7 @@ let bridgeCyclePromise = null
 let cycleRequested = false
 
 async function processBridgeIfActive(reason) {
-  if (!isBridgeActive()) {
+  if (stopping || !isBridgeActive() && !integrationProofStore.load()) {
     logStep(`Command wake ignored (${reason}): outside active window`)
     return
   }
@@ -796,12 +853,14 @@ async function processBridgeIfActive(reason) {
         cycleRequested = false
         let processed
         do {
+          if (stopping) break
+          await reconcileIntegrationProof(identityDependencies())
           if (!isBridgeActive()) break
           await runAutoPullIfDue()
-          if (!isBridgeActive()) break
+          if (stopping || !isBridgeActive()) break
           processed = await processCommands()
         } while (processed > 0)
-      } while (cycleRequested && isBridgeActive())
+      } while (cycleRequested && !stopping && isBridgeActive())
     } finally {
       bridgeCyclePromise = null
     }
@@ -832,32 +891,69 @@ function startWakeSubscription() {
   return channel
 }
 
-const completedAutoPullSlots = new Set()
+let attendanceWakeTimer = null
+const attendanceScheduler = createAttendanceScheduler({
+  hours: AUTO_PULL_HOURS,
+  now: () => new Date(),
+  stateFile: path.resolve(process.env.ZKT_ATTENDANCE_STATE_FILE || path.join(__dirname, '.attendance-schedule.json')),
+  retryBaseMs: 30000,
+  retryMaxMs: 300000,
+  run: async () => {
+    try {
+      return await withTimeout(runPullAttendance(), COMMAND_TIMEOUT_MS, 'Auto pull timeout: pull_attendance')
+    } catch (error) {
+      logStep(`Auto pull attendance error: ${errorText(error)}`)
+      throw error
+    }
+  },
+  onEvent: (event, fields) => {
+    if (event === 'attendance_started') logStep(`Auto pull attendance started for ${fields.slotKey}`)
+    if (event === 'attendance_retry_scheduled') {
+      logStep(`Auto pull attendance retry scheduled: ${JSON.stringify({ slotKey: fields.slotKey, attempt: fields.attempt,
+        nextRetryAt: new Date(fields.nextRetryAt).toISOString() })}`)
+    }
+  },
+})
+
+function scheduleAttendanceWake() {
+  clearTimeout(attendanceWakeTimer)
+  attendanceWakeTimer = null
+  if (stopping) return
+  const delay = attendanceScheduler.nextDelayMs()
+  if (delay === null) return
+  attendanceWakeTimer = setTimeout(() => {
+    attendanceWakeTimer = null
+    requestBridgeCycle('attendance retry or catch-up')
+  }, Math.max(1000, Math.min(delay, POLL_INTERVAL_MS)))
+  attendanceWakeTimer.unref?.()
+}
 
 async function runAutoPullIfDue(now = new Date()) {
-  if (!AUTO_PULL_HOURS.includes(now.getHours())) return
-
-  const slotKey = autoPullSlotKey(now)
-  if (completedAutoPullSlots.has(slotKey)) return
-
-  completedAutoPullSlots.add(slotKey)
-  logStep(`Auto pull attendance started for ${slotKey}`)
-
   try {
-    const result = await withTimeout(
-      runPullAttendance(),
-      COMMAND_TIMEOUT_MS,
-      'Auto pull timeout: pull_attendance'
-    )
-    logStep(`Auto pull attendance done: ${JSON.stringify(safeJson(result))}`)
-  } catch (err) {
-    logStep(`Auto pull attendance error: ${errorText(err)}`)
-  }
+    const outcome = await attendanceScheduler.tick(now)
+    if (outcome.status === 'completed') {
+      const result = outcome.result
+      logStep(`Auto pull attendance done: ${JSON.stringify({ ok: true, slotKey: outcome.slot.slotKey,
+        total: result.total, inserted: result.inserted, skipped: result.skipped })}`)
+    }
+    return outcome
+  } finally { scheduleAttendanceWake() }
+}
 
-  if (completedAutoPullSlots.size > AUTO_PULL_HOURS.length * 7) {
-    const keep = new Set(Array.from(completedAutoPullSlots).slice(-AUTO_PULL_HOURS.length * 7))
-    completedAutoPullSlots.clear()
-    keep.forEach((slot) => completedAutoPullSlots.add(slot))
+async function closeAttendanceScheduler() {
+  clearTimeout(attendanceWakeTimer)
+  attendanceWakeTimer = null
+  await attendanceScheduler.close()
+}
+
+async function stopBridge() {
+  stopping = true
+  await closeAttendanceScheduler()
+  if (bridgeCyclePromise) await bridgeCyclePromise.catch(() => {})
+  if (typeof supabase.removeAllChannels === 'function') {
+    let timer
+    try { await Promise.race([supabase.removeAllChannels(), new Promise(resolve => { timer = setTimeout(resolve, 5000) })]) }
+    finally { clearTimeout(timer) }
   }
 }
 
@@ -875,7 +971,7 @@ async function main() {
 
   let lastActiveState = null
 
-  while (true) {
+  while (!stopping) {
     try {
       const now = new Date()
       const active = isBridgeActive(now)
@@ -885,7 +981,7 @@ async function main() {
         lastActiveState = active
       }
 
-      if (active) {
+      if (active || integrationProofStore.load()) {
         requestBridgeCycle('fallback poll')
       }
     } catch (err) {
@@ -893,6 +989,13 @@ async function main() {
     }
     await sleep(POLL_INTERVAL_MS)
   }
+}
+
+if (require.main === module) {
+  let shutdown
+  const stop = () => { shutdown ||= stopBridge().then(() => process.exit(0), () => process.exit(1)) }
+  process.once('SIGTERM', stop)
+  process.once('SIGINT', stop)
 }
 
 if(require.main===module)(async()=>{
@@ -904,3 +1007,6 @@ if(require.main===module)(async()=>{
   logStep(`Fatal: ${errorText(err)}`)
   process.exit(1)
 })
+
+module.exports = { executeCommand, runPullAttendance, runAutoPullIfDue, processBridgeIfActive, withTimeout,
+  closeAttendanceScheduler, attendanceScheduler, boundedFetch, stopBridge, processCommands }

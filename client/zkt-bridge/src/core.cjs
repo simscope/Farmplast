@@ -4,6 +4,7 @@ const fs = require("fs"),
   os = require("os"),
   net = require("net");
 const { spawn } = require("child_process");
+const {createAttendanceSchedule} = require('../linux/attendance-schedule.cjs');
 const PS32 = "C:\\Windows\\SysWOW64\\WindowsPowerShell\\v1.0\\powershell.exe";
 const MODE = "official_zkteco_sdk_com_32bit_powershell";
 const fail = (message, code = "COMMAND_ERROR") =>
@@ -270,7 +271,7 @@ async function powershell(
 }
 async function dispatch(
   command,
-  { db, sdk, cfg, signal, log = () => {}, now = () => Date.now() },
+  { db, sdk, cfg, signal, log = () => {}, now = () => Date.now(), recordIntegration = () => {} },
 ) {
   const payload = validate(command, cfg.plant || 'NJ');
   check(signal);
@@ -293,37 +294,57 @@ async function dispatch(
         readOnly: cfg.commonAttendance && command.command==='pull_attendance',
         includeUsers: cfg.commonAttendance && command.command==='pull_attendance',
         verifyUser: cfg.commonAttendance && command.command==='sync_one_employee',
+        ...(command.command==='identity_disable_employee'?{absenceOnly:user?.absenceOnly===true}:{}),
       },
       { signal, timeoutMs: cfg.childMs },
     );
     check(signal);
     log("sdk_finished", context);
+    if(r.deviceUnlockVerified===false || r.code==='SDK_DEVICE_UNLOCK_UNVERIFIED')throw fail('Terminal reader unlock was not verified; further SDK operations are blocked','SDK_DEVICE_UNLOCK_UNVERIFIED');
+    if(r.deviceRefreshVerified===false || r.code==='SDK_DEVICE_REFRESH_UNVERIFIED')throw fail('Terminal recognition cache refresh was not verified; further SDK operations are blocked','SDK_DEVICE_REFRESH_UNVERIFIED');
+    if(r.userWriteVerified===false || r.code==='SDK_USER_WRITE_UNVERIFIED')throw fail('Terminal account write outcome was not verified; further SDK operations are blocked','SDK_USER_WRITE_UNVERIFIED');
     if (!r.ok)
-      throw fail(r.error || r.message || "SDK operation failed", "SDK_FAILURE");
+      throw fail((r.error || r.message || "SDK operation failed")+(typeof r.stage==='string'&&/^[a-z_]{1,64}$/.test(r.stage)?` (SDK stage: ${r.stage})`:''), "SDK_FAILURE");
     return r;
   };
   if (command.command === "test") return callSdk();
   if (command.command.startsWith('identity_')) {
     if (!cfg.deviceKey || payload.device_key !== cfg.deviceKey) throw fail('Verified device key required','DEVICE');
     const job = await db.claimIntegration(payload.operation_id,cfg.deviceKey,signal);
+    const expectedAction=command.command==='identity_activate_employee'?'activate':'disable';
+    if(!job || job.id!==payload.operation_id || job.action!==expectedAction || job.target!==cfg.plant ||
+      (job.device_key && job.device_key!==cfg.deviceKey) || typeof job.claim_token!=='string' || !job.claim_token ||
+      (job.expectedSerialNumber && job.expectedSerialNumber!==cfg.serialNumber) ||
+      !/^[0-9]+$/.test(String(job.terminal_user_id||'')) || !job.employee_id)throw fail('Claimed operation does not match this device and action','IDENTITY');
     let result;
     try {
       if (job.action === 'activate') {
         const emp = await db.employee(job.employee_id,signal);
-        if (!emp.active || String(emp.zkt_user_id) !== job.terminal_user_id) throw fail('Stale employee activation','IDENTITY');
+        if (!emp.active || (emp.plant_location && emp.plant_location!==cfg.plant) || String(emp.zkt_user_id) !== job.terminal_user_id) throw fail('Stale employee activation','IDENTITY');
         result = await callSdk(employeePayload({...emp,zkt_enabled:true}));
       } else {
-        result = await callSdk({userId:job.terminal_user_id,enabled:false});
+        const absenceOnly=job.disableOwnershipVerified!==true;
+        result = await callSdk({userId:job.terminal_user_id,enabled:false,absenceOnly,
+          expectedName:typeof job.currentConfiguredTerminalName==='string'?job.currentConfiguredTerminalName.trim().slice(0,24):null});
+        if(absenceOnly && !(result.state==='absent' && result.inventoryComplete===true && Number.isSafeInteger(result.inventoryCount) && result.inventoryCount>=0 &&
+          result.inventoryCountBefore===result.inventoryCount && result.inventoryCountAfter===result.inventoryCount))throw fail('Unmapped terminal identity absence was not fully verified','IDENTITY');
       }
       if (result.serialNumber !== cfg.serialNumber || result.readBackVerified !== true || String(result.userId) !== job.terminal_user_id || result.enabled !== (job.action==='activate')) {
         throw fail('Device acknowledgement did not verify requested identity/state','IDENTITY');
       }
     } catch(e) {
-      await db.finishIntegration(job.id,job.claim_token,{ok:false,error:'Device outcome unverified; number remains reserved'},AbortSignal.timeout(15000));
+      const proof={id:job.id,claimToken:job.claim_token,result:{ok:false,error:'Device outcome unverified; number remains reserved'},uncertain:['SDK_TIMEOUT','CHILD_NOT_TERMINATED','SDK_OUTPUT_LIMIT','SDK_DEVICE_UNLOCK_UNVERIFIED','SDK_DEVICE_REFRESH_UNVERIFIED','SDK_USER_WRITE_UNVERIFIED'].includes(e.code)};
+      recordIntegration(proof);
+      await db.finishIntegration(job.id,job.claim_token,proof.result,AbortSignal.timeout(15000));
+      recordIntegration({...proof,acknowledged:true});
       throw e;
     }
+    const queueResult={ok:true,operation_id:job.id,employee_id:job.employee_id,target:job.target,serialNumber:result.serialNumber,readBackVerified:true,enabled:result.enabled};
+    const proof={id:job.id,claimToken:job.claim_token,result:safe(result),queueResult};
+    recordIntegration(proof);
     await db.finishIntegration(job.id,job.claim_token,result,signal);
-    return {ok:true,operation_id:job.id,employee_id:job.employee_id,target:job.target,serialNumber:result.serialNumber,readBackVerified:true,enabled:result.enabled};
+    recordIntegration({...proof,acknowledged:true});
+    return queueResult;
   }
   if (command.command === "sync_one_employee") {
     const id = payload.employee_id || payload.id;
@@ -442,12 +463,12 @@ function stateStore(dir) {
       ? JSON.parse(fs.readFileSync(autoFile, "utf8"))
       : [];
   return {
+    scheduleFile: path.join(dir, 'attendance-schedule.json'),
     autoDone,
-    markAuto: (key) =>
-      fs.writeFileSync(
-        autoFile,
-        JSON.stringify([...autoDone().slice(-60), key]),
-      ),
+    markAuto: (key) => {
+      fs.writeFileSync(autoFile+'.tmp',JSON.stringify([...new Set([...autoDone().slice(-60),key])]),{mode:0o600});
+      fs.renameSync(autoFile+'.tmp',autoFile);
+    },
     read: () =>
       fs.existsSync(journal)
         ? JSON.parse(fs.readFileSync(journal, "utf8"))
@@ -474,16 +495,35 @@ class Worker {
     log = () => {},
     redact = redactor(),
     shutdown = new AbortController(),
+    now = () => Date.now(),
   }) {
-    Object.assign(this, { db, sdk, cfg, store, log, redact, shutdown });
+    Object.assign(this, { db, sdk, cfg, store, log, redact, shutdown, now });
     this.active = null;
     this.again = false;
-    this.autoRetryAfter=new Map();
+    this.schedule=cfg.autoHours?.length?createAttendanceSchedule({hours:cfg.autoHours,stateFile:store.scheduleFile,now:()=>new Date(this.now()),getCompleted:()=>store.autoDone()}):null;
   }
   async finish(entry) {
+    if(entry.integration){
+      const proof=entry.integration;
+      let changed=false;
+      if(proof.uncertain)this.store.halt();
+      if(!proof.acknowledged){
+        await this.db.finishIntegration(proof.id,proof.claimToken,proof.result,AbortSignal.timeout(15000));
+        proof.acknowledged=true;
+        changed=true;
+      }
+      if(proof.result.ok===true && entry.terminal?.status!=='done'){
+        if(proof.queueResult?.ok!==true)throw fail('Verified integration journal has no queue result','STATE');
+        entry.terminal={status:'done',result:proof.queueResult,error:null,finished_at:new Date(this.now()).toISOString()};changed=true;
+      }else if(!entry.terminal){entry.terminal={status:'error',result:{ok:false,error:'Device outcome unverified; number remains reserved'},error:'Device outcome unverified; number remains reserved',finished_at:new Date(this.now()).toISOString()};changed=true;}
+      if(changed)this.store.write(entry);
+    }
     if (entry.auto) {
-      if(this.cfg.commonAttendance && entry.terminal?.status==='error')this.autoRetryAfter.set(entry.id,Date.now()+60000);
-      else this.store.markAuto(entry.id);
+      const candidate=entry.autoSlot || {slotKey:entry.id};
+      if(entry.terminal?.status==='done' && entry.terminal.result?.ok===true){
+        this.schedule?.succeed(candidate,new Date(this.now()));
+        this.store.markAuto(entry.id);
+      }else this.schedule?.fail(candidate,new Date(this.now()));
       this.store.clear();
       return;
     }
@@ -505,23 +545,28 @@ class Worker {
   async processOne() {
     const prior = this.store.read();
     if (prior) {
-      if (!prior.terminal) this.store.halt();
+      if (!prior.terminal && !prior.integration) this.store.halt();
       await this.finish(prior);
     }
     if (this.shutdown.signal.aborted || this.store.halted()) return false;
-    let command = await this.db.pending(AbortSignal.timeout(15000));
+    let command;
+    try{command=await this.db.pending(AbortSignal.timeout(15000));}
+    catch(error){
+      // A queue/DNS outage can occur before selecting the due automatic slot.
+      // Persist its retry delay too, instead of repeatedly waking at zero delay.
+      const slot=this.schedule?.next(new Date(this.now()));
+      if(slot)this.schedule.fail(slot,new Date(this.now()));
+      throw error;
+    }
     if (!command && this.cfg.autoHours?.length) {
-      const d = new Date(),
-        day = `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
-      const hour = this.cfg.autoHours
-        .filter((h) => h <= d.getHours())
-        .find((h) => !this.store.autoDone().includes(`auto:${day}:${h}`) && (this.autoRetryAfter.get(`auto:${day}:${h}`)||0)<=Date.now());
-      if (hour !== undefined)
+      const slot=this.schedule.next(new Date(this.now()));
+      if (slot)
         command = {
-          id: `auto:${day}:${hour}`,
+          id: slot.slotKey,
           command: "pull_attendance",
           payload: {},
           auto: true,
+          autoSlot:slot,
         };
     }
     if (!command) return false;
@@ -532,6 +577,7 @@ class Worker {
         command: command.command,
         pickedAt,
         auto: command.auto === true,
+        ...(command.autoSlot?{autoSlot:command.autoSlot}:{}),
       };
     this.store.write(entry);
     const claimed =
@@ -561,6 +607,7 @@ class Worker {
         cfg: this.cfg,
         signal: controller.signal,
         log: this.log,
+        recordIntegration:proof=>{entry.integration=proof;this.store.write(entry);},
       });
       terminal = { status: "done", result: safe(result), error: null };
     } catch (e) {
@@ -571,11 +618,12 @@ class Worker {
         result: { ok: false, error: message },
       };
       if (
-        ["SDK_TIMEOUT", "CHILD_NOT_TERMINATED", "SDK_OUTPUT_LIMIT"].includes(
+        ["SDK_TIMEOUT", "CHILD_NOT_TERMINATED", "SDK_OUTPUT_LIMIT", "SDK_DEVICE_UNLOCK_UNVERIFIED", "SDK_DEVICE_REFRESH_UNVERIFIED", "SDK_USER_WRITE_UNVERIFIED"].includes(
           e.code,
         )
       )
         this.store.halt();
+      if(entry.integration?.uncertain)this.store.halt();
       this.log("command_failed", { ...ctx, code: e.code || "COMMAND_ERROR" });
     } finally {
       clearTimeout(timer);
@@ -614,6 +662,7 @@ class Worker {
     })();
     return this.active;
   }
+  nextAutoDelayMs(){return this.schedule?.nextDelayMs(new Date(this.now()))??null;}
   async close() {
     this.shutdown.abort();
     if (this.active) await this.active.catch(() => {});

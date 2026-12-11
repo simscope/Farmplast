@@ -1,5 +1,6 @@
 "use strict";
 const { fail } = require("./core.cjs");
+const {isDeepStrictEqual}=require('node:util');
 function supabaseAdapter(client, plant = 'NJ', commonAttendance=false) {
   const queueStatus = commonAttendance ? 'pending_attendance' : plant === 'PA' ? 'pending_pa' : 'pending';
   const unwrap = async (q) => {
@@ -87,9 +88,20 @@ function supabaseAdapter(client, plant = 'NJ', commonAttendance=false) {
     claimIntegration: (id,deviceKey,signal) => unwrap(client.rpc('claim_employee_integration',{
       p_operation_id:id,p_device_key:deviceKey,
     }).abortSignal(signal)),
-    finishIntegration: (id,claimToken,result,signal) => unwrap(client.rpc('finish_employee_integration',{
-      p_operation_id:id,p_claim_token:claimToken,p_result:result,
-    }).abortSignal(signal)),
+    finishIntegration: async (id,claimToken,result,signal) => {
+      try{return await unwrap(client.rpc('finish_employee_integration',{
+        p_operation_id:id,p_claim_token:claimToken,p_result:result,
+      }).abortSignal(signal));}
+      catch(error){
+        // The response may have been lost after PostgreSQL committed. Verify
+        // this exact claim/proof rather than repeating a physical SDK action.
+        let saved;
+        try{saved=await unwrap(client.from('employee_integration_operations').select('id,status,claim_token,result')
+          .eq('id',id).single().abortSignal(signal));}catch{throw error;}
+        if(saved?.id===id && saved.claim_token===claimToken && saved.status===(result?.ok===true?'succeeded':'failed') && isDeepStrictEqual(saved.result,result))return saved;
+        throw error;
+      }
+    },
   };
 }
 function memoryAdapter() {

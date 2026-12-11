@@ -358,6 +358,23 @@ test("scheduled attendance runs once per local day/hour, with no queue row mutat
     await f.cleanup();
   }
 });
+test('a pre-SDK Cloud queue failure persists retry backoff and never causes a zero-delay loop',async()=>{
+  let time=Date.now(),calls=0,available=false;
+  const f=fixture({now:()=>time,cfg:{...cfg(),autoHours:[0]},sdk:async()=>{calls++;return{ok:true,logs:[]};}});
+  const pending=f.db.pending;
+  f.db.pending=async signal=>{if(!available)throw Error('fetch failed');return pending(signal);};
+  try{
+    await assert.rejects(f.worker.wake(),/fetch failed/);
+    assert.equal(calls,0);assert.equal(f.worker.nextAutoDelayMs(),30000);
+    const restarted=new c.Worker({db:f.db,sdk:f.worker.sdk,cfg:f.worker.cfg,store:c.stateStore(f.dir),now:()=>time});
+    assert.equal(restarted.nextAutoDelayMs(),30000);
+    available=true;
+    await restarted.wake();assert.equal(calls,0);
+    time+=30000;
+    await restarted.wake();assert.equal(calls,1);
+    await restarted.close();
+  }finally{await f.cleanup();}
+});
 test("SDK failure preserves error result without marking employee synced or logging secret", async () => {
   const db = memoryAdapter();
   db.employee = async () => ({

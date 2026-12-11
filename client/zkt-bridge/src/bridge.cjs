@@ -124,6 +124,11 @@ async function main() {
       );
     const file = path.resolve(arg("--config"));
     env = { ...require("dotenv").parse(fs.readFileSync(file)), ...process.env };
+    if(arg('--lookback-days')!==undefined){
+      const days=Number(arg('--lookback-days'));
+      if(!allOnce || !Number.isInteger(days) || days<1 || days>31)throw core.fail('--lookback-days requires --pull-all-once and a value from 1 to 31','CONFIG');
+      env.ZKT_ATTENDANCE_LOOKBACK_DAYS=String(days);
+    }
     if (
       !env.SUPABASE_URL ||
       !(env.SUPABASE_SERVICE_ROLE_KEY || env.SUPABASE_KEY)
@@ -200,18 +205,22 @@ async function main() {
     const h = new Date().getHours();
     return h >= cfg.startHour && h < cfg.endHour;
   };
+  let retryTimer;
+  const armRetry=()=>{
+    clearTimeout(retryTimer);
+    if(closing || !withinHours() || worker.store.halted())return;
+    const delay=worker.nextAutoDelayMs();
+    if(delay!==null && delay<cfg.pollMs)retryTimer=setTimeout(wake,Math.max(1000,delay));
+  };
   const wake = () => {
     if (withinHours() && !closing)
-      worker
-        .wake()
-        .catch((e) =>
-          log("worker_error", { code: e.code || "DATABASE_OR_STATE" }),
-        );
+      worker.wake().catch((e)=>log('worker_error',{code:e.code||'DATABASE_OR_STATE'})).finally(armRetry);
   };
   async function close() {
     if (closing) return;
     closing = true;
     clearInterval(timer);
+    clearTimeout(retryTimer);
     try {
       if (channel) await client.removeChannel(channel);
     } finally {

@@ -4,7 +4,8 @@
   "version": "1.0.0",
   "main": "bridge.cjs",
   "scripts": {
-    "start": "node bridge.cjs"
+    "start": "node bridge.cjs",
+    "test": "node --test test/bridge-reliability.test.cjs test/identity-operation.test.cjs test/identity-tcp.test.cjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "2.39.7",

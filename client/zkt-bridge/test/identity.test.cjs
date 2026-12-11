@@ -12,7 +12,7 @@ test('identity import retains delayed, malformed and repeated raw rows for DB re
   }
 });
 test('disable requires read-back serial/user/state proof; uncertain SDK outcome cannot acknowledge release',async()=>{
-  const operation={id:'job',claim_token:'claim',employee_id:'employee',action:'disable',terminal_user_id:'3',target:'NJ'};
+  const operation={id:'job',claim_token:'claim',employee_id:'employee',action:'disable',terminal_user_id:'3',target:'NJ',disableOwnershipVerified:true};
   const command={command:'identity_disable_employee',payload:{operation_id:'job',device_key:'nj',plant_location:'NJ'}};
   const outcomes=[];
   const db={claimIntegration:async()=>operation,finishIntegration:async(id,token,result)=>{assert.equal(id,'job');assert.equal(token,'claim');outcomes.push(result)}};
@@ -30,4 +30,25 @@ test('activation uses the claimed period terminal ID, preserving existing legacy
     finishIntegration:async()=>{},
   },sdk:async request=>{uploaded=request.user;return {ok:true,serialNumber:'PA-SERIAL',userId:'101',enabled:true,readBackVerified:true}}});
   assert.equal(uploaded.userId,'101');assert.equal(result.ok,true);
+});
+test('an unmapped device can only acknowledge complete proven absence, never a numeric account match',async()=>{
+ const command={command:'identity_disable_employee',payload:{operation_id:'job',device_key:'nj',plant_location:'NJ'}};
+ const operation={id:'job',claim_token:'claim',employee_id:'employee',action:'disable',terminal_user_id:'110',target:'NJ',disableOwnershipVerified:false};
+ const db={claimIntegration:async()=>operation,finishIntegration:async()=>{}};
+ const base={ok:true,serialNumber:'NJ-SERIAL',userId:'110',enabled:false,readBackVerified:true};
+ for(const result of [base,{...base,state:'absent',inventoryComplete:true,inventoryCount:49,inventoryCountBefore:50,inventoryCountAfter:49}]){
+  await assert.rejects(dispatch(command,{cfg:cfg('NJ'),db,sdk:async request=>{assert.equal(request.absenceOnly,true);return result;}}),/absence/);
+ }
+ const result=await dispatch(command,{cfg:cfg('NJ'),db,sdk:async request=>{
+  assert.equal(request.absenceOnly,true);
+  return {...base,state:'absent',inventoryComplete:true,inventoryCount:49,inventoryCountBefore:49,inventoryCountAfter:49};
+ }});
+ assert.equal(result.ok,true);
+});
+test('cross-device, cross-action and stale claimed operations cannot perform any SDK call',async()=>{
+ const command={command:'identity_disable_employee',payload:{operation_id:'job',device_key:'nj',plant_location:'NJ'}};
+ const operation={id:'job',claim_token:'claim',employee_id:'employee',action:'disable',terminal_user_id:'3',target:'NJ',device_key:'nj',disableOwnershipVerified:true};
+ for(const change of [{id:'other'},{action:'activate'},{target:'PA'},{device_key:'other'},{terminal_user_id:'invalid'}]){
+  await assert.rejects(dispatch(command,{cfg:cfg('NJ'),db:{claimIntegration:async()=>({...operation,...change})},sdk:()=>assert.fail('Unsafe claimed operation must not reach SDK')}),/Claimed operation/);
+ }
 });
