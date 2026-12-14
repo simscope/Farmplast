@@ -40,13 +40,13 @@ const CHECK_COORDS = {
 }
 
 // The trial keeps the figure centered at 45.72 mm. Leave enough space
-// below the payee rule for two 21 pt lines without moving the MICR band.
+// below the payee rule for two 17.5 pt lines without moving the MICR band.
 const LARGE_TEXT_COORDS = {
   ...CHECK_COORDS,
-  amountNumber: { x: 157.9, y: 41.37 },
-  amountWordsLine: { x: 14, y: 55.75, w: 137 },
-  dollarsLabel: { x: 135, y: 51.75 },
-  bank: { x: 20, y: 56.75 },
+  amountNumber: { x: 157.9, y: 42.095 },
+  amountWordsLine: { x: 14, y: 53.25, w: 137 },
+  dollarsLabel: { x: 135, y: 49.25 },
+  bank: { x: 20, y: 54.25 },
 }
 
 function formatDate(value) {
@@ -212,7 +212,7 @@ export default function CheckStockPrint({
   const amountNumber = amount ? `$${amount.dollars}.${amount.fraction}` : ''
   const amountWords = amount?.words ?? ''
   const wordsSize = largeCheckText
-    ? fittedTextSize(amountWords, 113, 21, '21pt', true)
+    ? fittedTextSize(amountWords, 113, 17.5, '17.5pt', true)
     : fittedTextSize(amountWords, 115, 14, '14pt')
   // Very long amounts can use two lines above the rule. Keep the scan area clear.
   const wrapWords = parseFloat(wordsSize) < 10
@@ -344,7 +344,7 @@ export default function CheckStockPrint({
           whiteSpace: 'nowrap',
           ...(largeCheckText ? {
             top: 'auto', bottom: '51.4mm', lineHeight: 1.08,
-            fontSize: fittedTextSize(payeeName, 111, 7.65 * 72 / 25.4, '7.65mm'),
+            fontSize: fittedTextSize(payeeName, 111, 6.375 * 72 / 25.4, '6.375mm'),
           } : {
             fontSize: manual ? fittedTextSize(payeeName, 112, 5.1 * 72 / 25.4, '5.1mm') : '5.1mm',
             lineHeight: 1, maxWidth: manual ? '112mm' : '150mm', overflow: 'hidden',
@@ -387,12 +387,12 @@ export default function CheckStockPrint({
           width: 'max-content',
           minWidth: '34mm',
           fontSize: largeCheckText
-            ? fittedTextSize(amountNumber, 46, 8.7 * 72 / 25.4, '8.7mm')
+            ? fittedTextSize(amountNumber, 46, 7.25 * 72 / 25.4, '7.25mm')
             : fittedTextSize(amountNumber, 46, 5.8 * 72 / 25.4, '5.8mm'),
           fontWeight: 500,
           fontVariantNumeric: 'tabular-nums',
           whiteSpace: 'nowrap',
-          lineHeight: largeCheckText ? '8.7mm' : '6mm',
+          lineHeight: largeCheckText ? '7.25mm' : '6mm',
           textAlign: 'right',
         })}
       >
@@ -404,7 +404,7 @@ export default function CheckStockPrint({
         style={posStyle('amountWordsText', {
           fontWeight: 500,
           ...(largeCheckText ? {
-            top: 'auto', bottom: '33.65mm', width: '115mm',
+            top: 'auto', bottom: '36.15mm', width: '115mm',
             fontSize: wordsSize, lineHeight: 1.05, whiteSpace: 'normal', textWrap: 'balance',
           } : wrapWords ? {
             top: 'auto', bottom: '37.35mm', width: '115mm',

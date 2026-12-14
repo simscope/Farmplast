@@ -27,7 +27,7 @@ const record = () => page.getByTestId('number-record').textContent().then(JSON.p
 const calls = (value,name) => value.calls.filter(call => call.name===name)
 const domNumbers = () => page.locator('.payroll-check-stock').evaluateAll(stocks => stocks.map(stock => stock.dataset.checkNumber))
 const printButton = (host=page) => host.getByRole('button',{name:/^Print (?:new originals|copies)$/,exact:true})
-const largerText = page.getByRole('checkbox',{name:'Larger check text (1.5×)',exact:true})
+const largerText = page.getByRole('checkbox',{name:'Larger check text (+25%)',exact:true})
 
 async function checkText(capturePrint = false) {
   return page.evaluate(capture => {
@@ -49,7 +49,7 @@ async function tryLargerText() {
   const enlarged = await checkText()
   enlarged.forEach(({field,text,size},i) => {
     assert.equal(text,normal[i].text)
-    assert.ok(Math.abs(size - normal[i].size * 1.5) < 0.05,field + ' should grow by 50% for short text')
+    assert.ok(Math.abs(size - normal[i].size * 1.25) < 0.05,field + ' should grow by 25% for short text')
   })
   await largerText.uncheck()
   assert.deepEqual(await checkText(),normal,'Turning off large text restores all three fields')

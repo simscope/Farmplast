@@ -25,7 +25,7 @@ async function open(scenario) {
  else await page.locator('.archived-check-preview').waitFor()
 }
 async function reprint(expectedStocks) {
- const large = page.getByRole('checkbox',{name:'Larger check text (1.5×)',exact:true})
+ const large = page.getByRole('checkbox',{name:'Larger check text (+25%)',exact:true})
  assert.equal(await large.isChecked(),false)
  const sizes = host => host.locator('.payroll-check-payee, .payroll-check-amount, .payroll-check-amount-words')
    .evaluateAll(fields => fields.map(field => parseFloat(getComputedStyle(field).fontSize)))

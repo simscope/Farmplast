@@ -8,7 +8,7 @@ export default function CheckTextSizeToggle({ checked, onChange, disabled }) {
         disabled={disabled}
         onChange={event => onChange(event.target.checked)}
       />
-      Larger check text (1.5×)
+      Larger check text (+25%)
     </label>
   )
 }
