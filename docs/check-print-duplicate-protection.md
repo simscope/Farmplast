@@ -52,3 +52,20 @@ and [Xerox MICR fundamentals](https://download.support.xerox.com/pub/docs/DocuPr
 Browser/PDF geometry does not certify a physical printer, magnetic toner, stock,
 or TD Bank reader acceptance. Use actual-size printing and bank-approved stock
 and printer calibration.
+
+## Font verification
+
+Payroll and manual originals load the same bundled font in the print window.
+Before staging a check, the browser verifies its SHA-256 digest, registers the
+face in that document, then measures each digit and both used symbols (A and C)
+at the actual 12 pt print size. A changed file or incorrect spacing stops the
+attempt before the server grants permission. Copies need no bank font.
+
+The line box is centered 5/16 inch above the 3.5-inch tear edge, between the
+3/16-inch and 7/16-inch limits. See the [MICR placement guide](https://www.morovia.com/manuals/micr4/ch03.php).
+At 12 pt the font's 1438-unit digits are 2.972 mm tall. Before changing the
+digest, validate the replacement's digit outlines, symbol mapping, advances
+and bearings against the [E-13B drawings](https://nvlpubs.nist.gov/nistpubs/Legacy/FIPS/fipspub32-1.pdf).
+Run the payroll numbering browser test and verify a non-payment sample on
+the actual printer. Browser measurements cannot detect driver scaling,
+paper feed offset or insufficient magnetic signal.

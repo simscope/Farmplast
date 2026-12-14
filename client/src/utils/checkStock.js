@@ -30,6 +30,22 @@ export function checkStockPresentation({ checkNumber, printMode = 'copy', origin
 // right edge, not the font's extra right bearing, with the numbered position.
 export const MICR_PITCH_MM = 25.4 / 8
 export const MICR_FONT_SIZE_PT = 12
+export const MICR_FAMILY = 'Farmplast E13B Print'
+export const MICR_TEXT_STYLE = {
+  fontFamily: `'${MICR_FAMILY}'`,
+  fontSize: `${MICR_FONT_SIZE_PT}pt`,
+  fontStyle: 'normal',
+  fontWeight: 400,
+  fontSynthesis: 'none',
+  fontKerning: 'none',
+  fontVariantLigatures: 'none',
+  letterSpacing: '0px',
+  lineHeight: 1,
+  whiteSpace: 'nowrap',
+  direction: 'ltr',
+}
+// Center the line box in the 3/16"–7/16" print band, relative to the tear edge.
+export const MICR_BOTTOM_MM = 25.4 * (5 / 16 - MICR_FONT_SIZE_PT / 72 / 2)
 const MICR_RIGHT_BEARING_MM = 209 / 2048 * MICR_FONT_SIZE_PT * 25.4 / 72
 export function micrPositionRightMm(position) {
   return 25.4 * 5 / 16 + (position - 1) * MICR_PITCH_MM - MICR_RIGHT_BEARING_MM

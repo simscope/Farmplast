@@ -3,7 +3,7 @@ import {usePayrollReserveReadOnly, getPayrollReserveReadOnly} from '../../contex
 import { flushSync } from 'react-dom'
 import { Printer, X } from 'lucide-react'
 import PayrollCheck from './PayrollCheck'
-import micrFontUrl from '../../assets/fonts/MICRE13B.ttf'
+import { prepareMicrFont } from '../../utils/prepareMicrFont'
 import CompanyPayrollCheck from './CompanyPayrollCheck'
 import { getPayrollPaymentDate } from '../../utils/payrollYtd'
 import { assertPaPayrollReady } from '../../utils/payrollTaxSnapshot'
@@ -14,22 +14,6 @@ import {
 import PrintResultPanel from './PrintResultPanel'
 import { preparePayrollReservations, stagePayrollRows, resolvePayrollReservation, cancelUnprintedPayrollReservations } from '../../utils/payrollPrintReservations'
 import { createCheckPrintRequest, confirmCheckPrinted, cancelCheckPrint, claimOriginalCheckPrints, printClaimedCheckOriginals } from '../../utils/checkPrintReservations'
-
-async function prepareMicrFont(target) {
-  const controller=new AbortController()
-  let timer,closedPoll
-  try {
-    const loading=(async()=>{
-      const response=await fetch(micrFontUrl,{signal:controller.signal})
-      if (!response.ok) throw Error('Unable to load the check font. Try Print again.')
-      return new FontFace('MICR E13B',await response.arrayBuffer(),{weight:'400'}).load()
-    })()
-    const timeout=new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('The check font took too long to load. Try Print again.')),20000)})
-    const closed=new Promise((_,reject)=>{closedPoll=setInterval(()=>{if(target.closed) reject(Error('The print window was closed before printing.'))},100)})
-    const font=await Promise.race([loading,timeout,closed])
-    target.document.fonts.add(font)
-  } finally { clearTimeout(timer);clearInterval(closedPoll);controller.abort() }
-}
 
 function recordedDate(item) {
   if (item.recordedCheck) return getPayrollPaymentDate(item.paymentDate)
@@ -74,7 +58,6 @@ export default function PayrollPrintDocument({
   const [edits, setEdits] = useState({})
   const [loading, setLoading] = useState(true)
   const [printing, setPrinting] = useState(false)
-  const [micrPreloaded,setMicrPreloaded]=useState(false)
   const [originalClaims, setOriginalClaims] = useState([])
   const [error, setError] = useState('')
   const [otherPending, setOtherPending] = useState([])
@@ -148,13 +131,13 @@ export default function PayrollPrintDocument({
     busyRef.current=true; setPrinting(true); setError('')
     const target=printWindow || window
     try {
-      await prepareMicrFont(target)
+      if (newCount > 0) await prepareMicrFont(target)
       if (target.closed) return
       if (getPayrollReserveReadOnly()) return
       const datedRows=rows.map((item,index)=>({...item,paymentDate:dates[index]}))
       const staged=await stagePayrollRows(client,week,datedRows,edits)
       if (target.closed) return
-      flushSync(()=>{setRows(staged);setMicrPreloaded(true)})
+      flushSync(() => setRows(staged))
       await new Promise(resolve=>target.requestAnimationFrame(()=>target.requestAnimationFrame(resolve)))
       if (target.closed || getPayrollReserveReadOnly()) return
       const requests = staged.filter(item=>!item.recordedCheck).map(item=>item.printRequest)
@@ -266,7 +249,7 @@ export default function PayrollPrintDocument({
           </div>
         </div>
         {!allNumbered && <p className="mx-auto mt-2 max-w-[215.9mm] text-xs text-slate-300">The check number is reserved before preview. Printing does not save a payment until you confirm Printed — save.</p>}
-        <p className="mx-auto mt-2 max-w-[215.9mm] text-xs text-slate-300">Choose one copy in the print dialog. Saved checks print as non-negotiable copies. Canceled numbers are never reused.</p>
+        <p className="mx-auto mt-2 max-w-[215.9mm] text-xs text-slate-300">Choose US Letter, 100% scale (Actual size), and one copy. Saved checks print as non-negotiable copies. Canceled numbers are never reused.</p>
         {!loading && !allNumbered && <button type="button" className="mt-2 rounded border border-slate-500 px-3 py-1 text-sm" disabled={reserveReadOnly} onClick={()=>{if(getPayrollReserveReadOnly())return;setLoading(true);setPreparation(value=>value+1)}}>Retry reserving numbers</button>}
         {reserveReadOnly && <p role="status" className="mx-auto mt-2 max-w-[215.9mm] text-sm text-amber-200">Payroll reserve is read-only. Open Printed checks to view saved checks.</p>}
         {error ? <p role="alert" className="mx-auto mt-2 max-w-[215.9mm] text-sm text-red-300">{error}</p> : null}
@@ -345,14 +328,14 @@ export default function PayrollPrintDocument({
             {item.grouped_company ? (
               <CompanyPayrollCheck
                 printMode={stockMode} originalPrintPermit={original?.permit}
-                preloadedMicrFont={micrPreloaded} companyName={fullName} groupedItems={item.grouped_items || []} totals={totals}
+                companyName={fullName} groupedItems={item.grouped_items || []} totals={totals}
                 periodStart={week.startText} periodEnd={week.endText}
                 checkNumber={checkNumber} payDate={payDate || item.paymentDate} checkAmount={checkAmount}
               />
             ) : (
               <PayrollCheck
                 printMode={stockMode} originalPrintPermit={original?.permit}
-                preloadedMicrFont={micrPreloaded} employee={employee} fullName={fullName} totals={totals}
+                employee={employee} fullName={fullName} totals={totals}
                 periodStart={week.startText} periodEnd={week.endText}
                 checkNumber={checkNumber} payDate={payDate || item.paymentDate} checkAmount={checkAmount}
               />

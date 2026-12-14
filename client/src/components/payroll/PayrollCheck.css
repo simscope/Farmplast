@@ -1,11 +1,3 @@
-@font-face {
-  font-family: 'MICR E13B';
-  src: url('../../assets/fonts/MICRE13B.ttf') format('truetype');
-  font-weight: normal;
-  font-style: normal;
-  font-display: swap;
-}
-
 .payroll-print-host {
   background: white;
   color: black;
@@ -128,17 +120,6 @@
 .payroll-time-report th {
   background: #efefef;
   font-weight: 700;
-}
-
-.payroll-micr {
-  font-family: 'MICR E13B';
-  font-size: 12pt;
-  font-weight: 400;
-  font-synthesis: none;
-  font-kerning: none;
-  font-variant-ligatures: none;
-  letter-spacing: 0;
-  white-space: nowrap;
 }
 
 @page {

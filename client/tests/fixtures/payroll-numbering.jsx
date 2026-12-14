@@ -148,6 +148,12 @@ export default function Fixture() {
         mode:sheet.querySelector('.payroll-check-stock')?.dataset.printMode,
         active:target.document.documentElement.dataset.checkOriginalPrintActive || null,
         micr:sheet.querySelector('.payroll-micr')?.textContent.trim(),stock:sheet.querySelector('.payroll-check-stock')?.innerText,
+        geometry:[...sheet.querySelectorAll('[data-micr-field]')].map(field=>{
+          const line=field.parentElement.getBoundingClientRect(), stock=field.closest('.payroll-check-stock').getBoundingClientRect()
+          const box=field.getBoundingClientRect(), style=target.getComputedStyle(field)
+          return {pitch:box.width/field.textContent.length, family:style.fontFamily, size:style.fontSize,
+            center:stock.bottom-(line.top+line.bottom)/2, right:stock.right-box.right}
+        }),
         stubs:[...sheet.querySelectorAll('.payroll-stub-copy')].map(stub=>stub.innerText),
       })))
       target.dispatchEvent(new Event('afterprint'))

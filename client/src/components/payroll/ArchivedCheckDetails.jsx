@@ -11,29 +11,21 @@ import { loadArchivedPayrollRestoration } from '../../utils/restoreArchivedPayro
 import { loadManualCheck, isManualCheckVoid } from '../../utils/manualCheckPersistence'
 import PayrollCheck from './PayrollCheck'
 import CompanyPayrollCheck from './CompanyPayrollCheck'
-import micrFontUrl from '../../assets/fonts/MICRE13B.ttf'
 import './PayrollCheck.css'
 
 const money = value => Number(value).toLocaleString('en-US', {style:'currency', currency:'USD'})
 
-export function ArchivedCheckPreview({ view, preloadedMicrFont = false }) {
+export function ArchivedCheckPreview({ view }) {
   const label = view.voided ? 'VOID' : view.pending ? 'PRINT RESULT PENDING' : view.draft ? 'DRAFT' : ''
   if (!view.payDate) return <p className="p-6 text-slate-200">The original check date is unavailable. Saved amounts are shown above.</p>
   return <div className="archived-check-preview" style={{position:'relative', width:'215.9mm', height:'279.4mm', background:'white', color:'black', overflow:'hidden'}}>
     {view.grouped
-      ? <CompanyPayrollCheck {...view.bankProps} printMode="copy" preloadedMicrFont={preloadedMicrFont}/>
-      : <PayrollCheck {...view.bankProps} printMode="copy" archiveLayout={view.archiveLayout} preloadedMicrFont={preloadedMicrFont}/>}
+      ? <CompanyPayrollCheck {...view.bankProps} printMode="copy"/>
+      : <PayrollCheck {...view.bankProps} printMode="copy" archiveLayout={view.archiveLayout}/>}
     {label && (view.kind === 'manual' ? [0, 1, 2] : [0]).map(copy => <div key={copy} aria-label={`${label} check preview`} style={{position:'absolute', top:`${copy * 88.9}mm`, left:0, right:0, height:view.kind === 'manual' ? '88.9mm' : '279.4mm', display:'flex', alignItems:'center', justifyContent:'center', pointerEvents:'none'}}>
       <span style={{transform:'rotate(-18deg)', border:`6px solid ${view.voided ? '#b91c1c' : '#64748b'}`, color:view.voided ? '#b91c1c' : '#64748b', opacity:0.65, fontSize:view.pending ? '35px' : '70px', fontWeight:900, padding:'8px 22px', letterSpacing:'3px'}}>{label}</span>
     </div>)}
   </div>
-}
-
-async function printFont(target, signal) {
-  const response = await fetch(micrFontUrl, {signal})
-  if (!response.ok) throw Error('Unable to load the check font. Try printing again.')
-  const font = await new FontFace('MICR E13B', await response.arrayBuffer(), {weight:'400'}).load()
-  if (!target.closed) target.document.fonts.add(font)
 }
 
 export default function ArchivedCheckDetails({ check, onClose, client = supabase }) {
@@ -92,7 +84,6 @@ export default function ArchivedCheckDetails({ check, onClose, client = supabase
       const base = target.document.createElement('base'); base.href = document.baseURI; target.document.head.prepend(base)
       root = createRoot(target.document.getElementById('archived-check-print'))
       const prepared = (async () => {
-        await printFont(target, controller.signal)
         const detail = await loadPrintedCheckDetails(client, archiveId, {signal:controller.signal})
         // Retain the existing manual-check read and its independent VOID guard.
         if (detail.row.kind === 'manual') {
@@ -112,7 +103,7 @@ export default function ArchivedCheckDetails({ check, onClose, client = supabase
       if (getPayrollReserveReadOnly()) throw Error('Payroll reserve is read only. Printing is unavailable until activation.')
       if (!fresh.canPrint || fresh.checkNumber !== view.checkNumber || fresh.amount !== view.amount || fresh.payDate !== view.payDate) throw Error('The check status changed. Review its current details before reprinting.')
       if (target.closed) return
-      flushSync(() => root.render(<ArchivedCheckPreview view={fresh} preloadedMicrFont/>))
+      flushSync(() => root.render(<ArchivedCheckPreview view={fresh}/>))
       if (getPayrollReserveReadOnly()) throw Error('Payroll reserve is read only. Printing is unavailable until activation.')
       target.focus(); target.print()
     } catch (failure) {

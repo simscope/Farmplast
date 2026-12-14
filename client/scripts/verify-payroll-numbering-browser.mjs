@@ -51,6 +51,14 @@ function assertSnapshot(snapshot,numbers,originalNumbers=numbers) {
     const number = String(numbers[index])
     if(originalNumbers.includes(numbers[index])) {
       assert.equal(stock.mode,'original');assert.equal(stock.active,'true')
+      assert.equal(stock.geometry.length,3)
+      stock.geometry.forEach(({pitch,family,size,center,right},field)=>{
+        assert.match(family,/Farmplast E13B Print/)
+        assert.equal(size,'16px')
+        assert.ok(Math.abs(pitch-12)<0.02)
+        assert.ok(Math.abs(center-30)<0.05)
+        assert.ok(Math.abs(right+209/2048*16-(30+([45,33,21][field]-1)*12))<0.05)
+      })
       assert.ok(stock.micr.replace(/\s/g,'').startsWith(`C${number.padStart(6,'0')}CA`),'The original MICR must contain the same canonical check number')
     } else {
       assert.equal(stock.mode,'copy');assert.equal(stock.micr,undefined);assert.match(stock.stock,/COPY — NOT NEGOTIABLE/)
@@ -80,7 +88,24 @@ try {
   stories.push('Saved NJ payroll copies retain saved number, amount/date and both stub numbers, omit MICR and perform no writes')
 
   await open('new')
+  const damaged=async route=>route.fulfill({body:Buffer.from('invalid font'),contentType:'font/ttf'})
+  await page.route('**/MICRE13B.ttf',damaged)
+  await printButton().click()
+  await page.getByRole('alert').filter({hasText:'Unable to verify the check font'}).first().waitFor()
+  await page.unroute('**/MICRE13B.ttf',damaged)
+  await assertNoOriginal(page)
+  for (const [rule,message] of [['letter-spacing:0.35mm','spacing is incorrect'],['font-family:monospace','has been overridden']]) {
+    const changed=await page.addStyleTag({content:`.payroll-micr { ${rule} !important }`})
+    await printButton().click()
+    await page.getByRole('alert').filter({hasText:message}).first().waitFor()
+    await changed.evaluate(node=>node.remove())
+    await assertNoOriginal(page)
+  }
   value=await record()
+  assert.equal(value.prints.length,0)
+  assert.equal(calls(value,'stage_check_print_v2').length,0)
+  assert.equal(calls(value,'claim_check_original_print_batch').length,0)
+  stories.push('Damaged, overridden or incorrectly spaced MICR fails before staging or claiming. Recovery uses the same reservation')
   assert.deepEqual(await domNumbers(),['99001'])
   assert.equal(value.reserved,1);assert.equal(value.checks.length,0);assert.equal(value.payments.length,0);assert.equal(value.metadata,0)
   await page.emulateMedia({media:'print'})

@@ -1,5 +1,4 @@
 import React from 'react'
-import micrFontUrl from '../../assets/fonts/MICRE13B.ttf'
 import CheckStockPrint from './CheckStockPrint'
 import { canonicalCheckNumber } from '../../utils/checkStock'
 
@@ -534,7 +533,6 @@ export default function PayrollCheck({
   manualFields,
   printMode = 'copy',
   originalPrintPermit,
-  preloadedMicrFont = false,
   archiveLayout = false,
   companyName = 'FARMPLAST LLC',
   companyAddress1 = '125 EAST HALSEY ROAD',
@@ -551,25 +549,6 @@ export default function PayrollCheck({
     <div className="print-payroll-sheet payroll-check-page bg-white" data-archive-layout={archiveLayout && manualFields == null || undefined}
       style={archiveLayout ? { '--archive-payee-font-size':archivePayeeFontSize(getPayeeName(employee, fullName)) } : undefined}>
       <style>{`
-        ${preloadedMicrFont ? '' : `@font-face {
-          font-family: 'MICR E13B';
-          src: url(${micrFontUrl}) format('truetype');
-          font-weight: 400;
-          font-style: normal;
-          font-display: swap;
-        }`}
-
-        .payroll-micr {
-          font-family: 'MICR E13B' !important;
-          font-size: 12pt;
-          font-weight: 400;
-          font-synthesis: none;
-          font-kerning: none;
-          font-variant-ligatures: none;
-          letter-spacing: 0;
-          white-space: nowrap;
-        }
-
         .print-payroll-sheet[data-archive-layout] > .print-modal-sheet > .payroll-check-stock > .payroll-check-payee {
           max-width: 112mm !important;
           font-size: var(--archive-payee-font-size) !important;

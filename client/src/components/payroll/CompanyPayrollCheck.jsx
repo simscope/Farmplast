@@ -1,5 +1,4 @@
 import React from 'react'
-import micrFontUrl from '../../assets/fonts/MICRE13B.ttf'
 import CheckStockPrint from './CheckStockPrint'
 import { canonicalCheckNumber } from '../../utils/checkStock'
 
@@ -272,7 +271,6 @@ export default function CompanyPayrollCheck({
   checkNumber,
   payDate,
   checkAmount,
-  preloadedMicrFont = false,
   printMode = 'copy',
   originalPrintPermit,
   payerName = 'FARMPLAST LLC',
@@ -284,25 +282,6 @@ export default function CompanyPayrollCheck({
   return (
     <div className="print-payroll-sheet payroll-check-page bg-white">
       <style>{`
-        ${preloadedMicrFont ? '' : `@font-face {
-          font-family: 'MICR E13B';
-          src: url(${micrFontUrl}) format('truetype');
-          font-weight: 400;
-          font-style: normal;
-          font-display: swap;
-        }`}
-
-        .payroll-micr {
-          font-family: 'MICR E13B' !important;
-          font-size: 12pt;
-          font-weight: 400;
-          font-synthesis: none;
-          font-kerning: none;
-          font-variant-ligatures: none;
-          letter-spacing: 0;
-          white-space: nowrap;
-        }
-
         .print-payroll-sheet {
           width: 215.9mm;
           height: 279.4mm;

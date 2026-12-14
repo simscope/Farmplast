@@ -6,7 +6,7 @@ import { Printer, X } from 'lucide-react'
 import PayrollCheck from './PayrollCheck'
 import ManualCheckHistory from './ManualCheckHistory'
 import PrintResultPanel from './PrintResultPanel'
-import micrFontUrl from '../../assets/fonts/MICRE13B.ttf'
+import { prepareMicrFont } from '../../utils/prepareMicrFont'
 import { getPayrollPaymentDate } from '../../utils/payrollYtd'
 import { getManualCheckErrors, parseManualCheckAmount } from '../../utils/manualCheck'
 import { supabase } from '../../lib/supabase'
@@ -262,23 +262,14 @@ export default function ManualCheckDialog({ onClose, pendingRequest, onRequestSt
     if (!target) { setErrors(['Allow pop-ups to open the check for printing.']); return }
     printTarget.current = target
     busy.current = true; restorePrintFocus.current = true; setPrinting(true); setErrors([])
-    let root, closedPoll, preparationTimeout
-    const preparationController = new AbortController()
+    let root
     try {
       target.document.open(); target.document.write('<!doctype html><html><head><meta charset="utf-8"><title>Manual check</title><style>@page{size:215.9mm 279.4mm;margin:0}html,body{margin:0;padding:0;background:white;color:black}#manual-check-print{width:215.9mm;margin:0;padding:0}</style></head><body><div id="manual-check-print"></div></body></html>'); target.document.close()
       const base = target.document.createElement('base'); base.href = document.baseURI; target.document.head.prepend(base)
       root = createRoot(target.document.getElementById('manual-check-print')); flushSync(() => root.render(<p>Preparing check…</p>))
       target.addEventListener('pagehide', () => root.unmount(), { once:true }); target.focus()
-      // Fetch font bytes before staging; CSS font loading in about:blank can hang.
-      const prepared = (async () => {
-        const response = await fetch(micrFontUrl, { signal:preparationController.signal })
-        if (!response.ok) throw Error('Unable to load the check font. Try Print check again.')
-        return new FontFace('MICR E13B', await response.arrayBuffer(), { weight:'400' }).load()
-      })()
-      const closed = new Promise(resolve => { closedPoll = setInterval(() => { if (target.closed) resolve('closed') }, 100) })
-      const timeout = new Promise((_, reject) => { preparationTimeout = setTimeout(() => reject(Error('The check took too long to prepare. Try Print check again.')), 20000) })
-      const font = await Promise.race([prepared, closed, timeout]); clearInterval(closedPoll); clearTimeout(preparationTimeout)
-      if (font === 'closed' || target.closed) return
+      if (!savedCheck) await prepareMicrFont(target)
+      if (target.closed) return
       if (getPayrollReserveReadOnly()) throw Error('Payroll reserve is read only. Printing is unavailable until activation.')
       let snapshot, printedNumber = number, current
       if (savedCheck) {
@@ -299,10 +290,9 @@ export default function ManualCheckDialog({ onClose, pendingRequest, onRequestSt
       }
       if (getPayrollReserveReadOnly()) throw Error('Payroll reserve is read only. Printing is unavailable until activation.')
       if (target.closed) return
-      target.document.fonts.add(font)
       const renderCheck = (printMode = 'copy', originalPrintPermit) => {
         if (target.closed) return
-        flushSync(() => root.render(cloneElement(check, { preloadedMicrFont:true, checkNumber:String(printedNumber), payDate:snapshot.payDate,
+        flushSync(() => root.render(cloneElement(check, { checkNumber:String(printedNumber), payDate:snapshot.payDate,
           printMode, originalPrintPermit, manualFields:{ payee:snapshot.payee, memo:snapshot.memo, amount:parseManualCheckAmount(snapshot.amount) } })))
       }
       renderCheck()
@@ -322,7 +312,7 @@ export default function ManualCheckDialog({ onClose, pendingRequest, onRequestSt
     } catch (error) {
       setErrors([error.message || 'Unable to prepare the check for printing. Try again.'])
       if (!target.closed) { root?.unmount(); target.close() }
-    } finally { preparationController.abort(); clearInterval(closedPoll); clearTimeout(preparationTimeout); busy.current = false; setPrinting(false) }
+    } finally { busy.current = false; setPrinting(false) }
   }
 
   return <div className="payroll-dialog-overlay no-print fixed inset-0 z-[1100] flex items-center justify-center bg-black/75 p-2 sm:p-4" onKeyDown={keyDown}>
@@ -352,6 +342,7 @@ export default function ManualCheckDialog({ onClose, pendingRequest, onRequestSt
             <label className="text-xs text-slate-300 sm:col-span-2 lg:col-span-4">Memo<input className={inputClass} value={form.memo} onChange={event => update('memo', event.target.value)} maxLength={140} autoComplete="off" /></label>
           </div></fieldset>
           <p className="mt-2 text-xs text-slate-400">{readOnly ? 'Printing and check changes are unavailable while this reserve is read only.' : voided ? 'This check is VOID. Its number will never be reused.' : savedCheck ? `Saved check #${number}. Only non-negotiable copies can be printed again. Use Void check if it was created by mistake.` : awaitingResult ? 'Confirm the print result above. This number stays protected even if printing was canceled.' : `Check #${number || '…'} is reserved. Print one original and two non-negotiable copies, then choose Printed — save or Canceled — keep number unused.`}</p>
+          {!readOnly && !savedCheck && !awaitingResult && <p className="mt-1 text-xs text-slate-300">Choose US Letter, 100% scale (Actual size), and one copy.</p>}
           {!awaitingResult && errors.length > 0 && <ul role="alert" className="mt-3 list-inside list-disc rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-200">{errors.map(message => <li key={message}>{message}</li>)}</ul>}
           <div className="mt-4 flex flex-wrap justify-end gap-2">
             <button type="button" onClick={newCheck} disabled={readOnly || working || awaitingResult || voidConfirm || voidUncertain} className="mr-auto rounded-lg border border-cyan-600 px-4 py-2 text-sm text-cyan-200 disabled:opacity-50">New check</button>

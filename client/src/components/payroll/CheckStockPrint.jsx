@@ -1,5 +1,5 @@
 import React from 'react'
-import { checkMicrFieldLayout, checkStockPresentation } from '../../utils/checkStock'
+import { checkMicrFieldLayout, checkStockPresentation, MICR_BOTTOM_MM, MICR_TEXT_STYLE } from '../../utils/checkStock'
 import { isOriginalCheckPrintPermit } from '../../utils/checkPrintReservations'
 
 const CHECK_SIZE = {
@@ -31,8 +31,6 @@ const CHECK_COORDS = {
   memoText: { x: 28, y: 66 },
   memoLine: { x: 22, y: 70, w: 75 },
   memoLine2: { x: 120, y: 70, w: 80 },
-
-  micr: { x: 0, y: 80 },
 
   globalOffset: { x: 0, y: 0 },
 }
@@ -446,19 +444,14 @@ export default function CheckStockPrint({
 
       {presentation.original ? <div
         className="payroll-micr"
-        style={posStyle('micr', {
-          fontFamily: "'MICR E13B'",
-          fontSize: '12pt',
-          fontWeight: 400,
-          fontSynthesis: 'none',
-          fontKerning: 'none',
-          fontVariantLigatures: 'none',
-          letterSpacing: 0,
-          lineHeight: 1,
-          whiteSpace: 'nowrap',
+        style={{
+          ...MICR_TEXT_STYLE,
+          position: 'absolute',
+          right: 0,
+          bottom: `${MICR_BOTTOM_MM}mm`,
           width: CHECK_SIZE.width,
-          height: '12pt',
-        })}
+          height: '1em',
+        }}
       >
         {micrFields.map(({ name, text }, index) => <React.Fragment key={name}>
           {index > 0 ? ' ' : null}
