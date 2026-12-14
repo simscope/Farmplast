@@ -39,6 +39,16 @@ const CHECK_COORDS = {
   globalOffset: { x: 0, y: 0 },
 }
 
+// The trial keeps the figure centered at 45.72 mm. Leave enough space
+// below the payee rule for two 21 pt lines without moving the MICR band.
+const LARGE_TEXT_COORDS = {
+  ...CHECK_COORDS,
+  amountNumber: { x: 157.9, y: 41.37 },
+  amountWordsLine: { x: 14, y: 55.75, w: 137 },
+  dollarsLabel: { x: 135, y: 51.75 },
+  bank: { x: 20, y: 56.75 },
+}
+
 function formatDate(value) {
   if (!value) return '—'
 
@@ -153,11 +163,19 @@ function getPayeeName(employee, fullName) {
 }
 
 // Fit text to the available stock without truncating the printed value.
-function fittedTextSize(text, widthMm, maximumPt, maximumSize) {
+function fittedTextSize(text, widthMm, maximumPt, maximumSize, twoLines = false) {
   const context = typeof document === 'undefined' ? null : document.createElement('canvas').getContext('2d')
   if (context) context.font = `500 ${maximumPt}pt Arial`
-  const measured = context ? context.measureText(text).width : String(text).length * maximumPt * 0.8
+  const measure = value => context ? context.measureText(value).width : String(value).length * maximumPt * 0.8
   const available = widthMm * 96 / 25.4
+  let measured = measure(text)
+  if (twoLines && measured > available) {
+    // Fit at a real word boundary. Halving the full width can leave a third line.
+    for (const { index } of text.matchAll(/ /g)) {
+      measured = Math.min(measured, Math.max(measure(text.slice(0, index)), measure(text.slice(index + 1))))
+      if (measured <= available) break
+    }
+  }
   return measured <= available ? maximumSize : `${maximumPt * available / Math.max(1, measured)}pt`
 }
 
@@ -173,11 +191,13 @@ export default function CheckStockPrint({
   payDate,
   checkAmount,
   manualFields,
+  largeCheckText = false,
   companyName = 'FARMPLAST LLC',
   companyAddress1 = '125 EAST HALSEY ROAD',
   companyAddress2 = 'PARSIPPANY, NJ 07054',
 }) {
   const manual = manualFields != null
+  const coords = largeCheckText ? LARGE_TEXT_COORDS : CHECK_COORDS
   const payeeName = manual ? manualFields.payee : getPayeeName(employee, fullName)
 
   const dateObj = payDate ? new Date(`${payDate}T00:00:00`) : new Date()
@@ -191,7 +211,9 @@ export default function CheckStockPrint({
   const amount = manual ? manualFields.amount : payrollAmountParts(checkAmount ?? totals?.netPay ?? 0)
   const amountNumber = amount ? `$${amount.dollars}.${amount.fraction}` : ''
   const amountWords = amount?.words ?? ''
-  const wordsSize = fittedTextSize(amountWords, 115, 14, '14pt')
+  const wordsSize = largeCheckText
+    ? fittedTextSize(amountWords, 113, 21, '21pt', true)
+    : fittedTextSize(amountWords, 115, 14, '14pt')
   // Very long amounts can use two lines above the rule. Keep the scan area clear.
   const wrapWords = parseFloat(wordsSize) < 10
 
@@ -215,7 +237,7 @@ export default function CheckStockPrint({
   const micrLayout = presentation.original ? checkMicrFieldLayout(presentation.micrNumber) : null
 
   const posStyle = (name, extra = {}) => {
-    const pos = CHECK_COORDS[name]
+    const pos = coords[name]
     const gx = Number(CHECK_COORDS?.globalOffset?.x || 0)
     const gy = Number(CHECK_COORDS?.globalOffset?.y || 0)
 
@@ -235,7 +257,7 @@ export default function CheckStockPrint({
   }
 
   const lineStyle = (name, extra = {}) => {
-    const pos = CHECK_COORDS[name]
+    const pos = coords[name]
     const gx = Number(CHECK_COORDS?.globalOffset?.x || 0)
     const gy = Number(CHECK_COORDS?.globalOffset?.y || 0)
 
@@ -253,6 +275,7 @@ export default function CheckStockPrint({
   return (
     <div
       className="payroll-check-stock"
+      data-large-check-text={largeCheckText || undefined}
       data-check-print-mode={presentation.mode}
       data-print-mode={presentation.mode}
       data-check-number={presentation.number ?? undefined}
@@ -317,12 +340,15 @@ export default function CheckStockPrint({
       <div
         className="payroll-check-payee"
         style={posStyle('payeeText', {
-          fontSize: manual ? fittedTextSize(payeeName, 112, 5.1 * 72 / 25.4, '5.1mm') : '5.1mm',
           fontWeight: 500,
-          lineHeight: 1,
           whiteSpace: 'nowrap',
-          maxWidth: manual ? '112mm' : '150mm',
-          overflow: 'hidden',
+          ...(largeCheckText ? {
+            top: 'auto', bottom: '51.4mm', lineHeight: 1.08,
+            fontSize: fittedTextSize(payeeName, 111, 7.65 * 72 / 25.4, '7.65mm'),
+          } : {
+            fontSize: manual ? fittedTextSize(payeeName, 112, 5.1 * 72 / 25.4, '5.1mm') : '5.1mm',
+            lineHeight: 1, maxWidth: manual ? '112mm' : '150mm', overflow: 'hidden',
+          }),
         })}
       >
         {payeeName}
@@ -360,11 +386,13 @@ export default function CheckStockPrint({
         style={posStyle('amountNumber', {
           width: 'max-content',
           minWidth: '34mm',
-          fontSize: fittedTextSize(amountNumber, 46, 5.8 * 72 / 25.4, '5.8mm'),
+          fontSize: largeCheckText
+            ? fittedTextSize(amountNumber, 46, 8.7 * 72 / 25.4, '8.7mm')
+            : fittedTextSize(amountNumber, 46, 5.8 * 72 / 25.4, '5.8mm'),
           fontWeight: 500,
           fontVariantNumeric: 'tabular-nums',
           whiteSpace: 'nowrap',
-          lineHeight: '6mm',
+          lineHeight: largeCheckText ? '8.7mm' : '6mm',
           textAlign: 'right',
         })}
       >
@@ -375,14 +403,22 @@ export default function CheckStockPrint({
         className="payroll-check-amount-words"
         style={posStyle('amountWordsText', {
           fontWeight: 500,
-          ...(wrapWords ? {
+          ...(largeCheckText ? {
+            top: 'auto', bottom: '33.65mm', width: '115mm',
+            fontSize: wordsSize, lineHeight: 1.05, whiteSpace: 'normal', textWrap: 'balance',
+          } : wrapWords ? {
             top: 'auto', bottom: '37.35mm', width: '115mm',
             fontSize: fittedTextSize(amountWords, 200, 11, '11pt'),
             lineHeight: 1.1, whiteSpace: 'normal', textWrap: 'balance',
           } : { fontSize: wordsSize, lineHeight: 1, whiteSpace: 'nowrap' }),
         })}
       >
-        {amountWords}
+        {/* Keep compound numbers and the cents fraction intact across lines. */}
+        {largeCheckText
+          ? amountWords.split(/(\w+-\w+|\d+\/100)/).map((part, index) => index % 2
+            ? <span key={index} style={{ whiteSpace: 'nowrap' }}>{part}</span>
+            : part)
+          : amountWords}
       </div>
 
       <div style={lineStyle('amountWordsLine')} />

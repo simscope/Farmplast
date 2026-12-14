@@ -271,6 +271,7 @@ export default function CompanyPayrollCheck({
   checkNumber,
   payDate,
   checkAmount,
+  largeCheckText = false,
   printMode = 'copy',
   originalPrintPermit,
   payerName = 'FARMPLAST LLC',
@@ -374,6 +375,7 @@ export default function CompanyPayrollCheck({
 
       <div className="print-modal-sheet">
         <CheckStockPrint
+          largeCheckText={largeCheckText}
           fullName={companyName || '—'}
           totals={totals}
           periodStart={periodStart}

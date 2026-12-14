@@ -531,6 +531,7 @@ export default function PayrollCheck({
   payDate,
   checkAmount,
   manualFields,
+  largeCheckText = false,
   printMode = 'copy',
   originalPrintPermit,
   archiveLayout = false,
@@ -549,7 +550,7 @@ export default function PayrollCheck({
     <div className="print-payroll-sheet payroll-check-page bg-white" data-archive-layout={archiveLayout && manualFields == null || undefined}
       style={archiveLayout ? { '--archive-payee-font-size':archivePayeeFontSize(getPayeeName(employee, fullName)) } : undefined}>
       <style>{`
-        .print-payroll-sheet[data-archive-layout] > .print-modal-sheet > .payroll-check-stock > .payroll-check-payee {
+        .print-payroll-sheet[data-archive-layout] > .print-modal-sheet > .payroll-check-stock:not([data-large-check-text]) > .payroll-check-payee {
           max-width: 112mm !important;
           font-size: var(--archive-payee-font-size) !important;
         }
@@ -646,6 +647,7 @@ export default function PayrollCheck({
 
       {Array.from({ length:manualFields != null ? 3 : 1 }, (_, copy) => <div key={copy} className="print-modal-sheet">
         <CheckStockPrint
+          largeCheckText={largeCheckText}
           employee={employee}
           fullName={fullName}
           totals={totals}

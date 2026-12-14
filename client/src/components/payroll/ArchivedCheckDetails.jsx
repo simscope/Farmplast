@@ -11,17 +11,18 @@ import { loadArchivedPayrollRestoration } from '../../utils/restoreArchivedPayro
 import { loadManualCheck, isManualCheckVoid } from '../../utils/manualCheckPersistence'
 import PayrollCheck from './PayrollCheck'
 import CompanyPayrollCheck from './CompanyPayrollCheck'
+import CheckTextSizeToggle from './CheckTextSizeToggle'
 import './PayrollCheck.css'
 
 const money = value => Number(value).toLocaleString('en-US', {style:'currency', currency:'USD'})
 
-export function ArchivedCheckPreview({ view }) {
+export function ArchivedCheckPreview({ view, largeCheckText = false }) {
   const label = view.voided ? 'VOID' : view.pending ? 'PRINT RESULT PENDING' : view.draft ? 'DRAFT' : ''
   if (!view.payDate) return <p className="p-6 text-slate-200">The original check date is unavailable. Saved amounts are shown above.</p>
   return <div className="archived-check-preview" style={{position:'relative', width:'215.9mm', height:'279.4mm', background:'white', color:'black', overflow:'hidden'}}>
     {view.grouped
-      ? <CompanyPayrollCheck {...view.bankProps} printMode="copy"/>
-      : <PayrollCheck {...view.bankProps} printMode="copy" archiveLayout={view.archiveLayout}/>}
+      ? <CompanyPayrollCheck {...view.bankProps} largeCheckText={largeCheckText} printMode="copy"/>
+      : <PayrollCheck {...view.bankProps} largeCheckText={largeCheckText} printMode="copy" archiveLayout={view.archiveLayout}/>}
     {label && (view.kind === 'manual' ? [0, 1, 2] : [0]).map(copy => <div key={copy} aria-label={`${label} check preview`} style={{position:'absolute', top:`${copy * 88.9}mm`, left:0, right:0, height:view.kind === 'manual' ? '88.9mm' : '279.4mm', display:'flex', alignItems:'center', justifyContent:'center', pointerEvents:'none'}}>
       <span style={{transform:'rotate(-18deg)', border:`6px solid ${view.voided ? '#b91c1c' : '#64748b'}`, color:view.voided ? '#b91c1c' : '#64748b', opacity:0.65, fontSize:view.pending ? '35px' : '70px', fontWeight:900, padding:'8px 22px', letterSpacing:'3px'}}>{label}</span>
     </div>)}
@@ -34,6 +35,7 @@ export default function ArchivedCheckDetails({ check, onClose, client = supabase
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
   const [printing, setPrinting] = useState(false)
+  const [largeCheckText, setLargeCheckText] = useState(false)
   const [revision, setRevision] = useState(0)
   const dialog = useRef(null)
   const printBusy = useRef(false)
@@ -103,7 +105,7 @@ export default function ArchivedCheckDetails({ check, onClose, client = supabase
       if (getPayrollReserveReadOnly()) throw Error('Payroll reserve is read only. Printing is unavailable until activation.')
       if (!fresh.canPrint || fresh.checkNumber !== view.checkNumber || fresh.amount !== view.amount || fresh.payDate !== view.payDate) throw Error('The check status changed. Review its current details before reprinting.')
       if (target.closed) return
-      flushSync(() => root.render(<ArchivedCheckPreview view={fresh}/>))
+      flushSync(() => root.render(<ArchivedCheckPreview view={fresh} largeCheckText={largeCheckText}/>))
       if (getPayrollReserveReadOnly()) throw Error('Payroll reserve is read only. Printing is unavailable until activation.')
       target.focus(); target.print()
     } catch (failure) {
@@ -122,7 +124,8 @@ export default function ArchivedCheckDetails({ check, onClose, client = supabase
         <div><h2 id="archived-check-title" className="text-lg font-bold">Check #{view?.checkNumber || check?.check_number}</h2>
           <p className="mt-1 text-xs text-slate-300">{view ? `${view.kind === 'manual' ? 'Manual check' : 'Payroll check'} · ${view.voided ? 'Voided' : ({printing:'Needs confirmation',printed:'Saved',void:'Voided',draft:'Draft',reprint:'Reprint'})[view.row.status] || view.row.status}` : 'Loading check details...'}</p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {view?.payDate && <CheckTextSizeToggle checked={largeCheckText} onChange={setLargeCheckText} disabled={printing || loading} />}
           {view?.canPrint && <button type="button" disabled={readOnly || printing || loading} onClick={reprint} className="inline-flex items-center gap-2 rounded-lg bg-cyan-600 px-4 py-2 text-sm font-semibold disabled:opacity-50"><Printer size={16}/>{printing ? 'Preparing...' : 'Print copy'}</button>}
           <button type="button" aria-label="Close check" disabled={printing} onClick={onClose} className="rounded-lg border border-slate-600 px-3 py-2 text-sm disabled:opacity-50"><X size={18}/></button>
         </div>
@@ -150,7 +153,7 @@ export default function ArchivedCheckDetails({ check, onClose, client = supabase
             {view.detail.restorationError && <p className="mt-1 text-amber-200">{view.detail.restorationError}</p>}
           </div>}
           <p className="employee-scroll-hint">Swipe the check preview sideways to see the full page.</p>
-          <div role="region" aria-label="Saved check preview" tabIndex={0} className="employee-scroll-region overflow-x-auto bg-slate-800 p-2 sm:p-4"><div className="mx-auto w-fit"><ArchivedCheckPreview view={view}/></div></div>
+          <div role="region" aria-label="Saved check preview" tabIndex={0} className="employee-scroll-region overflow-x-auto bg-slate-800 p-2 sm:p-4"><div className="mx-auto w-fit"><ArchivedCheckPreview view={view} largeCheckText={largeCheckText}/></div></div>
         </>}
       </div>
     </section>

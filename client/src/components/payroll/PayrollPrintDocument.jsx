@@ -12,6 +12,7 @@ import {
   mapPayrollRowToCheckTotals,
 } from '../../utils/payrollPrint'
 import PrintResultPanel from './PrintResultPanel'
+import CheckTextSizeToggle from './CheckTextSizeToggle'
 import { preparePayrollReservations, stagePayrollRows, resolvePayrollReservation, cancelUnprintedPayrollReservations } from '../../utils/payrollPrintReservations'
 import { createCheckPrintRequest, confirmCheckPrinted, cancelCheckPrint, claimOriginalCheckPrints, printClaimedCheckOriginals } from '../../utils/checkPrintReservations'
 
@@ -58,6 +59,7 @@ export default function PayrollPrintDocument({
   const [edits, setEdits] = useState({})
   const [loading, setLoading] = useState(true)
   const [printing, setPrinting] = useState(false)
+  const [largeCheckText, setLargeCheckText] = useState(false)
   const [originalClaims, setOriginalClaims] = useState([])
   const [error, setError] = useState('')
   const [otherPending, setOtherPending] = useState([])
@@ -248,6 +250,10 @@ export default function PayrollPrintDocument({
             ><X size={16} />Close</button>
           </div>
         </div>
+        <div className="mx-auto mt-2 flex max-w-[215.9mm] flex-wrap items-center gap-2">
+          <CheckTextSizeToggle checked={largeCheckText} onChange={setLargeCheckText} disabled={locked} />
+          <span className="text-xs text-slate-300">Payee, amount and amount in words for this window only.</span>
+        </div>
         {!allNumbered && <p className="mx-auto mt-2 max-w-[215.9mm] text-xs text-slate-300">The check number is reserved before preview. Printing does not save a payment until you confirm Printed — save.</p>}
         <p className="mx-auto mt-2 max-w-[215.9mm] text-xs text-slate-300">Choose US Letter, 100% scale (Actual size), and one copy. Saved checks print as non-negotiable copies. Canceled numbers are never reused.</p>
         {!loading && !allNumbered && <button type="button" className="mt-2 rounded border border-slate-500 px-3 py-1 text-sm" disabled={reserveReadOnly} onClick={()=>{if(getPayrollReserveReadOnly())return;setLoading(true);setPreparation(value=>value+1)}}>Retry reserving numbers</button>}
@@ -329,6 +335,7 @@ export default function PayrollPrintDocument({
             <p className="pending-check-print-message">Use the Print button in the payroll preview to prepare this check before printing. Then confirm the print result.</p>
             {item.grouped_company ? (
               <CompanyPayrollCheck
+                largeCheckText={largeCheckText}
                 printMode={stockMode} originalPrintPermit={original?.permit}
                 companyName={fullName} groupedItems={item.grouped_items || []} totals={totals}
                 periodStart={week.startText} periodEnd={week.endText}
@@ -336,6 +343,7 @@ export default function PayrollPrintDocument({
               />
             ) : (
               <PayrollCheck
+                largeCheckText={largeCheckText}
                 printMode={stockMode} originalPrintPermit={original?.permit}
                 employee={employee} fullName={fullName} totals={totals}
                 periodStart={week.startText} periodEnd={week.endText}

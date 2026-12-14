@@ -27,6 +27,39 @@ const record = () => page.getByTestId('number-record').textContent().then(JSON.p
 const calls = (value,name) => value.calls.filter(call => call.name===name)
 const domNumbers = () => page.locator('.payroll-check-stock').evaluateAll(stocks => stocks.map(stock => stock.dataset.checkNumber))
 const printButton = (host=page) => host.getByRole('button',{name:/^Print (?:new originals|copies)$/,exact:true})
+const largerText = page.getByRole('checkbox',{name:'Larger check text (1.5×)',exact:true})
+
+async function checkText(capturePrint = false) {
+  return page.evaluate(capture => {
+    const read = () => ['payee','amount','amount-words'].map(field => {
+      const element = document.querySelector(`.payroll-check-${field}`)
+      return { field, text: element.textContent, size: parseFloat(getComputedStyle(element).fontSize) }
+    })
+    // The fixture dispatches beforeprint while the one-use original is visible.
+    if (capture) window.addEventListener('beforeprint', () => { window.__printedCheckText = read() }, {once:true})
+    return read()
+  }, capturePrint)
+}
+
+async function tryLargerText() {
+  assert.equal(await largerText.isChecked(),false)
+  const before = await record()
+  const normal = await checkText()
+  await largerText.check()
+  const enlarged = await checkText()
+  enlarged.forEach(({field,text,size},i) => {
+    assert.equal(text,normal[i].text)
+    assert.ok(Math.abs(size - normal[i].size * 1.5) < 0.05,field + ' should grow by 50% for short text')
+  })
+  await largerText.uncheck()
+  assert.deepEqual(await checkText(),normal,'Turning off large text restores all three fields')
+  await largerText.check()
+  assert.deepEqual(await record(),before,'Changing text size must not issue requests or change payroll data')
+  await assertNoOriginal(page)
+  assert.deepEqual(await checkText(true),enlarged)
+  return enlarged
+}
+
 async function open(scenario) {
   if(page.url().startsWith(origin)) await page.evaluate(()=>{sessionStorage.clear();localStorage.clear()})
   await page.goto(`${origin}/tests/fixtures/payroll-numbering.html?scenario=${scenario}`)
@@ -132,7 +165,13 @@ try {
   stories.push('New preview reserves 99001; one original attempt does not save payroll; Printed saves the exact custom NJ amount and repeat printing produces only a non-negotiable copy')
 
   await open('cancel')
+  await page.getByRole('spinbutton').fill('1.00')
+  const enlarged = await tryLargerText()
   value=await clickPrint()
+  assertSnapshot(value.prints[0],[99001])
+  assert.equal(value.prints[0][0].amount.text,'$1.00')
+  assert.deepEqual(await page.evaluate(()=>window.__printedCheckText),enlarged,'Native print must use the preview sizes')
+  assert.equal(calls(value,'claim_check_original_print_batch').length,1)
   await page.getByRole('button',{name:'Canceled — keep number',exact:true}).click()
   await page.getByRole('status').filter({hasText:'All checks'}).waitFor()
   value=await record()
@@ -140,6 +179,8 @@ try {
   await page.getByRole('button',{name:'Open another preview',exact:true}).click()
   await page.waitForFunction(()=>JSON.parse(document.querySelector('[data-testid="number-record"]').textContent).reserved===2)
   assert.deepEqual(await domNumbers(),['99002'])
+  assert.equal(await largerText.isChecked(),false,'A new preview must start at normal size')
+  stories.push('Larger text changes only the three printed fields, survives original printing and resets for the next preview')
   stories.push('Canceled printing saves no check/payment and permanently burns 99001; the next check receives 99002')
 
   await open('close')
@@ -221,7 +262,14 @@ try {
   stories.push('Malformed reservation never prints or creates a payroll check')
 
   for(const scenario of ['new-pa','company']) {
-    await open(scenario);value=await clickPrint();assertSnapshot(value.prints[0],[99001])
+    await open(scenario)
+    if (scenario === 'company') {
+      const normal = await checkText()
+      await largerText.check()
+      const large = await checkText()
+      large.forEach(({size,field},i) => assert.ok(size > normal[i].size,field + ' should grow on company checks'))
+    }
+    value=await clickPrint();assertSnapshot(value.prints[0],[99001])
     assert.equal(calls(value,'claim_check_original_print_batch').length,1)
     value=await chooseResult('Printed — save',1)
     assert.equal(value.checks.length,1);assert.equal(value.payments.length,scenario==='company'?2:1)

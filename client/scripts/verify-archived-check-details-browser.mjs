@@ -25,6 +25,15 @@ async function open(scenario) {
  else await page.locator('.archived-check-preview').waitFor()
 }
 async function reprint(expectedStocks) {
+ const large = page.getByRole('checkbox',{name:'Larger check text (1.5×)',exact:true})
+ assert.equal(await large.isChecked(),false)
+ const sizes = host => host.locator('.payroll-check-payee, .payroll-check-amount, .payroll-check-amount-words')
+   .evaluateAll(fields => fields.map(field => parseFloat(getComputedStyle(field).fontSize)))
+ const normal = await sizes(page)
+ await large.check()
+ const enlarged = await sizes(page)
+ assert.equal(enlarged.length,expectedStocks * 3)
+ enlarged.forEach((size,i) => assert.ok(size > normal[i]))
  const pending=page.waitForEvent('popup')
  await page.getByRole('button',{name:'Print copy',exact:true}).click()
  const popup=await pending
@@ -34,6 +43,7 @@ async function reprint(expectedStocks) {
  value.prints[0].forEach(stock=>{assert.equal(stock.number,'12761');assert.equal(stock.mode,'copy');assert.equal(stock.micr,undefined);assert.match(stock.text,/COPY — NOT NEGOTIABLE/)})
  assert.equal(await popup.locator('.payroll-micr').count(),0)
  assert.equal(await popup.locator('.payroll-check-stock[data-print-mode="original"]').count(),0)
+ assert.deepEqual(await sizes(popup),enlarged)
  await popup.evaluate(()=>window.print())
  await page.waitForFunction(()=>JSON.parse(document.querySelector('[data-testid="archive-record"]').textContent).prints.length===2)
  const repeated=await record()

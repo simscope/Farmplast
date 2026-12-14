@@ -25,6 +25,12 @@ test('the check figure is a single decimal amount matching the written cents acr
     for (const [raw, expected] of [['', ''], ['548', '$548.00'], ['.05', '$0.05'], ['999,999,999.99', '$999999999.99']]) {
       const html = render(Payroll, { manualFields: { payee: 'VOID', amount: parseManualCheckAmount(raw), memo: '' } })
       assert.deepEqual(figures(html), [expected, expected, expected])
+      assert.doesNotMatch(html, /data-large-check-text="true"/)
+      const large = render(Payroll, { largeCheckText: true, manualFields: { payee: 'VOID', amount: parseManualCheckAmount(raw), memo: '' } })
+      assert.deepEqual(figures(large), figures(html))
+      assert.equal((large.match(/data-large-check-text="true"/g) || []).length, 3)
+      assert.doesNotMatch(large, /class="payroll-micr"/)
+      assert.equal(large.replace(/<[^>]*>/g, ''), html.replace(/<[^>]*>/g, ''))
     }
   } finally {
     await server.close()
