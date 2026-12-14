@@ -272,7 +272,9 @@ export default function PayrollPrintDocument({
         const fixedDate = recordedDate(item) ?? (item.printRequest?.payload ? item.printRequest.payload.pay_date : null)
         const isPennsylvania = totals.taxMeta?.jurisdiction === 'PA' || (item.grouped_items || []).some(source => mapPayrollRowToCheckTotals(source).taxMeta?.jurisdiction === 'PA')
         const payDate = fixedDate ?? edit.payDate ?? item.paymentDate ?? defaultPayDate
-        const checkAmount = isPennsylvania || edit.amount === undefined || edit.amount === '' ? totals.netPay : Number(edit.amount)
+        const canPreviewEdit = !item.recordedCheck && !item.printRequest?.payload && !isPennsylvania
+        const checkAmount = canPreviewEdit && edit.amount !== undefined && edit.amount !== ''
+          ? Number(edit.amount) : totals.netPay
         const readinessErrors = rowErrors.get(rowKey) || []
         const taxWarnings = paTaxWarnings(item)
         const fullName = item.fullName || getFullName(employee)

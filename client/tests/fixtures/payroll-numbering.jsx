@@ -146,6 +146,14 @@ export default function Fixture() {
       activity.prints.push([...target.document.querySelectorAll('.print-payroll-sheet')].map(sheet=>({
         number:sheet.querySelector('.payroll-check-stock')?.dataset.checkNumber,
         mode:sheet.querySelector('.payroll-check-stock')?.dataset.printMode,
+        amount:(()=>{
+          const el=sheet.querySelector('.payroll-check-amount')
+          const stock=el.closest('.payroll-check-stock').getBoundingClientRect(), box=el.getBoundingClientRect()
+          const mm=px=>px*25.4/96
+          return {text:el.textContent, children:el.childElementCount,
+            left:mm(stock.right-box.left), right:mm(stock.right-box.right),
+            top:mm(stock.bottom-box.top), bottom:mm(stock.bottom-box.bottom)}
+        })(),
         active:target.document.documentElement.dataset.checkOriginalPrintActive || null,
         micr:sheet.querySelector('.payroll-micr')?.textContent.trim(),stock:sheet.querySelector('.payroll-check-stock')?.innerText,
         geometry:[...sheet.querySelectorAll('[data-micr-field]')].map(field=>{

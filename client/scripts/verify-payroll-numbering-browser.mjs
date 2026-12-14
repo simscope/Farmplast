@@ -49,6 +49,11 @@ function assertSnapshot(snapshot,numbers,originalNumbers=numbers) {
   assert.deepEqual(snapshot.map(stock => stock.number),numbers.map(String),'The exact DOM sent to print must contain each saved number')
   snapshot.forEach((stock,index) => {
     const number = String(numbers[index])
+    const {text,children,left,right,top,bottom}=stock.amount
+    assert.match(text,/^\$\d+\.\d{2}$/)
+    assert.equal(children,0,'The decimal point and cents must stay on the same text run')
+    assert.ok(left<=63.5-2.54 && right>=6.35 && top<=50.8-2.54 && bottom>=35.56+2.54,
+      'The amount and its clear margins must fit inside the numeric scan area')
     if(originalNumbers.includes(numbers[index])) {
       assert.equal(stock.mode,'original');assert.equal(stock.active,'true')
       assert.equal(stock.geometry.length,3)
@@ -83,7 +88,7 @@ try {
   assertSnapshot(value.prints[0],[12761],[])
   assert.equal(value.calls.length,0,'Saved payroll reprints must perform zero mutation RPCs')
   assert.equal(JSON.stringify(value.checks[0]),beforeSaved)
-  assert.match(value.prints[0][0].stock.replace(/\s+/g,''),/\$720/)
+  assert.equal(value.prints[0][0].amount.text,'$720.00')
   assert.match(value.prints[0][0].stock,/11\/28\/26/)
   stories.push('Saved NJ payroll copies retain saved number, amount/date and both stub numbers, omit MICR and perform no writes')
 
@@ -114,6 +119,7 @@ try {
   await page.getByRole('spinbutton').fill('725.25')
   value=await clickPrint()
   assertSnapshot(value.prints[0],[99001])
+  assert.equal(value.prints[0][0].amount.text,'$725.25')
   assert.equal(value.checks.length,0);assert.equal(value.payments.length,0);assert.equal(value.metadata,0)
   assert.equal(calls(value,'stage_check_print_v2').length,1)
   assert.equal(value.reservations[0].status,'printing')

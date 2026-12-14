@@ -19,11 +19,15 @@ const CHECK_COORDS = {
   dateText: { x: 164, y: 26 },
   dateLine: { x: 151, y: 30, w: 35 },
 
-  amountNumber: { right: 24, y: 34 },
+  // PNC scan guide, measured on the detached 215.9 × 88.9 mm stock:
+  // x 152.4–209.55, y 38.10–53.34 mm. Center the 6 mm line at y 45.72.
+  // Keep the previous 24 mm right inset for normal amounts, growing right
+  // for long figures so they cannot run into the written amount.
+  amountNumber: { x: 157.9, y: 42.72 },
 
   amountWordsText: { x: 18, y: 47 },
-  amountWordsLine: { x: 14, y: 52, w: 160 },
-  dollarsLabel: { x: 158, y: 48 },
+  amountWordsLine: { x: 14, y: 52, w: 137 },
+  dollarsLabel: { x: 135, y: 48 },
 
   bank: { x: 20, y: 53 },
 
@@ -129,18 +133,15 @@ function numberToWords(n) {
     : `${numberToWords(millions)} million`
 }
 
-function amountToWords(amount) {
-  const value = Number(amount || 0)
-  const dollars = Math.floor(value)
-  const cents = Math.round((value - dollars) * 100)
-
-  return `${numberToWords(dollars)} dollars and ${String(cents).padStart(2, '0')}/100`
-}
-
-function capitalizeFirstLetter(value) {
-  const text = String(value || '')
-  if (!text) return text
-  return text.charAt(0).toUpperCase() + text.slice(1)
+function payrollAmountParts(value) {
+  // Match payrollPrintPayload's rounding and carry cents before formatting
+  // either representation, including when editing an unstaged preview.
+  const cents = Math.round((Number(value) + Number.EPSILON) * 100)
+  if (!Number.isSafeInteger(cents) || cents < 0) return null
+  const dollars = Math.floor(cents / 100)
+  const fraction = String(cents % 100).padStart(2, '0')
+  const text = `${numberToWords(dollars)} ${dollars === 1 ? 'dollar' : 'dollars'} and ${fraction}/100`
+  return { dollars, fraction, words: text.charAt(0).toUpperCase() + text.slice(1) }
 }
 
 function getPayeeName(employee, fullName) {
@@ -151,9 +152,8 @@ function getPayeeName(employee, fullName) {
   return fullName || [employee?.first_name, employee?.last_name].filter(Boolean).join(' ') || '—'
 }
 
-// Fit manually entered text to the existing stock without truncating a name or
-// changing the wording of a large amount. Ordinary payroll keeps its layout.
-function manualTextSize(text, widthMm, maximumPt, maximumSize) {
+// Fit text to the available stock without truncating the printed value.
+function fittedTextSize(text, widthMm, maximumPt, maximumSize) {
   const context = typeof document === 'undefined' ? null : document.createElement('canvas').getContext('2d')
   if (context) context.font = `500 ${maximumPt}pt Arial`
   const measured = context ? context.measureText(text).width : String(text).length * maximumPt * 0.8
@@ -188,13 +188,12 @@ export default function CheckStockPrint({
         dateObj.getFullYear()
       ).slice(-2)}`
 
-  const amount = Number(checkAmount ?? totals?.netPay ?? 0)
-  const dollars = Math.floor(amount)
-  const cents = Math.round((amount - dollars) * 100)
-
-  const amountNumberMain = manual ? manualFields.amount ? String(manualFields.amount.dollars) : '' : String(dollars)
-  const amountNumberCents = manual ? manualFields.amount?.fraction ?? '' : String(cents).padStart(2, '0')
-  const amountWords = manual ? manualFields.amount?.words ?? '' : capitalizeFirstLetter(amountToWords(amount))
+  const amount = manual ? manualFields.amount : payrollAmountParts(checkAmount ?? totals?.netPay ?? 0)
+  const amountNumber = amount ? `$${amount.dollars}.${amount.fraction}` : ''
+  const amountWords = amount?.words ?? ''
+  const wordsSize = fittedTextSize(amountWords, 115, 14, '14pt')
+  // Very long amounts can use two lines above the rule. Keep the scan area clear.
+  const wrapWords = parseFloat(wordsSize) < 10
 
   const presentation = checkStockPresentation({
     checkNumber,
@@ -318,7 +317,7 @@ export default function CheckStockPrint({
       <div
         className="payroll-check-payee"
         style={posStyle('payeeText', {
-          fontSize: manual ? manualTextSize(payeeName, 112, 5.1 * 72 / 25.4, '5.1mm') : '5.1mm',
+          fontSize: manual ? fittedTextSize(payeeName, 112, 5.1 * 72 / 25.4, '5.1mm') : '5.1mm',
           fontWeight: 500,
           lineHeight: 1,
           whiteSpace: 'nowrap',
@@ -357,38 +356,30 @@ export default function CheckStockPrint({
       <div style={lineStyle('dateLine')} />
 
       <div
+        className="payroll-check-amount"
         style={posStyle('amountNumber', {
-          display: 'flex',
-          alignItems: 'flex-start',
-          justifyContent: 'flex-end',
+          width: 'max-content',
           minWidth: '34mm',
+          fontSize: fittedTextSize(amountNumber, 46, 5.8 * 72 / 25.4, '5.8mm'),
+          fontWeight: 500,
+          fontVariantNumeric: 'tabular-nums',
           whiteSpace: 'nowrap',
-          lineHeight: 1,
+          lineHeight: '6mm',
           textAlign: 'right',
         })}
       >
-        <span style={{ fontSize: '5.8mm', fontWeight: 500 }}>{manual && !manualFields.amount ? '' : '$'}</span>
-        <span style={{ fontSize: '5.8mm', fontWeight: 500 }}>{amountNumberMain}</span>
-        <span
-          style={{
-            fontSize: '3mm',
-            fontWeight: 500,
-            marginLeft: '0.25mm',
-            transform: 'translateY(-1.1mm)',
-          }}
-        >
-          {amountNumberCents}
-        </span>
+        {amountNumber}
       </div>
 
       <div
+        className="payroll-check-amount-words"
         style={posStyle('amountWordsText', {
-          fontSize: manual ? manualTextSize(amountWords, 134, 14, '14pt') : '14pt',
           fontWeight: 500,
-          lineHeight: 1,
-          whiteSpace: 'nowrap',
-          maxWidth: manual ? '134mm' : '160mm',
-          overflow: 'hidden',
+          ...(wrapWords ? {
+            top: 'auto', bottom: '37.35mm', width: '115mm',
+            fontSize: fittedTextSize(amountWords, 200, 11, '11pt'),
+            lineHeight: 1.1, whiteSpace: 'normal', textWrap: 'balance',
+          } : { fontSize: wordsSize, lineHeight: 1, whiteSpace: 'nowrap' }),
         })}
       >
         {amountWords}
@@ -428,7 +419,7 @@ export default function CheckStockPrint({
 
       <div
         style={posStyle('memoText', {
-          fontSize: manual ? manualTextSize(memoText, 75, 4.2 * 72 / 25.4, '4.2mm') : '4.2mm',
+          fontSize: manual ? fittedTextSize(memoText, 75, 4.2 * 72 / 25.4, '4.2mm') : '4.2mm',
           fontWeight: 500,
           lineHeight: 1,
           whiteSpace: 'nowrap',

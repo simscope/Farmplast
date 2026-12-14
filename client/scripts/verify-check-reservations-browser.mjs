@@ -200,7 +200,7 @@ async function assertUnifiedStockLayouts() {
     const geometry = await fixturePage.locator('section').evaluateAll(sections=>Object.fromEntries(sections.map(section=>[section.id,{
       stock:[...section.querySelectorAll('.payroll-check-stock')].map(stock=>{
         const bounds=stock.getBoundingClientRect(),sheet=stock.closest('.print-payroll-sheet').getBoundingClientRect()
-        return {text:stock.innerText,width:bounds.width,height:bounds.height,y:bounds.y-sheet.y,fields:[...stock.children].map(element=>{
+        return {text:stock.innerText,width:bounds.width,height:bounds.height,y:bounds.y-sheet.y,fields:[...stock.children].filter(element=>element.tagName!=='STYLE').map(element=>{
           const rectangle=element.getBoundingClientRect(),style=getComputedStyle(element)
           return {text:element.innerText,x:rectangle.x-bounds.x,y:rectangle.y-bounds.y,width:rectangle.width,height:rectangle.height,fontSize:parseFloat(style.fontSize),border:style.borderTopStyle}
         })}
@@ -211,6 +211,12 @@ async function assertUnifiedStockLayouts() {
     assert.equal(geometry.manual.stubs,0,'Manual checks use check copies in place of payroll stubs')
     assert.equal(geometry.ordinary.stock.length,1);assert.equal(geometry.company.stock.length,1);assert.equal(geometry.manual.stock.length,3)
     const ordinary=geometry.ordinary.stock[0]
+    const amount=ordinary.fields.find(field=>field.text==='$123.45')
+    assert.ok(amount && Math.abs((amount.y+amount.height/2)*25.4/96-45.72)<0.02)
+    for (const field of ordinary.fields) {
+      if (field===amount || field.y+field.height<=38.1*96/25.4 || field.y>=53.34*96/25.4) continue
+      assert.ok((field.x+field.width)*25.4/96<152.4,'Keep the amount scan area clear of other text and rules')
+    }
     const forLabel=ordinary.fields.find(field=>field.text==='FOR')
     assert.ok(Math.abs(forLabel.y-67*96/25.4)<0.1,'The common stock retains ordinary payroll FOR at67mm')
     const memo=ordinary.fields.find(field=>field.text==='12/01/2026 - 12/07/2026')
@@ -227,7 +233,7 @@ async function assertUnifiedStockLayouts() {
       })
     })
     const fallback=geometry['company-fallback'].stock[0].text.replace(/\s+/g,'')
-    assert.match(fallback,/\$7890/,'Company bankchecks keep the legacy totalLabor amount fallback')
+    assert.match(fallback,/\$78\.90/,'Company bankchecks keep the legacy totalLabor amount fallback')
     assert.match(geometry['company-payer'].stock[0].text,/Override Payer/)
     assert.match(geometry['company-payer'].stock[0].text,/123 Payer Street/)
     assert.match(geometry['company-payer'].stock[0].text,/Distinct Payee/,'Payer and payee must remain separate company values')

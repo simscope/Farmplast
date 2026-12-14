@@ -4,6 +4,32 @@ import { canonicalCheckNumber, checkStockPresentation, checkMicrFieldLayout, MIC
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { createServer } from 'vite'
+import { parseManualCheckAmount } from '../src/utils/manualCheck.js'
+
+test('the check figure is a single decimal amount matching the written cents across all stock types', async () => {
+  const server = await createServer({ server: { middlewareMode: true, watch: null, hmr: false }, appType: 'custom' })
+  try {
+    const { default: Payroll } = await server.ssrLoadModule('/src/components/payroll/PayrollCheck.jsx')
+    const { default: Company } = await server.ssrLoadModule('/src/components/payroll/CompanyPayrollCheck.jsx')
+    const render = (Component, props) => renderToStaticMarkup(createElement(Component, {
+      checkNumber: 1, payDate: '2026-12-14', showEmployeeCopy: false, showEmployerCopy: false, ...props,
+    }))
+    const figures = html => [...html.matchAll(/class="payroll-check-amount"[^>]*>([^<]*)<\/div>/g)].map(m => m[1])
+    for (const [value, result] of [[548, '$548.00'], [12.5, '$12.50'], [0.01, '$0.01'], [1.005, '$1.01'], [7.999, '$8.00']]) {
+      const html = render(Payroll, { totals: { netPay: 1 }, checkAmount: value })
+      assert.deepEqual(figures(html), [result])
+      assert.ok(html.includes(`and ${result.slice(-2)}/100`))
+      assert.doesNotMatch(html, /100\/100/)
+    }
+    assert.deepEqual(figures(render(Company, { totals: { totalLabor: 78.9 } })), ['$78.90'])
+    for (const [raw, expected] of [['', ''], ['548', '$548.00'], ['.05', '$0.05'], ['999,999,999.99', '$999999999.99']]) {
+      const html = render(Payroll, { manualFields: { payee: 'VOID', amount: parseManualCheckAmount(raw), memo: '' } })
+      assert.deepEqual(figures(html), [expected, expected, expected])
+    }
+  } finally {
+    await server.close()
+  }
+})
 
 test('one canonical check number feeds the visible serial and original MICR', () => {
   for (const number of [12666, 12668, 12669]) {
