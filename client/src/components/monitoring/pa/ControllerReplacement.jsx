@@ -8,7 +8,7 @@ async function request(view='',body){
 }
 const absent=v=>v===null||v===undefined?'Not reported':String(v)
 export default function ControllerReplacement(){
- const [zones,setZones]=useState([]),[otaJobs,setOtaJobs]=useState([]),[operations,setOperations]=useState([]),[history,setHistory]=useState([]),[selected,select]=useState(''),[pin,setPin]=useState(''),[restore,setRestore]=useState(false),[heatAck,setHeatAck]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState('')
+ const [zones,setZones]=useState([]),[otaJobs,setOtaJobs]=useState([]),[operations,setOperations]=useState([]),[history,setHistory]=useState([]),[selected,select]=useState(''),[restore,setRestore]=useState(false),[heatAck,setHeatAck]=useState(false),[busy,setBusy]=useState(false),[message,setMessage]=useState('')
  const requestId=useRef(null)
  const refresh=useCallback(async()=>{try{const [a,b,c]=await Promise.all([request().then(r=>r.json()),request('?view=replacements').then(r=>r.json()),request('?view=jobs').then(r=>r.json())]);setZones(a.zones||[]);setOperations(b.replacements||[]);setHistory(b.history||[]);setOtaJobs(c.jobs||[])}catch(e){setMessage(e.message)}},[])
  useEffect(()=>{refresh();const timer=setInterval(refresh,5000);return()=>clearInterval(timer)},[refresh])
@@ -17,8 +17,7 @@ export default function ControllerReplacement(){
   if(busy||!zone)return
   setBusy(true);setMessage('')
   try{
-   if(!/^\d{4}$/.test(pin))throw Error('Enter the existing four-digit Farmplast PIN.')
-   let body={action,pin}
+   let body={action}
    if(action==='replacement_create'){
     requestId.current??=crypto.randomUUID()
     body={...body,zone_id:zone.id,old_device_id:zone.device_id,request_id:requestId.current,expected_device_id:zone.id==='pa-zone-1'&&!zone.device_id?'PA-CLIM-209BA98DBF90':null}
@@ -33,7 +32,7 @@ export default function ControllerReplacement(){
     setMessage('Extract the ZIP on the Windows PC beside the new ESP32 and run Run-Replacement.cmd. No MSI desktop login is needed. The operation capability expires after 24 hours; download again here to resume.')
    }else{
     await response.json();setMessage(action==='replacement_create'?'Operation prepared. Download the USB installer; no assignment has changed.':action==='replacement_cancel'?'Operation cancelled. Previous assignment retained.':'Assignment switched. The displayed output and command status below require a fresh device acknowledgement.')
-    if(action!=='replacement_create'){setPin('');requestId.current=null}
+    if(action!=='replacement_create'){requestId.current=null}
    }
    await refresh()
   }catch(e){setMessage(e.message);await refresh()}finally{setBusy(false)}
@@ -48,7 +47,6 @@ export default function ControllerReplacement(){
   </section>)}</div>
   {zone&&<section aria-label="Controller replacement" style={{marginTop:16}}><h3>{zone.name} · replacement</h3>
    <p>Current controller: {zone.device_id||'unassigned'}<br/>Saved target: {op?.saved_desired.target_f??zone.desired.target_f} °F · mode {op?.saved_desired.mode??zone.desired.mode}</p>
-   <label>Existing Farmplast PIN <input aria-label="Replacement PIN" type="password" inputMode="numeric" autoComplete="off" maxLength={4} value={pin} onChange={e=>setPin(e.target.value.replace(/\D/g,''))}/></label>
    {!op?<p><button disabled={busy} onClick={()=>perform('replacement_create')}>Prepare replacement</button></p>:<>
     <p>Old: {op.old_device_id||'unassigned'}<br/>New: {op.new_device_id||op.expected_device_id||'Detected by the USB installer'}<br/>Operation: {op.status}<br/>New-board telemetry: {op.last_seen?new Date(op.last_seen).toLocaleString():'Not received'} · sensors {absent(op.reported?.sensor_count)} · heat {op.reported?op.reported.heat?'ON':'OFF':'Not reported'}</p>
     <p><button disabled={busy} onClick={()=>perform('replacement_installer')}>Download / resume Windows USB setup</button>{' '}<button disabled={busy} onClick={()=>perform('replacement_cancel')}>Cancel operation</button></p>

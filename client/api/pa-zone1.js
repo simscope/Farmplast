@@ -1,5 +1,5 @@
 /* global process */
-import {createHash,timingSafeEqual} from 'node:crypto'
+import {createHash} from 'node:crypto'
 import {transportFetch} from '../server/climateTransport.mjs'
 const deviceHashes=['12d75152a7b6e12bca9df5cf5b9c8dacc510418dd423caf70bcec89592e735a9','f4e9079181e46369b99662ce71cee542c4cd50188e5d9ed5e7ef7bdc6f7f65da']
 export default async function handler(req,res){
@@ -14,6 +14,7 @@ export default async function handler(req,res){
     let body
     if(req.method==='POST'){
       body={...req.body}
+      delete body.pin
       const hash=createHash('sha256').update(auth).digest('hex')
       if(!deviceHashes.includes(hash)){
         if(!auth)return send(401,{error:'Sign in to Farmplast'})
@@ -23,12 +24,6 @@ export default async function handler(req,res){
         const allowed=(process.env.PA_CLIMATE_ALLOWED_USER_IDS||process.env.SACS_SSO_ALLOWED_USER_IDS||'').split(',').map(s=>s.trim())
         if(!allowed.includes(user.id))return send(403,{error:'Climate operator access required'})
         headers['X-FP-Operator-ID']=user.id
-        if(['CHECK_PIN','TARGET'].includes(body.action)){
-          const hashPin=s=>createHash('sha256').update(s).digest()
-          const expected=process.env.PA_CLIMATE_TARGET_PIN
-          headers['X-FP-Pin-Valid']=String(!!expected&&typeof body.pin==='string'&&/^\d{4}$/.test(body.pin)&&timingSafeEqual(hashPin(body.pin),hashPin(expected)))
-          delete body.pin
-        }
       }
       headers['Content-Type']='application/json'
     }

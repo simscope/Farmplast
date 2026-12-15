@@ -1,6 +1,6 @@
 /**
  * Map MSI climate telemetry into the EXISTING PA Climate card.
- * Never replace the current card's markup, PIN, controls or styling.
+ * Never replace the current card's markup, controls or styling.
  * Temperature (main position) = T1; old Wi-Fi dBm position = T2.
  * temperature_f is the server-verified average used by the controller.
  * Offline readings are null, never copied from the last known sample.

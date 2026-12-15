@@ -1,6 +1,5 @@
 /* global process, Buffer */
 import {transportFetch} from '../server/climateTransport.mjs'
-import legacyHandler from './pa-zone1.js'
 import {verifyFarmplastUser} from '../server/verifiedUser.mjs'
 export const config={api:{bodyParser:{sizeLimit:'2mb'}}}
 export const maxDuration=30
@@ -21,9 +20,6 @@ export default async function handler(req,res){
   else if(req.method==='POST'){
    const b=req.body||{}
    if(['replacement_create','replacement_installer','replacement_commit','replacement_cancel'].includes(b.action)){
-    let pinStatus=503,pinBody={error:'PIN check unavailable'}
-    await legacyHandler({method:'POST',headers:req.headers,body:{action:'CHECK_PIN',pin:b.pin}},{setHeader(){},status(code){pinStatus=code;return this},json(value){pinBody=value}})
-    if(pinStatus!==200)return send(pinStatus,pinBody)
     if(b.action==='replacement_create'){
      if(!validId(b.zone_id)||!/^[a-f0-9-]{36}$/.test(b.request_id||''))return send(400,{error:'Invalid replacement request'})
      suffix='/replacements';body=JSON.stringify({zone_id:b.zone_id,request_id:b.request_id,old_device_id:b.old_device_id??null,expected_device_id:b.expected_device_id||null})
@@ -39,9 +35,6 @@ export default async function handler(req,res){
     suffix='/zones/'+b.zone_id+'/desired'
     if(b.action==='set'){
      if(!Number.isFinite(b.target_f)||b.target_f<40||b.target_f>90)return send(400,{error:'Invalid target'})
-     let pinStatus=503,pinBody={error:'PIN check unavailable'}
-     await legacyHandler({method:'POST',headers:req.headers,body:{action:'CHECK_PIN',pin:b.pin}}, {setHeader(){},status(code){pinStatus=code;return this},json(value){pinBody=value}})
-     if(pinStatus!==200)return send(pinStatus,pinBody)
      body=JSON.stringify({target_f:b.target_f})
     }else if(b.action==='mode'){
      if(!['AUTO','MANUAL','OFF'].includes(b.mode))return send(400,{error:'Invalid mode'})

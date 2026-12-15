@@ -21,7 +21,7 @@ Baseline required variables are `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`
 The handlers also use these feature settings; copy the existing production configuration through a secure local/server channel, never through chat:
 
 - NJ telemetry/control: `NJ_TELEMETRY_UPSTREAM`, `NJ_TELEMETRY_READ_KEY`, `NJ_TELEMETRY_ALLOWED_USER_IDS`, `NJ_CONTROL_API_KEY`.
-- PA climate: `PA_CLIMATE_TRANSPORT_KEY`, `PA_CLIMATE_ALLOWED_USER_IDS`, `PA_CLIMATE_TARGET_PIN`. Existing handlers may fall back to `SACS_SSO_ALLOWED_USER_IDS` for the PA allowlist, and to `PA_CLIMATE_ALLOWED_USER_IDS` for NJ read access.
+- PA climate: `PA_CLIMATE_TRANSPORT_KEY`, `PA_CLIMATE_ALLOWED_USER_IDS`. Existing handlers may fall back to `SACS_SSO_ALLOWED_USER_IDS` for the PA allowlist, and to `PA_CLIMATE_ALLOWED_USER_IDS` for NJ read access.
 - SACS synchronization/history: `SACS_SYNC_ENABLED`, `SACS_FARMPLAST_SYNC_SECRET`, `SACS_EMPLOYEE_SYNC_URL`, `SACS_EMPLOYEE_HISTORY_URL`.
 - SACS SSO: `SACS_FARMPLAST_SSO_SECRET`, `SACS_SSO_ISSUER_URL`, `SACS_SSO_ALLOWED_USER_IDS`, `VITE_SACS_ADMIN_URL`.
 - `FARMPLAST_SERVICE_ROLE_KEY` is optional in the existing employee integration handler; provision only when that existing server-side capability requires it.
