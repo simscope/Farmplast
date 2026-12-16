@@ -19,6 +19,8 @@ const ZKT_INPORT_MS = Number(process.env.ZKT_INPORT_MS || 4000)
 const POLL_INTERVAL_MS = Number(process.env.POLL_INTERVAL_MS || 300000)
 const COMMAND_TIMEOUT_MS = Number(process.env.ZKT_COMMAND_TIMEOUT || 300000)
 const PLANT_LOCATION = normalizePlantLocation(process.env.ZKT_PLANT_LOCATION || 'PA')
+if (PLANT_LOCATION === 'PA') process.env.TZ = 'America/New_York'
+// These hours only bound unattended attendance imports and their retries.
 const ACTIVE_START_HOUR = Number(process.env.BRIDGE_ACTIVE_START_HOUR || 8)
 const ACTIVE_END_HOUR = Number(process.env.BRIDGE_ACTIVE_END_HOUR || 21)
 const AUTO_PULL_HOURS = parseHourList(process.env.AUTO_PULL_HOURS || '8,20')
@@ -74,7 +76,7 @@ function parseHourList(value) {
     .filter((hour) => Number.isInteger(hour) && hour >= 0 && hour <= 23)
 }
 
-function isBridgeActive(date = new Date()) {
+function isAttendanceWindow(date = new Date()) {
   const hour = date.getHours()
 
   if (ACTIVE_START_HOUR <= ACTIVE_END_HOUR) {
@@ -799,13 +801,34 @@ async function executeCommand(command) {
   throw new Error(`Unknown command: ${command.command}`)
 }
 
-async function processCommands(commission = false) {
+// The separate PA clock service may use the reader for five minutes after
+// an actual Eastern offset change. Include its 90s systemd completion bound
+// and leave a command deadline before the change. Ordinary nights are open.
+let clockRetryTimer = null
+function deferForClockChange(now = Date.now()) {
+  if (PLANT_LOCATION !== 'PA') return false
+  const before = new Date(now - (5 * 60000 + 90000))
+  // Leave time for a bounded claim request before the SDK deadline starts.
+  const after = new Date(now + COMMAND_TIMEOUT_MS + 30000)
+  if (before.getTimezoneOffset() === after.getTimezoneOffset()) return false
+  if (!clockRetryTimer) {
+    logStep('Leaving PA commands pending during clock adjustment')
+    clockRetryTimer = setTimeout(() => {
+      clockRetryTimer = null
+      requestBridgeCycle('clock adjustment recheck')
+    }, 30000)
+    clockRetryTimer.unref?.()
+  }
+  return true
+}
+
+async function processCommands() {
   await reconcileIntegrationProof(identityDependencies())
   const commands = await getPendingCommands()
   let processed = 0
 
   for (const command of commands) {
-    if (stopping || !commission && !isBridgeActive()) break
+    if (stopping || deferForClockChange()) break
 
     logStep(`Processing ${command.command} ${command.id} plant=${commandPlantLocation(command)}`)
     try {
@@ -835,10 +858,7 @@ let bridgeCyclePromise = null
 let cycleRequested = false
 
 async function processBridgeIfActive(reason) {
-  if (stopping || !isBridgeActive() && !integrationProofStore.load()) {
-    logStep(`Command wake ignored (${reason}): outside active window`)
-    return
-  }
+  if (stopping) return
 
   cycleRequested = true
   if (bridgeCyclePromise) {
@@ -854,13 +874,14 @@ async function processBridgeIfActive(reason) {
         let processed
         do {
           if (stopping) break
-          await reconcileIntegrationProof(identityDependencies())
-          if (!isBridgeActive()) break
+          // The queue runs around the clock. Only automatic attendance
+          // observes the working window. Both paths share the same SDK lock.
+          if (isAttendanceWindow()) await reconcileIntegrationProof(identityDependencies())
           await runAutoPullIfDue()
-          if (stopping || !isBridgeActive()) break
+          if (stopping) break
           processed = await processCommands()
         } while (processed > 0)
-      } while (cycleRequested && !stopping && isBridgeActive())
+      } while (cycleRequested && !stopping)
     } finally {
       bridgeCyclePromise = null
     }
@@ -919,17 +940,30 @@ function scheduleAttendanceWake() {
   clearTimeout(attendanceWakeTimer)
   attendanceWakeTimer = null
   if (stopping) return
-  const delay = attendanceScheduler.nextDelayMs()
-  if (delay === null) return
+  const now = new Date()
+  let delay
+  if (isAttendanceWindow(now)) {
+    delay = attendanceScheduler.nextDelayMs(now)
+    if (delay === null) return
+    delay = Math.min(delay, POLL_INTERVAL_MS)
+  } else {
+    // An expired slot must not cause an overnight one-second retry loop.
+    // Arm the next local opening even when the fallback poll is off the hour.
+    const opening = new Date(now.getTime())
+    opening.setHours(ACTIVE_START_HOUR, 0, 0, 0)
+    if (opening <= now) opening.setDate(opening.getDate() + 1)
+    delay = opening.getTime() - now.getTime()
+  }
   attendanceWakeTimer = setTimeout(() => {
     attendanceWakeTimer = null
     requestBridgeCycle('attendance retry or catch-up')
-  }, Math.max(1000, Math.min(delay, POLL_INTERVAL_MS)))
+  }, Math.max(1000, delay))
   attendanceWakeTimer.unref?.()
 }
 
 async function runAutoPullIfDue(now = new Date()) {
   try {
+    if (stopping || !isAttendanceWindow(now)) return { status: 'idle' }
     const outcome = await attendanceScheduler.tick(now)
     if (outcome.status === 'completed') {
       const result = outcome.result
@@ -943,6 +977,8 @@ async function runAutoPullIfDue(now = new Date()) {
 async function closeAttendanceScheduler() {
   clearTimeout(attendanceWakeTimer)
   attendanceWakeTimer = null
+  clearTimeout(clockRetryTimer)
+  clockRetryTimer = null
   await attendanceScheduler.close()
 }
 
@@ -961,7 +997,8 @@ async function main() {
   logStep('Farmplast Linux ZKT bridge started')
   logStep(`Plant location: ${PLANT_LOCATION}`)
   logStep(`ZKT device: ${ZKT_IP}:${ZKT_PORT}`)
-  logStep(`Active window: ${ACTIVE_START_HOUR}:00-${ACTIVE_END_HOUR}:00`)
+  logStep('Queued commands enabled 24/7')
+  logStep(`Automatic attendance window: ${ACTIVE_START_HOUR}:00-${ACTIVE_END_HOUR}:00`)
   logStep(`Auto pull hours: ${AUTO_PULL_HOURS.join(', ')}`)
   logStep(`Queue fallback and schedule tick every ${POLL_INTERVAL_MS}ms`)
   logStep(`Command timeout: ${COMMAND_TIMEOUT_MS}ms`)
@@ -969,25 +1006,9 @@ async function main() {
   startWakeSubscription()
   requestBridgeCycle('startup')
 
-  let lastActiveState = null
-
   while (!stopping) {
-    try {
-      const now = new Date()
-      const active = isBridgeActive(now)
-
-      if (active !== lastActiveState) {
-        logStep(active ? 'Bridge is active' : 'Bridge is sleeping outside active window')
-        lastActiveState = active
-      }
-
-      if (active || integrationProofStore.load()) {
-        requestBridgeCycle('fallback poll')
-      }
-    } catch (err) {
-      logStep(`Main loop error: ${errorText(err)}`)
-    }
     await sleep(POLL_INTERVAL_MS)
+    if (!stopping) requestBridgeCycle('fallback poll')
   }
 }
 
@@ -1001,7 +1022,7 @@ if (require.main === module) {
 if(require.main===module)(async()=>{
   if(process.argv.includes('--probe-common'))return withZkt(async zk=>{const identity=await verifyAttendanceDevice(zk);console.log(JSON.stringify({ok:true,device_key:identity.deviceKey,serialNumber:identity.serialNumber,users:identity.users.length,readOnly:true}))})
   if(process.argv.includes('--pull-once')){console.log(JSON.stringify(await runPullAttendance()));return}
-  if(process.argv.includes('--drain-once')){console.log(JSON.stringify({ok:true,processed:await processCommands(true)}));return}
+  if(process.argv.includes('--drain-once')){console.log(JSON.stringify({ok:true,processed:await processCommands()}));return}
   return main()
 })().catch((err) => {
   logStep(`Fatal: ${errorText(err)}`)

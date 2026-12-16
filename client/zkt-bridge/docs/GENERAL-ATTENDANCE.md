@@ -26,12 +26,14 @@ NJ's `ZKTAttendance` service uses `--live --common-attendance --config <private>
 and requires process `ZKT_V2_ALLOW_LIVE=true`. It exclusively owns
 `pending_attendance` commands (attendance and individual sync). The original
 `ZKTBridge` binary remains responsible for bulk sync, verify, test and delete;
-its legacy auto attendance is disabled with a non-hour value. The common service
-performs all-employee attendance at 8 AM / 8 PM, and shares the 7 AM start / 9 PM
-stop tasks. No per-employee ID/date allowlist or delayed companion task remains.
+its legacy auto attendance is disabled with a non-hour value. Both NJ services
+accept manual commands around the clock. The 7 AM start task is a fallback and
+the 9 PM stop task stays disabled. See the [NJ startup and upgrade guide](../../../operations/zkt/README.md#windows-startup).
 
-PA retains its existing service, full command set, SDK and schedule; only its
-attendance path uses the common RPCs. SDK writes for requested employee syncs
+PA also accepts manual commands around the clock. Both plants schedule
+all-employee attendance at 8 AM and 8 PM New York time. The 8 AM to 9 PM
+window controls automatic imports and retries. A manual pull does not consume
+a scheduled slot. SDK writes for requested employee syncs
 require a matching device user readback before confirmation. Explicit opt-out
 stays disabled. New requested profiles queue the existing single-employee sync;
 no advanced rehire/reuse flags are enabled by this release.

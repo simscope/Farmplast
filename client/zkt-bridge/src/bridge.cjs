@@ -201,19 +201,15 @@ async function main() {
     server,
     channel,
     timer;
-  const withinHours = () => {
-    const h = new Date().getHours();
-    return h >= cfg.startHour && h < cfg.endHour;
-  };
   let retryTimer;
   const armRetry=()=>{
     clearTimeout(retryTimer);
-    if(closing || !withinHours() || worker.store.halted())return;
+    if(closing || !worker.mayCheckQueue() || worker.store.halted())return;
     const delay=worker.nextAutoDelayMs();
     if(delay!==null && delay<cfg.pollMs)retryTimer=setTimeout(wake,Math.max(1000,delay));
   };
   const wake = () => {
-    if (withinHours() && !closing)
+    if (!closing && worker.mayCheckQueue())
       worker.wake().catch((e)=>log('worker_error',{code:e.code||'DATABASE_OR_STATE'})).finally(armRetry);
   };
   async function close() {

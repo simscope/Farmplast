@@ -1,5 +1,10 @@
 # Replacement Windows bridge PC
 
+The capture and restore steps below describe the September single-service
+installation. For the current NJ pair, use the [Windows startup and upgrade
+guide](../../../operations/zkt/README.md#windows-startup). Keep the 21:00 stop
+task disabled and check that only the common worker schedules imports.
+
 ## What was actually captured
 
 Production host: `nj-5591-tl`, Tailscale `100.91.162.96`.

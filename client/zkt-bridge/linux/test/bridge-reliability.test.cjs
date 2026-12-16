@@ -29,6 +29,9 @@ function fixture(t, options = {}) {
   let sdkGate = options.sdkGate
   const imported = new Set(), logs = [], httpTimeouts = [], queries = []
   const queue = options.queue || []
+  let broadcast
+  const employee = { id: 'pa-employee', employee_number: 110, zkt_user_id: 110, zkt_name: 'Fixture Person',
+    active: true, plant_location: 'PA', zkt_enabled: true }
   class Clock extends Date {
     constructor(...args) { super(...(args.length ? args : [time])) }
     static now() { return time }
@@ -36,6 +39,8 @@ function fixture(t, options = {}) {
   class FakeSdk {
     async createSocket() { connections++; activeSockets++; maxSockets = Math.max(maxSockets, activeSockets) }
     async disconnect() { activeSockets-- }
+    async disableDevice() {}
+    async enableDevice() {}
     async executeCmd() { return Buffer.from('~SerialNumber=' + SERIAL + '\0') }
     async getUsers() { return { data: [{ userId: '110', name: 'Fixture Person' }], err: options.partialUsers ? Error('Partial inventory') : null } }
     async getAttendances() {
@@ -49,6 +54,18 @@ function fixture(t, options = {}) {
   }
   let clientOptions
   const client = {
+    channel(name) {
+      assert.equal(name, 'zkt-bridge-command-wake')
+      return {
+        on(type, { event }, fn) {
+          assert.equal(type, 'broadcast')
+          assert.equal(event, 'wake')
+          broadcast = fn
+          return this
+        },
+        subscribe() { return this },
+      }
+    },
     from(table) {
       const filters = {}, lists = {}
       let update = null, single = false, start = 0, end = 999
@@ -60,6 +77,11 @@ function fixture(t, options = {}) {
           let data
           if (table === 'zkt_identity_devices') data = { device_key: DEVICE, serial_number: SERIAL,
             plant_location: 'PA', verified: true, inventory_verified: true }
+          else if (table === 'employees') {
+            if (filters.id) assert.equal(filters.id, employee.id)
+            if (update) Object.assign(employee, update)
+            data = single ? employee : [employee]
+          }
           else if (table === 'zkt_bridge_commands') {
             queries.push({ filters: { ...filters }, update: update && { ...update } })
             let matches = queue.filter(row => Object.entries(filters).every(([key, value]) => row[key] === value)
@@ -77,6 +99,10 @@ function fixture(t, options = {}) {
       return query
     },
     async rpc(name, args) {
+      if (name === 'validate_zkt_assignment_sync') {
+        assert.equal(args.p_employee_id, employee.id)
+        return { data: true, error: null }
+      }
       if (name === 'confirm_zkt_assignment_readback') return { data: { accepted: 1 }, error: null }
       if (name === 'ingest_zkt_attendance_batch') {
         let inserted = 0
@@ -110,17 +136,20 @@ function fixture(t, options = {}) {
   const module = { exports: {} }
   const fakeAbortSignal = options.shortHttpTimeout ? { timeout(ms) { httpTimeouts.push(ms); return AbortSignal.timeout(5) }, any: AbortSignal.any.bind(AbortSignal) } : AbortSignal
   const context = { require: customRequire, module, exports: module.exports, __dirname: path.dirname(sourceFile), __filename: sourceFile,
-    Date: Clock, Buffer, AbortSignal: fakeAbortSignal, setTimeout, clearTimeout,
+    Date: Clock, Buffer, AbortSignal: fakeAbortSignal, setTimeout: options.timer || setTimeout, clearTimeout,
     fetch: options.fetcher || fetch, console: { log: value => logs.push(value), error: value => logs.push(value) },
     process: { env: { SUPABASE_URL: 'https://synthetic.supabase.co', SUPABASE_SERVICE_ROLE_KEY: 'synthetic-key',
       ZKT_PLANT_LOCATION: 'PA', ZKT_DEVICE_KEY: DEVICE, ZKT_SERIAL_NUMBER: SERIAL,
       ZKT_ATTENDANCE_STATE_FILE: path.join(directory, 'schedule.json'), ZKT_INTEGRATION_PROOF_FILE: path.join(directory, 'proof.json'),
       ZKT_COMMAND_TIMEOUT: String(options.commandTimeout || 300000) }, argv: [], exit: () => assert.fail('Import must not run the bridge') } }
-  vm.runInNewContext(fs.readFileSync(sourceFile, 'utf8'), context, { filename: sourceFile })
+  vm.createContext(context)
+  vm.runInContext(fs.readFileSync(sourceFile, 'utf8'), context, { filename: sourceFile })
   const bridge = module.exports
   workers.push(bridge)
   if (options.directory) t.after(() => bridge.closeAttendanceScheduler())
   return { bridge, directory, imported, logs, httpTimeouts, queries, queue, clientOptions: () => clientOptions,
+    start: () => vm.runInContext('main()', context),
+    wake: command => broadcast({ payload: { command } }),
     now: () => new Clock(), advance: ms => { time += ms }, releaseSdk: () => { sdkGate = null },
     stats: () => ({ activeSockets, maxSockets, connections, processCalls, reconciliations }) }
 }
@@ -199,7 +228,7 @@ test('Supabase requests use a 30-second bound and retain caller cancellation', a
   } finally { clearTimeout(keepAlive) }
 })
 
-test('a saved acknowledgement can finish outside the device work window without opening an SDK socket', async t => {
+test('a saved acknowledgement can finish outside the attendance window without opening an SDK socket', async t => {
   const f = fixture(t, { time: Date.parse('2026-12-12T03:00:00Z'), pendingProof: true })
   await f.bridge.processBridgeIfActive('database-only recovery')
   assert.equal(f.stats().reconciliations, 1)
@@ -208,13 +237,129 @@ test('a saved acknowledgement can finish outside the device work window without 
 
 const queuedTest = status => ({ id: 'queued-test', command: 'test', status, payload: { plant_location: 'PA' }, created_at: '2026-12-11T13:00:00Z' })
 
+function fastTimer(fn, ms) {
+  if (ms === 700 || ms === 150) {
+    queueMicrotask(fn)
+    return
+  }
+  return setTimeout(fn, ms)
+}
+
+const manual = (command, id = command) => ({ ...queuedTest('pending_pa'), command, id,
+  payload: { plant_location: 'PA', employee_id: 'pa-employee' } })
+
+test('21:02 startup, midnight broadcast and 07:00 fallback dispatch PA queue without a scheduled pull', async t => {
+  let poll
+  function timer(fn, ms) {
+    if (ms === 300000) { poll = fn; return }
+    return fastTimer(fn, ms)
+  }
+  const f = fixture(t, { queue: [manual('sync_one_employee')], time: Date.parse('2026-12-15T21:02:05-05:00'),
+    timer, commandTimeout: 10000 })
+  const loop = f.start()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(f.queue[0].status, 'done')
+  assert.equal(f.queue[0].result.synced, 1)
+  f.advance(Date.parse('2026-12-16T00:00:00-05:00') - f.now().getTime())
+  assert.equal(f.now().getHours(), 0)
+  f.queue.push(manual('verify_one_employee'))
+  f.wake('verify_one_employee')
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(f.queue[1].status, 'done')
+  assert.equal(f.queue[1].result.found, true)
+  f.advance(7 * 3600000)
+  assert.equal(f.now().getHours(), 7)
+  f.queue.push(manual('delete_employee_from_zkt'))
+  poll()
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(f.queue[2].status, 'done')
+  assert.equal(f.stats().processCalls, 0)
+  assert.equal(f.stats().connections, 3)
+  assert.equal(f.bridge.attendanceScheduler.state().completed.length, 0)
+  await f.bridge.stopBridge()
+  poll()
+  await loop
+})
+
+test('21:02 manual pull uses a single queue claim, coalesces wakes and preserves both automatic slots', async t => {
+  let release
+  const sdkGate = new Promise(resolve => { release = resolve })
+  const f = fixture(t, { time: Date.parse('2026-12-15T21:02:00-05:00'), timer: fastTimer, sdkGate,
+    queue: [manual('pull_attendance')] })
+  const first = f.bridge.processBridgeIfActive('broadcast')
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(f.stats().activeSockets, 1)
+  assert.equal(f.queue[0].status, 'running')
+  f.queue.push(manual('test'))
+  const duplicate = f.bridge.processBridgeIfActive('fallback poll')
+  const third = f.bridge.processBridgeIfActive('broadcast')
+  release()
+  await Promise.all([first, duplicate, third])
+  assert.equal(f.stats().maxSockets, 1)
+  assert.equal(f.stats().connections, 2)
+  assert.equal(f.stats().processCalls, 1)
+  assert.deepEqual(f.queue.map(c => c.status), ['done', 'done'])
+  assert.equal(f.bridge.attendanceScheduler.state().completed.length, 0)
+  f.advance((11 * 60 - 2) * 60000)
+  assert.equal(f.now().getHours(), 8)
+  await f.bridge.processBridgeIfActive('attendance retry or catch-up')
+  await f.bridge.processBridgeIfActive('duplicate morning wake')
+  f.advance(12 * 3600000)
+  await f.bridge.processBridgeIfActive('attendance retry or catch-up')
+  await f.bridge.processBridgeIfActive('duplicate evening wake')
+  assert.equal(f.stats().processCalls, 3)
+  assert.deepEqual(f.bridge.attendanceScheduler.state().completed, ['auto:2026-12-16:8', 'auto:2026-12-16:20'])
+})
+
+test('failed evening import cannot start a 21:00 retry or create a tight overnight timer', async t => {
+  const delays = []
+  function timer(fn, ms) { delays.push(ms); return fastTimer(fn, ms) }
+  const f = fixture(t, { time: Date.parse('2026-12-15T08:00:00-05:00'), timer })
+  assert.equal((await f.bridge.runAutoPullIfDue()).status, 'completed')
+  f.advance((13 * 3600 - 20) * 1000)
+  const restarted = fixture(t, { time: f.now().getTime(), failProcess: 1, directory: f.directory, timer })
+  assert.equal((await restarted.bridge.runAutoPullIfDue()).status, 'retry')
+  restarted.advance(30000)
+  restarted.queue.push(manual('test'))
+  delays.length = 0
+  await restarted.bridge.processBridgeIfActive('attendance retry')
+  assert.equal(restarted.queue[0].status, 'done')
+  assert.equal(restarted.stats().processCalls, 1)
+  assert.deepEqual(restarted.bridge.attendanceScheduler.state().completed, ['auto:2026-12-15:8'])
+  assert.ok(delays.includes(11 * 3600000 - 10000))
+  assert.ok(!delays.includes(1000))
+})
+
+test('spring and autumn clock adjustments defer claims, then automatically recover the waiting command', async t => {
+  for (const boundary of ['2027-03-14T07:00:00Z', '2027-11-07T06:00:00Z']) {
+    let retry
+    const timer = (fn, ms) => {
+      if (ms === 30000) { retry = fn; return {} }
+      return fastTimer(fn, ms)
+    }
+    const f = fixture(t, { time: Date.parse(boundary) - 300000, timer, queue: [manual('test')] })
+    await f.bridge.processBridgeIfActive('before DST')
+    assert.equal(f.queue[0].status, 'pending_pa')
+    f.advance(300000 + 389999)
+    retry()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(f.queue[0].status, 'pending_pa')
+    assert.equal(f.stats().connections, 0)
+    f.advance(30000)
+    retry()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(f.queue[0].status, 'done')
+    assert.equal(f.stats().connections, 1)
+  }
+})
+
 test('only the conditional queue claim winner reaches SDK, including legacy PA pending rows', async t => {
   const loser = fixture(t, { queue: [queuedTest('pending_pa')], claimLose: true })
-  assert.equal(await loser.bridge.processCommands(true), 0)
+  assert.equal(await loser.bridge.processCommands(), 0)
   assert.equal(loser.stats().connections, 0)
   for (const status of ['pending_pa', 'pending']) {
     const winner = fixture(t, { queue: [queuedTest(status)] })
-    assert.equal(await winner.bridge.processCommands(true), 1)
+    assert.equal(await winner.bridge.processCommands(), 1)
     assert.equal(winner.stats().connections, 1); assert.equal(winner.queue[0].status, 'done')
     const claim = winner.queries.find(query => query.update?.status === 'running')
     const finish = winner.queries.find(query => query.update?.status === 'done')
@@ -225,7 +370,7 @@ test('only the conditional queue claim winner reaches SDK, including legacy PA p
 
 test('a stolen picked_at token cannot be completed or overwritten by the old worker', async t => {
   const f = fixture(t, { queue: [queuedTest('pending_pa')], stealClaim: true })
-  await assert.rejects(f.bridge.processCommands(true), /owned queue claim/)
+  await assert.rejects(f.bridge.processCommands(), /owned queue claim/)
   assert.equal(f.queue[0].status, 'running')
   assert.equal(f.queue[0].picked_at, '2026-12-11T13:01:00.000Z')
 })
@@ -235,7 +380,7 @@ test('a pending physical acknowledgement stops queue draining before another SDK
     { ...queuedTest('pending_pa'), id: 'identity', command: 'identity_disable_employee' },
     { ...queuedTest('pending_pa'), id: 'next-test' },
   ] })
-  assert.equal(await f.bridge.processCommands(true), 0)
+  assert.equal(await f.bridge.processCommands(), 0)
   assert.equal(f.stats().connections, 0)
   assert.equal(f.queue[0].status, 'running'); assert.equal(f.queue[1].status, 'pending_pa')
 })

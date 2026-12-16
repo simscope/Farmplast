@@ -24,12 +24,12 @@ test('daily start is idempotent and starts each stopped worker once',()=>{
  assert.equal(stopped.code,0,stopped.error)
  assert.deepEqual(stopped.out.trim().split(/\r?\n/),['START=ZKTBridge','START=ZKTAttendance'])
 })
-test('a delayed stop never stops daytime workers, but night stop is ordered and idempotent',()=>{
+test('the retired stop task cannot interrupt manual commands at any hour',()=>{
  const day=run(fixture(11,'Running')+`& ${quote(schedule)} -Action Stop`)
  assert.equal(day.code,0,day.error);assert.equal(day.out.trim(),'')
  const night=run(fixture(21,'Running')+`& ${quote(schedule)} -Action Stop`)
  assert.equal(night.code,0,night.error)
- assert.deepEqual(night.out.trim().split(/\r?\n/),['STOP=ZKTAttendance','STOP=ZKTBridge'])
+ assert.equal(night.out.trim(),'')
  const stopped=run(fixture(21,'Stopped')+`& ${quote(schedule)} -Action Stop`)
  assert.equal(stopped.code,0,stopped.error);assert.equal(stopped.out.trim(),'')
 })

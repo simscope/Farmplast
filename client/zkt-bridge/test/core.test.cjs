@@ -339,6 +339,87 @@ test("wake during SDK operation is coalesced and drains newly inserted commands 
     await f.cleanup();
   }
 });
+function njFixture(hour, minute = 0) {
+  let clock = new Date(2026, 11, 15, hour, minute).getTime();
+  const calls = [];
+  const f = fixture({
+    cfg: { ...cfg(), commonAttendance: true, autoHours: [8, 20], deviceKey: 'nj', serialNumber: 'test-nj' },
+    now: () => clock,
+    sdk: async request => {
+      calls.push(request.operation);
+      return { ok: true, serialNumber: 'test-nj', users: [], logs: [] };
+    },
+  });
+  f.db.confirmAssignments = async () => ({ ok: true });
+  const setTime = (h, m = 0, s = 0) => { clock = new Date(2026, 11, 15, h, m, s).getTime(); };
+  return { ...f, calls, setTime };
+}
+test('NJ manual pulls run overnight without starting missed automatic slots or retries', async () => {
+  const f = njFixture(21, 30);
+  try {
+    assert.equal(f.worker.mayCheckQueue(), true);
+    await f.worker.wake();
+    assert.equal(f.worker.nextAutoDelayMs(), null);
+    assert.deepEqual(f.calls, []);
+    const pending = f.db.pending;
+    f.db.pending = async () => { throw Error('offline'); };
+    await assert.rejects(f.worker.wake(), /offline/);
+    assert.deepEqual(f.worker.schedule.state().failures, {});
+    f.db.pending = pending;
+    for (const hour of [21, 23, 24, 25, 31]) {
+      f.setTime(hour);
+      assert.equal(f.worker.mayCheckQueue(), true);
+      f.db.rows.push({ id: String(hour), command: 'pull_attendance', payload: {plant_location:'NJ'}, status: 'pending' });
+      await Promise.all([f.worker.wake(), f.worker.wake()]);
+      assert.equal(f.db.rows.at(-1).status, 'done');
+    }
+    assert.deepEqual(f.calls, Array(5).fill('pull_attendance'));
+    assert.deepEqual(f.worker.store.autoDone(), []);
+  } finally { await f.cleanup(); }
+});
+test('NJ automatic slots run once at 08:00 and 20:00, with existing daytime retries only', async () => {
+  const f = njFixture(7, 59);
+  try {
+    await f.worker.wake();
+    assert.deepEqual(f.calls, []);
+    assert.equal(f.worker.nextAutoDelayMs(), 60000);
+    f.setTime(8);
+    const pending = f.db.pending;
+    f.db.pending = async () => { throw Error('fetch failed'); };
+    await assert.rejects(f.worker.wake(), /fetch failed/);
+    assert.equal(f.worker.nextAutoDelayMs(), 30000);
+    f.db.pending = pending;
+    await f.worker.wake();
+    assert.deepEqual(f.calls, []);
+    f.setTime(8, 0, 30);
+    await f.worker.wake();
+    f.setTime(19, 59);
+    await f.worker.wake();
+    assert.equal(f.worker.nextAutoDelayMs(), 60000);
+    f.setTime(20);
+    await Promise.all([f.worker.wake(), f.worker.wake()]);
+    assert.deepEqual(f.calls, ['pull_attendance', 'pull_attendance']);
+    assert.deepEqual(f.worker.schedule.state().completed, ['auto:2026-12-15:8', 'auto:2026-12-15:20']);
+    assert.equal(f.worker.nextAutoDelayMs(), null);
+  } finally { await f.cleanup(); }
+});
+test('NJ queue checks continue when the 20:59 retry would cross closing time', async () => {
+  const f = njFixture(8);
+  try {
+    await f.worker.wake();
+    f.setTime(20, 59, 45);
+    const pending = f.db.pending;
+    f.db.pending = async () => { throw Error('offline'); };
+    await assert.rejects(f.worker.wake(), /offline/);
+    assert.equal(f.worker.nextAutoDelayMs(), null);
+    f.db.pending = pending;
+    f.setTime(21, 1);
+    assert.equal(f.worker.mayCheckQueue(), true);
+    await f.worker.wake();
+    assert.deepEqual(f.calls, ['pull_attendance']);
+    assert.equal(f.worker.nextAutoDelayMs(), null);
+  } finally { await f.cleanup(); }
+});
 test("scheduled attendance runs once per local day/hour, with no queue row mutation", async () => {
   let calls = 0;
   const f = fixture({

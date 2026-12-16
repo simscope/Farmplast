@@ -26,6 +26,15 @@ function mockScript({found=true,expected=2,ids=['1','2'],name='Owned Name',chang
   .replace('$answer | ConvertTo-Json','$answer.userWrites=$script:userWrites;$answer.deviceWrites=$script:deviceWrites;$answer.cacheLoads=$script:cacheLoads; $answer | ConvertTo-Json');
 }
 const request={operation:'identity_disable_employee',ip:'127.0.0.1',port:4370,machine:1,expectedSerialNumber:'NJ-SERIAL',absenceOnly:true,user:{userId:'110',enabled:false}};
+test('an active NJ clock adjustment prevents SDK writes and reader pauses',async()=>{
+ const scriptText=mockScript().replace('$clockLock.WaitOne(30000)','$false');
+ const result=await powershell({...request,absenceOnly:false},{scriptText,timeoutMs:10000});
+ assert.equal(result.ok,false);
+ assert.equal(result.stage,'wait_for_clock_guard');
+ assert.equal(result.userWrites,0);
+ assert.equal(result.deviceWrites,0);
+ assert.equal(result.cacheLoads,0);
+});
 test('actual PowerShell branch cannot write an unmapped existing account or pause its terminal',async()=>{
  const result=await powershell(request,{scriptText:mockScript(),timeoutMs:10000});
  assert.equal(result.ok,false);assert.match(result.error,/ownership/);

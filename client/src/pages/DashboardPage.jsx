@@ -29,6 +29,7 @@ import EmployeeModal from '../components/EmployeeModal'
 import EmployeeTerminationDialog from '../components/EmployeeTerminationDialog'
 import PayrollReport from '../components/PayrollReport'
 import { runEmployeeSyncTargets } from '../utils/employeeSyncTargets'
+import { enqueueZktCommand, watchZktCommands, zktStatusText } from '../utils/zktManualCommands'
 import WorkersList from '../components/workers/WorkersList'
 import { useEmployeeList } from '../hooks/useEmployeeList'
 import {
@@ -53,27 +54,15 @@ const cardClass = 'rounded-xl border border-slate-800 bg-[#0b1220] shadow-sm'
 const MAX_OPEN_SHIFT_MINUTES = 13 * 60
 const RECENT_OUT_MINUTES = 15 * 60
 
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms))
-}
-
-function formatCommandResult(result) {
-  if (!result) return 'Done'
-
-  const parts = []
-
-  if (result.message) parts.push(result.message)
-  if (result.total !== undefined) parts.push(`Total: ${result.total}`)
-  if (result.synced !== undefined) parts.push(`Synced: ${result.synced}`)
-  if (result.verified !== undefined) parts.push(`Verified: ${result.verified}`)
-  if (result.already_on_device !== undefined) parts.push(`Already: ${result.already_on_device}`)
-  if (result.on_device !== undefined) parts.push(`On ZKT: ${result.on_device}`)
-  if (result.missing_on_zkt !== undefined) parts.push(`Missing: ${result.missing_on_zkt}`)
-  if (result.inserted !== undefined) parts.push(`Inserted: ${result.inserted}`)
-  if (result.skipped !== undefined) parts.push(`Skipped: ${result.skipped}`)
-  if (result.error) parts.push(`Error: ${result.error}`)
-
-  return parts.length ? parts.join(' · ') : JSON.stringify(result)
+function zktCommandLabel(row, employees) {
+  if (row.label) return row.label
+  const action = {
+    test: 'Test', sync_one_employee: 'Sync', sync_employees: 'Sync employees',
+    pull_attendance: 'Pull attendance', verify_employees: 'Verify',
+    delete_employee_from_zkt: 'Delete from terminal',
+  }[row.command] || 'ZKT request'
+  const employee = row.employee && employees.find(item => item.id === row.employee)
+  return [row.plant, action, employee && '#' + employee.employee_number].filter(Boolean).join(' · ')
 }
 
 function pad2(value) {
@@ -303,7 +292,7 @@ function buildTaxProfilePayload(form, employeeId, addressVersion) {
 
 export default function DashboardPage() {
   const reserveReadOnly = usePayrollReserveReadOnly()
-  const { role } = useAuth()
+  const { role, user } = useAuth()
   const { flags } = useEmployeeFeatureFlags()
 
   const emptyForm = {
@@ -350,11 +339,13 @@ export default function DashboardPage() {
   const employeeCreateRequestRef = useRef(null)
   const [error, setError] = useState('')
   const [zkLoading, setZkLoading] = useState(false)
-  const [zkStatus, setZkStatus] = useState('')
+  const [zkStatus, setZkStatus] = useState(null)
+  const [zkCommands, setZkCommands] = useState([])
+  const zkWatcher = useRef(null)
+  const zkSubmitting = useRef(false)
   const [sacsLoading, setSacsLoading] = useState(false)
   const [sacsStatus, setSacsStatus] = useState('')
   const [activeZkAction, setActiveZkAction] = useState('')
-  const [activeCommandId, setActiveCommandId] = useState(null)
   const [modalOpen, setModalOpen] = useState(false)
   const [terminationEmployee, setTerminationEmployee] = useState(null)
   const [employeeCreationNotice, setEmployeeCreationNotice] = useState('')
@@ -582,30 +573,12 @@ export default function DashboardPage() {
     try { await request } finally { if (employeeLoadRef.current === request) employeeLoadRef.current = null }
   }
 
-  async function createZktCommand(command, payload = {}) {
-    const plantLocation = normalizePlantLocation(payload?.plant_location)
-    const status = plantLocation === 'PA' ? 'pending_pa' : 'pending'
-
-    const { data, error } = await supabase
-      .from('zkt_bridge_commands')
-      .insert({
-        command,
-        status,
-        payload,
-      })
-      .select('id, command, status, created_at')
-      .single()
-
-    if (error) throw error
-    return data
-  }
-
   async function wakeZktBridge(commandRow) {
     if (!commandRow?.id) return
 
-    const channel = supabase.channel('zkt-bridge-command-wake')
-
+    let channel
     try {
+      channel = supabase.channel('zkt-bridge-command-wake')
       await new Promise((resolve, reject) => {
         const timer = setTimeout(() => reject(new Error('Wake subscribe timeout')), 1500)
 
@@ -633,76 +606,48 @@ export default function DashboardPage() {
     } catch (err) {
       console.warn('ZKT bridge wake skipped:', err)
     } finally {
-      supabase.removeChannel(channel)
+      if (channel) supabase.removeChannel(channel)
     }
   }
 
-  function getZktCommandMaxAttempts(command) {
-    if (command === 'sync_employees' || command === 'sync_one_employee') return 300
-    return 120
-  }
-
-  async function waitForZktCommand(commandId, label, command) {
-    const maxAttempts = getZktCommandMaxAttempts(command)
-
-    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-      const { data, error } = await supabase
-        .from('zkt_bridge_commands')
-        .select('id, command, status, result, error, created_at, picked_at, finished_at')
-        .eq('id', commandId)
-        .single()
-
-      if (error) throw error
-      if (!data) throw new Error('Command not found')
-
-      if (['pending','pending_pa','pending_attendance'].includes(data.status)) {
-        setZkStatus(`${label}: waiting for bridge... (${attempt}/${maxAttempts})`)
-      }
-
-      if (data.status === 'running') {
-        setZkStatus(`${label}: running on ZKT bridge... (${attempt}/${maxAttempts})`)
-      }
-
-      if (data.status === 'done') {
-        const resultText = formatCommandResult(data.result)
-        setZkStatus(`${label}: DONE ✅ ${resultText}`)
-        return data
-      }
-
-      if (data.status === 'error') {
-        const message = data.error || data.result?.message || 'Unknown ZKT bridge error'
-        throw new Error(message)
-      }
-
-      await sleep(1000)
+  useEffect(() => {
+    if (!user?.id) return
+    const watcher = watchZktCommands({
+      client: supabase,
+      userId: user.id,
+      onChange: setZkCommands,
+      onRestoredDone: loadEmployees,
+    })
+    zkWatcher.current = watcher
+    return () => {
+      zkWatcher.current = null
+      watcher.stop()
     }
+  }, [user?.id])
 
-    throw new Error('Timeout: ZKT bridge did not finish command')
-  }
-
-  async function runZktCommand(command, label, payload = {}, afterDone, actionKey = '') {
+  async function runZktCommand(command, label, payload, afterDone, actionKey = '') {
+    const watcher = zkWatcher.current
+    if (!watcher || zkSubmitting.current) return
+    zkSubmitting.current = true
     try {
       setZkLoading(true)
       setActiveZkAction(actionKey)
       setError('')
-      setActiveCommandId(null)
-      setZkStatus(`${label}: creating command...`)
-
-      const created = await createZktCommand(command, payload)
-
-      setActiveCommandId(created.id)
-      setZkStatus(`${label}: command created. ID: ${created.id}`)
-      await wakeZktBridge(created)
-
-      const finished = await waitForZktCommand(created.id, label, command)
-
-      if (typeof afterDone === 'function') {
-        await afterDone(finished)
-      }
+      setZkStatus({ label, message: 'Sending request…' })
+      const created = await enqueueZktCommand(supabase, command, payload)
+      watcher.track(created, label, afterDone)
+      setZkStatus(null)
+      if (created.status !== 'running') await wakeZktBridge(created)
     } catch (err) {
-      console.error(`runZktCommand ${command} error:`, err)
-      setZkStatus(`ERROR: ${label}: ${err.message || 'Failed to run command'}`)
+      const uncertain = !err.code || /fetch|network|timeout|abort/i.test(err.message)
+      setZkStatus({
+        label,
+        message: uncertain ? 'Could not confirm delivery. Check the connection and command status.'
+          : err.message || 'Could not queue this request.',
+        error: true,
+      })
     } finally {
+      zkSubmitting.current = false
       setZkLoading(false)
       setActiveZkAction('')
     }
@@ -792,7 +737,7 @@ export default function DashboardPage() {
 
     await runZktCommand(
       'delete_employee_from_zkt',
-      `DELETE FROM ZKT ${name}`,
+      `${getPlantLocationLabel(employee.plant_location)} · Delete from ZKT · ${name}`,
       buildZktPayloadForLocation(employee.plant_location, { employee_id: employee.id }),
       loadEmployees
     )
@@ -803,7 +748,7 @@ export default function DashboardPage() {
 
     await runEmployeeSync(
       'sync_one_employee',
-      `SYNC ZKT ${name}`,
+      `${getPlantLocationLabel(employee.plant_location)} · Sync ZKT · ${name}`,
       buildZktPayloadForLocation(employee.plant_location, { employee_id: employee.id })
     )
   }
@@ -813,7 +758,7 @@ export default function DashboardPage() {
 
     await runZktCommand(
       'verify_employees',
-      `VERIFY ZKT ${name}`,
+      `${getPlantLocationLabel(employee.plant_location)} · Verify ZKT · ${name}`,
       buildZktPayloadForLocation(employee.plant_location, { employee_id: employee.id }),
       loadEmployees
     )
@@ -1924,7 +1869,7 @@ export default function DashboardPage() {
                   Total: {counts.total} · Presence: {counts.presenceOnline} online · {counts.offSite} off site · {counts.openShift} missed out · {counts.punchErrors} punch errors · {counts.absent} absent
                 </p>
                 <p className="mt-1 text-xs text-slate-500">
-                  Presence after ZKT sync: 8 AM / 8 PM (New York)
+                  Manual ZKT requests 24/7 · Automatic attendance at 8 AM and 8 PM (New York)
                   {presenceCheckedAt ? ' · Updated ' + new Date(presenceCheckedAt).toLocaleString('en-US', {timeZone:'America/New_York', month:'short', day:'numeric', hour:'numeric', minute:'2-digit'}) : ''}
                 </p>
               </div>
@@ -1957,24 +1902,30 @@ export default function DashboardPage() {
             </div>
           ) : null}
 
-          {zkStatus ? (
-            <div
-              className={`mt-3 rounded-lg border px-3 py-2 text-xs ${
-                zkStatus.startsWith('ERROR:')
+          {(zkStatus || zkCommands.length > 0) && (
+            <div role="status" aria-live="polite" className="mt-3 max-h-56 space-y-1.5 overflow-y-auto">
+              {zkStatus && (
+                <div className={`rounded-lg border px-3 py-2 text-xs ${zkStatus.error
                   ? 'border-red-500/30 bg-red-500/10 text-red-300'
-                  : zkStatus.includes('DONE')
+                  : 'border-cyan-500/20 bg-cyan-500/10 text-cyan-200'}`}>
+                  {zkStatus.label} · {zkStatus.message}
+                </div>
+              )}
+              {zkCommands.map(row => (
+                <div key={row.id} className={`flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border px-3 py-2 text-xs ${row.status === 'error'
+                  ? 'border-red-500/30 bg-red-500/10 text-red-300'
+                  : row.status === 'done'
                     ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                    : 'border-cyan-500/20 bg-cyan-500/10 text-cyan-200'
-              }`}
-            >
-              ZKT: {zkStatus}
-              {activeCommandId ? (
-                <span className="ml-2 text-[11px] text-slate-400">
-                  ID: {activeCommandId}
-                </span>
-              ) : null}
+                    : 'border-cyan-500/20 bg-cyan-500/10 text-cyan-200'}`}>
+                  <span className="font-semibold">{zktCommandLabel(row, employees)}</span>
+                  <span className="break-words">{zktStatusText(row)}</span>
+                  <span className="ml-auto text-[11px] text-slate-400" title={row.id}>
+                    ID {row.id.slice(0, 8)}
+                  </span>
+                </div>
+              ))}
             </div>
-          ) : null}
+          )}
 
         </div>
 

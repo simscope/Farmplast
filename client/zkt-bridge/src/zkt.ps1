@@ -15,7 +15,16 @@ $userWriteAttempted=$false
 $userWriteVerified=$false
 $identityDisable=([string]$request.operation -eq 'identity_disable_employee')
 $absenceOnly=($identityDisable -and $request.absenceOnly -ne $false)
+$clockLock=$null
+$ownsClockLock=$false
 try {
+    # Share the NJ clock guard's lock while connected, including manual calls
+    # during the spring and fall clock changes. Never interrupt a clock write.
+    $stage='wait_for_clock_guard'
+    $clockLock=[Threading.Mutex]::new($false,'Global\Farmplast_NJ_ZKT_AutoDST')
+    try{$ownsClockLock=$clockLock.WaitOne(30000)}catch [Threading.AbandonedMutexException]{$ownsClockLock=$true}
+    if(!$ownsClockLock){throw 'Terminal clock maintenance is in progress. Retry the command.'}
+    $stage='create_sdk'
     $zk = New-Object -ComObject zkemkeeper.ZKEM
     $stage='connect'
     if (!$zk.Connect_Net($ip, $port)) { throw 'ZKT SDK Connect_Net failed' }
@@ -182,6 +191,8 @@ try {
         try{$zk.Disconnect()|Out-Null}catch{}
         try{[Runtime.InteropServices.Marshal]::FinalReleaseComObject($zk)|Out-Null}catch{}
     }
+    if($ownsClockLock){$clockLock.ReleaseMutex()}
+    if($clockLock){$clockLock.Dispose()}
 }
 if($userWriteAttempted -and !$userWriteVerified -and $answer.code -notin @('SDK_DEVICE_UNLOCK_UNVERIFIED','SDK_DEVICE_REFRESH_UNVERIFIED')){
     $answer.ok=$false

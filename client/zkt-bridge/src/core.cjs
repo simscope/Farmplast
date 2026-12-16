@@ -502,6 +502,19 @@ class Worker {
     this.again = false;
     this.schedule=cfg.autoHours?.length?createAttendanceSchedule({hours:cfg.autoHours,stateFile:store.scheduleFile,now:()=>new Date(this.now()),getCompleted:()=>store.autoDone()}):null;
   }
+  withinAutoHours(date) {
+    const hour = date.getHours();
+    return hour >= this.cfg.startHour && hour < this.cfg.endHour;
+  }
+  mayCheckQueue() {
+    // The NJ common worker accepts manual commands around the clock.
+    return this.cfg.commonAttendance || this.withinAutoHours(new Date(this.now()));
+  }
+  nextAutoSlot() {
+    const date = new Date(this.now());
+    if (this.cfg.commonAttendance && !this.withinAutoHours(date)) return null;
+    return this.schedule?.next(date) ?? null;
+  }
   async finish(entry) {
     if(entry.integration){
       const proof=entry.integration;
@@ -554,12 +567,12 @@ class Worker {
     catch(error){
       // A queue/DNS outage can occur before selecting the due automatic slot.
       // Persist its retry delay too, instead of repeatedly waking at zero delay.
-      const slot=this.schedule?.next(new Date(this.now()));
+      const slot=this.nextAutoSlot();
       if(slot)this.schedule.fail(slot,new Date(this.now()));
       throw error;
     }
     if (!command && this.cfg.autoHours?.length) {
-      const slot=this.schedule.next(new Date(this.now()));
+      const slot=this.nextAutoSlot();
       if (slot)
         command = {
           id: slot.slotKey,
@@ -662,7 +675,20 @@ class Worker {
     })();
     return this.active;
   }
-  nextAutoDelayMs(){return this.schedule?.nextDelayMs(new Date(this.now()))??null;}
+  nextAutoDelayMs() {
+    if (!this.schedule) return null;
+    const date = new Date(this.now());
+    if (!this.cfg.commonAttendance) return this.schedule.nextDelayMs(date);
+    // An overdue slot (including one missed before reboot) must not create
+    // overnight retries. Keep the precise morning timer between queue polls.
+    if (date.getHours() >= this.cfg.endHour) return null;
+    const delay = this.schedule.nextDelayMs(date);
+    if (delay === null) return null;
+    const start = new Date(date).setHours(this.cfg.startHour, 0, 0, 0);
+    const end = new Date(date).setHours(this.cfg.endHour, 0, 0, 0);
+    const due = Math.max(start, date.getTime() + delay);
+    return due < end ? due - date.getTime() : null;
+  }
   async close() {
     this.shutdown.abort();
     if (this.active) await this.active.catch(() => {});

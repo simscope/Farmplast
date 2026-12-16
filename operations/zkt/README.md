@@ -1,28 +1,50 @@
 # ZKT bridge recovery
 
-The NJ common-attendance worker and the PA Linux worker use the same durable
-attendance schedule. Successful imports alone consume the local 08:00/20:00
-slot; an interrupted or failed import retries with a 30-second delay that backs
-off to five minutes. Starting after 08:00 catches up the unfinished morning
-slot. An existing successful slot survives restart. SDK work stays serialized.
+The NJ common-attendance worker and the PA Linux worker listen for manual
+commands 24 hours a day. Both keep a durable attendance schedule for 08:00 and
+20:00 New York time. A manual pull leaves both scheduled slots intact.
+Successful automatic imports consume their slot and survive restart. Failed
+imports retry after 30 seconds with backoff to five minutes. After a daytime
+restart an unfinished slot can catch up. The automatic window closes at 21:00.
+An overnight reboot or queue notification cannot start a missed automatic pull.
 
 ## Windows startup
 
 `Repair-NjBridgeStartup.ps1` validates the fixed NJ host and both existing service
 applications. Its default is a read-only plan. `-Apply` makes both services
 automatic, adds bounded service restart actions and updates the existing daily
-tasks. Their helper starts/stops idempotently; the start task catches up a missed
-07:00 run and both tasks can wake the computer and run on battery. A late stop
-cannot stop daytime workers. No runtime, credential, terminal or work-hour
-configuration is selected from user input.
+tasks. The 07:00 task can wake the computer and run on battery. A missed start
+catches up without restarting healthy workers. The retired 21:00 stop task is
+disabled. Its helper ignores old stop requests, including delayed runs.
 
 The repair keeps one protected original startup snapshot in
 `C:\ProgramData\Farmplast\ZktMaintenance`. `-KeepTasksDisabled` supports a
-controlled worker swap; enable the existing daily tasks after acceptance. The
+controlled worker swap. Enable only the 07:00 task after acceptance. The
 repair itself does not start services. The original `ZKTBridge` executable still
-handles legacy test/bulk/verify/delete commands; it is not replaced by the common
-worker. `ZKTAttendance` handles attendance, individual sync and the newly routed
+handles legacy test/bulk/verify/delete commands. Its NSSM service adds
+`ZKT_BRIDGE_ACTIVE_START_HOUR=0` and `ZKT_BRIDGE_ACTIVE_END_HOUR=24` while
+`ZKT_AUTO_PULL_HOURS=-1` keeps its own automatic pulls disabled.
+`ZKTAttendance` handles attendance, individual sync and the newly routed
 identity actions through `pending_attendance`.
+It retains the configured 08:00 to 21:00 window for automatic jobs only.
+The common SDK child shares the Auto DST task's mutex until it disconnects.
+
+### NJ upgrade from the daytime schedule
+
+1. Stage the reviewed worker as `zkt-attendance-24h.exe` in the protected
+   maintenance folder. Run `Install-NjRoundTheClock.ps1` without arguments for
+   a read-only preflight of the pinned hashes, tasks, service settings and SDK state.
+2. Check for running commands and wait for completion. Stop both idle services
+   and run the installer with `-Apply`. It pauses daily and clock tasks during
+   the swap, verifies the installed binary offline and leaves one previous
+   worker in `rollback\zkt-attendance-before.exe`. It restores the clock and
+   07:00 tasks and leaves services stopped for acceptance.
+3. Start both services. Verify that the latest legacy startup log shows
+   00:00 to 24:00 and an empty automatic schedule. Check both manual queues,
+   scheduled state and the disabled stop task before updating the schedule and
+   startup repair helpers. If acceptance fails, stop both idle services and
+   use `-Rollback` before replacing those helpers. Verify the restored daytime
+   schedule and resume its normal services.
 
 `Repair-NjUnattendedSleep.ps1` is a bounded helper for the hidden unattended-wake
 sleep timeout. Its default is read-only; `-Apply` sets only that setting to zero

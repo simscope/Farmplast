@@ -1,10 +1,22 @@
 # PA Linux bridge reliability
 
-The service continues to use the configured Cloud Supabase, terminal address,
-New York timezone and working window. No replacement database or parallel SDK
-worker is introduced.
+The single PA worker accepts operator commands around the clock. It checks
+the queue on startup, Realtime subscription, broadcast and fallback poll.
+Manual attendance pulls run in that queue and leave scheduled slots untouched.
+Employee integration commands retain their existing proof and claim checks.
+
+The independent PA clock service can use the terminal for the first five
+minutes of a spring or autumn offset change. Queue claims pause before the
+change for the configured command deadline plus a 30-second claim allowance.
+They resume after that five-minute window and the 90-second systemd completion
+allowance. Commands stay pending and the worker rechecks every 30 seconds.
 
 ## Attendance
+
+Automatic pulls run at 08:00 and 20:00 New York time. The existing
+`BRIDGE_ACTIVE_START_HOUR` and `BRIDGE_ACTIVE_END_HOUR` settings restrict
+scheduled work and retries to 08:00 through 20:59 by default. An overnight
+restart reads the queue immediately and arms the next morning's timer.
 
 `attendance-schedule.cjs` records a slot only after the full SDK read, all import
 batches and `process_zkt_attendance_to_work_logs` succeed. A missed morning slot

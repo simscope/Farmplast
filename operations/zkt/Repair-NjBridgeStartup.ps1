@@ -12,7 +12,7 @@ foreach($name in $services){
 }
 foreach($name in $tasks){$null=Get-ScheduledTask -TaskName $name}
 if(!$Apply){
- [Console]::WriteLine('{"plan":"automatic services, restart on failure, idempotent daily tasks, missed-start catchup, wake and battery-independent tasks, unattended-wake sleep disabled","changesApplied":false}')
+ [Console]::WriteLine('{"plan":"automatic services, restart on failure, daily start with missed-start catchup, 9 PM stop disabled, unattended-wake sleep disabled","changesApplied":false}')
  exit 0
 }
 New-Item -ItemType Directory -Path $root -Force|Out-Null
@@ -51,8 +51,8 @@ foreach($name in $tasks){
  $task.Settings.DisallowStartIfOnBatteries=$false
  $task.Settings.StopIfGoingOnBatteries=$false
  $task.Settings.StartWhenAvailable=$isStart
- $task.Settings.WakeToRun=$true
- $task.Settings.Enabled=!$KeepTasksDisabled
+ $task.Settings.WakeToRun=$isStart
+ $task.Settings.Enabled=$isStart -and !$KeepTasksDisabled
  $action=if($isStart){'Start'}else{'Stop'}
  $args='-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "'+$schedule+'" -Action '+$action
  $task.Actions=@(New-ScheduledTaskAction -Execute $powerShell -Argument $args)
@@ -60,4 +60,4 @@ foreach($name in $tasks){
 }
 # Installation and starting are separate, so the operator can swap a stopped
 # worker and validate its exact artifact before allowing it to consume work.
-@{changesApplied=$true;services=@($services|ForEach-Object{@{name=$_;startMode=(Get-CimInstance Win32_Service -Filter ("Name='"+$_+"'")).StartMode}});tasks=@($tasks|ForEach-Object{$t=Get-ScheduledTask -TaskName $_;@{name=$_;startWhenAvailable=$t.Settings.StartWhenAvailable;wakeToRun=$t.Settings.WakeToRun;disallowStartOnBattery=$t.Settings.DisallowStartIfOnBatteries}})}|ConvertTo-Json -Depth 5 -Compress|ForEach-Object{[Console]::WriteLine([string]$_)}
+@{changesApplied=$true;services=@($services|ForEach-Object{@{name=$_;startMode=(Get-CimInstance Win32_Service -Filter ("Name='"+$_+"'")).StartMode}});tasks=@($tasks|ForEach-Object{$t=Get-ScheduledTask -TaskName $_;@{name=$_;enabled=$t.Settings.Enabled;startWhenAvailable=$t.Settings.StartWhenAvailable;wakeToRun=$t.Settings.WakeToRun;disallowStartOnBattery=$t.Settings.DisallowStartIfOnBatteries}})}|ConvertTo-Json -Depth 5 -Compress|ForEach-Object{[Console]::WriteLine([string]$_)}
