@@ -20,25 +20,36 @@ function ZoneControls({ id, name, zone, refresh }) {
     return { mode: 'AUTO', heat: false }
   })
   const [error, setError] = useState('')
+  const [sending, setSending] = useState('')
+  const requestInFlight = useRef(false)
   async function select(mode, heat, heatOnly=false) {
     if(zone){
-      try{await msiRequest('POST',heatOnly?{action:'heat',zone_id:id,manual_heat:heat}:{action:'mode',zone_id:id,mode});setError('');await refresh()}
+      if(!zone.online||requestInFlight.current)return
+      requestInFlight.current=true
+      setSending(heatOnly?`Sending HEAT ${heat?'ON':'OFF'}…`:`Sending ${mode} mode…`)
+      setError('')
+      try{await msiRequest('POST',heatOnly?{action:'heat',zone_id:id,manual_heat:heat}:{action:'mode',zone_id:id,mode});await refresh()}
       catch(e){setError(e.message)}
+      finally{requestInFlight.current=false;setSending('')}
       return
     }
     const next = { mode, heat }
     try { localStorage.setItem(storageKey, JSON.stringify(next)); setChoice(next); setError('') }
     catch { setError('Could not save this setting.') }
   }
-  const actual=zone?{mode:zone.reported?.mode??zone.desired.mode,heat:zone.reported?.heat===true}:choice
-  const busy=zone&&(!zone.online||zone.command_ack?.status==='pending')
-  const disabledForMode=mode=>zone&&(!zone.online||(zone.command_ack?.status==='pending'&&mode!=='OFF'))
+  const actual=zone?{mode:zone.reported?.mode??null,heat:zone.reported?.heat===true}:choice
+  const controlsAcknowledged=zone?.command_ack?.controls_acknowledged??zone?.command_ack?.acknowledged
+  const modeDisabled=Boolean(zone&&(!zone.online||sending))
+  const manualDisabled=Boolean(zone&&(!zone.online||sending||controlsAcknowledged!==true||zone.command_ack?.status==='pending'))
+  const unreportedFields=zone?.command_ack?.unreported_fields||[]
   return <div className="cl-switches">
     <small>{zone?'Controller settings':'Local settings'}</small>
-    <div role="group" aria-label={name + ' mode'}>{(zone?['AUTO','MANUAL','OFF']:['AUTO','MANUAL']).map(mode =>
-      <button type="button" key={mode} disabled={disabledForMode(mode)} aria-pressed={actual.mode === mode} onClick={() => select(mode, mode === choice.mode && choice.heat)}>{mode}</button>)}</div>
+    <div role="group" aria-label={name + ' mode'} aria-busy={Boolean(sending)}>{(zone?['AUTO','MANUAL','OFF']:['AUTO','MANUAL']).map(mode =>
+      <button type="button" key={mode} disabled={modeDisabled} aria-pressed={actual.mode === mode} onClick={() => select(mode, mode === choice.mode && choice.heat)}>{mode}</button>)}</div>
     {actual.mode === 'MANUAL' && <div role="group" aria-label={name + ' manual heat'}>{[true, false].map(on =>
-      <button type="button" key={String(on)} disabled={busy||(zone&&on&&zone.reported?.sensor_count===0)} aria-pressed={actual.heat === on} onClick={() => select('MANUAL', on, true)}>HEAT {on ? 'ON' : 'OFF'}</button>)}</div>}
+      <button type="button" key={String(on)} disabled={manualDisabled||(zone&&on&&!(zone.reported?.sensor_count>0))} aria-pressed={actual.heat === on} onClick={() => select('MANUAL', on, true)}>HEAT {on ? 'ON' : 'OFF'}</button>)}</div>}
+    {zone&&<small role="status">{sending||(!zone.online?'Controller offline. Mode controls are unavailable.':`MSI mode: ${zone.desired?.mode??'—'} · ESP32 mode: ${zone.reported?.mode??'—'} · ${controlsAcknowledged?'Confirmed':'Awaiting controller ACK'}`)}</small>}
+    {unreportedFields.length>0&&<small role="status">Not confirmed by this controller: {unreportedFields.map(field=>({hysteresis_f:'hysteresis',min_switch_ms:'minimum switch time'}[field]||field)).join(', ')}.</small>}
     {error && <small role="alert">{error}</small>}
   </div>
 }
@@ -122,7 +133,7 @@ export default function ClimateControl({ zones }) {
       <div className="cl-readings"><div><Thermometer color="#dc402b" /><strong>{valid(z.temperatureF)?z.temperatureF.toFixed(1):'—'}°F</strong><small>{valid(z.temperatureF) ? ((z.temperatureF-32)*5/9).toFixed(1) + ' °C' : 'Temperature'}</small></div>
       <div title={valid(z.controlAverageF)?'Control average: '+z.controlAverageF.toFixed(1)+' °F':undefined}><Thermometer color="#1677dd" /><strong>{valid(z.secondTemperatureF)?z.secondTemperatureF.toFixed(1):'—'}°F</strong><small>Temperature 2</small></div></div>
       <Target key={String(drafts[z.id]) + ':' + (z.msi?.desired?.target_f??'')} min={40} max={90} disabled={saving} label={z.name + ' target'} initial={z.msi?z.setpointF:valid(drafts[z.id]) ? drafts[z.id] : z.setpointF} onSave={target => save([z.id],target)} />
-      {z.msi&&<small role="status">MSI target: {z.msi.desired?.target_f??'—'}°F · ESP32 target: {valid(z.msi.reported?.target_f)?z.msi.reported.target_f+'°F':'—'} · {z.msi.command_ack?.acknowledged?'Confirmed':z.msi.command_ack?.status==='pending'?'Awaiting controller ACK':'Not confirmed'}</small>}
+      {z.msi&&<small role="status">MSI target: {z.msi.desired?.target_f??'—'}°F · ESP32 target: {valid(z.msi.reported?.target_f)?z.msi.reported.target_f+'°F':'—'} · {(z.msi.command_ack?.controls_acknowledged??z.msi.command_ack?.acknowledged)?'Confirmed':z.msi.command_ack?.status==='pending'?'Awaiting controller ACK':'Not confirmed'}</small>}
       {zoneFeedback[z.id]&&<small role="alert">{zoneFeedback[z.id]}</small>}
       <ZoneControls id={z.id} name={z.name} zone={z.msi} refresh={refreshMsi} />
       <footer><Flame size={18} /> Reported heat {z.heatingActive == null ? '—' : z.heatingActive ? 'ON' : 'OFF'} · Mode {z.mode === 'NO_DATA' ? '—' : z.mode}</footer>

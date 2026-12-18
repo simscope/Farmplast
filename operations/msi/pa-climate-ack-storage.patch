@@ -1,0 +1,10 @@
+--- a/server/storage.mjs
++++ b/server/storage.mjs
+@@ -4,0 +5 @@
++import { buildPaClimateAcknowledgement } from './paClimateAcknowledgement.mjs';
+@@ -105,2 +105,0 @@
+-      const acknowledged=online&&t.revision===z.desired.revision&&t.mode===z.desired.mode&&Math.abs(t.target_f-z.desired.target_f)<0.01&&
+-        (z.desired.hysteresis_f===undefined||t.hysteresis_f===z.desired.hysteresis_f)&&(z.desired.min_switch_ms===undefined||t.min_switch_ms===z.desired.min_switch_ms);
+@@ -108 +107 @@
+-        command_ack:{revision:z.desired.revision,acknowledged,status:!online?'offline':acknowledged?'applied':'pending'},
++        command_ack:buildPaClimateAcknowledgement({desired:z.desired,reported:t,online}),

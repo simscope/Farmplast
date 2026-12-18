@@ -15,6 +15,8 @@
 .cl-control select {max-width:100%;min-width:0}
 .cl-control pre {white-space:pre-wrap;overflow-wrap:anywhere}
 .cl-switches button {min-width:60px}
+.cl-switches button:disabled {cursor:not-allowed;opacity:.55}
+.cl-control article>small,.cl-switches>small[role=status],.cl-switches>small[role=alert] {display:block;margin-top:6px;line-height:1.4}
 @media(max-width:600px) {
   .cl-control article,.cl-bulk {padding:16px}
   .cl-control :where(button,input:not([type=checkbox]),select) {min-height:44px}

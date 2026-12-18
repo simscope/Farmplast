@@ -54,6 +54,19 @@ test('site → signed HTTPS → MSI: operator checks, PIN-free targets, firmware
     assert.equal(messages.at(-1).path,'/climate/operator/zones/'+zone_id+'/desired')
     assert.deepEqual(JSON.parse(messages.at(-1).body),{target_f:60})
   }
+  for(const mode of ['AUTO','MANUAL','OFF']){
+    assert.equal((await run({action:'mode',zone_id:'pa-zone-1',mode})).code,200)
+    assert.equal(messages.at(-1).path,'/climate/operator/zones/pa-zone-1/desired')
+    assert.deepEqual(JSON.parse(messages.at(-1).body),{mode})
+  }
+  for(const manual_heat of [true,false]){
+    assert.equal((await run({action:'heat',zone_id:'pa-zone-1',manual_heat})).code,200)
+    assert.deepEqual(JSON.parse(messages.at(-1).body),{mode:'MANUAL',manual_heat})
+  }
+  const acceptedCommands=messages.length
+  for(const mode of ['auto','ON',null])assert.equal((await run({action:'mode',zone_id:'pa-zone-1',mode})).code,400)
+  for(const manual_heat of [1,'true',null])assert.equal((await run({action:'heat',zone_id:'pa-zone-1',manual_heat})).code,400)
+  assert.equal(messages.length,acceptedCommands)
   assert.equal((await run({action:'register'})).code,400)
   assert.equal((await run({action:'replacement_create',zone_id:'pa-zone-1',old_device_id:null,expected_device_id:'PA-CLIM-209BA98DBF90',request_id:'00000000-0000-4000-8000-000000000009'})).code,200)
   assert.equal(messages.at(-1).path,'/climate/operator/replacements')
