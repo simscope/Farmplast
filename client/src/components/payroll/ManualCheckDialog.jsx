@@ -38,6 +38,23 @@ function journal(current) {
   } catch { /* Server pending recovery remains available if tab storage is disabled. */ }
 }
 
+// A closed or backgrounded popup may never run its next animation frame.
+// Release the form in that case without claiming an original.
+function waitForPrintLayout(target) {
+  return new Promise((resolve, reject) => {
+    function finish(error) {
+      clearTimeout(timer)
+      target.removeEventListener('pagehide', interrupted)
+      if (error) reject(error)
+      else resolve()
+    }
+    const interrupted = () => finish(Error('The print window closed or stopped responding before printing.'))
+    const timer = setTimeout(interrupted, 10000)
+    target.addEventListener('pagehide', interrupted, { once:true })
+    target.requestAnimationFrame(() => target.requestAnimationFrame(() => finish()))
+  })
+}
+
 export default function ManualCheckDialog({ onClose, pendingRequest, onRequestState }) {
   const readOnly = usePayrollReserveReadOnly()
   const suppliedRequest = pendingRequest?.request || (pendingRequest?.kind === 'manual' ? pendingRequest : null)
@@ -74,7 +91,7 @@ export default function ManualCheckDialog({ onClose, pendingRequest, onRequestSt
   const statusDescription = readOnly ? 'Check numbers and pending print results stay unchanged while the reserve is read only.' : voided ? 'This check stays in history. Its number cannot be reused.'
     : voidUncertain ? 'Use Retry void to confirm the saved status before printing.'
     : savedCheck ? `Copies keep check #${number} and its saved payment details. They are marked COPY — NOT NEGOTIABLE and contain no MICR.`
-    : awaitingResult ? 'Choose the result below. The check is saved only after you confirm it printed.'
+    : awaitingResult ? 'Confirm the print result now or reopen Blank check later. Closing leaves the result pending.'
     : 'Print one original and two non-negotiable copies, then confirm the result. This number is permanently retained, including after cancellation.'
   const update = (field, value) => { if (readOnly) return; setForm(previous => ({ ...previous, [field]:value })); setErrors([]) }
   const draftPreview = unsaved && !awaitingResult
@@ -98,18 +115,24 @@ export default function ManualCheckDialog({ onClose, pendingRequest, onRequestSt
       let current = initial.current.request
       const pending = await loadPendingCheckPrints(supabase, { kind:'manual' })
       if (getPayrollReserveReadOnly()) return null
-      if (!current) {
-        const remembered = readJournal()
+      // A deferred result may have been settled in the archive or another tab.
+      // Refresh the same request before displaying its available actions.
+      if (!current || current.reservation?.status === 'printing') {
+        const remembered = current || readJournal()
         if (remembered) {
           // Retain this identity even if a terminal response fails verification.
           current = createCheckPrintRequest('manual', null, remembered.requestId)
           current.outcome ||= remembered.outcome
-          request.current = current
+          if (!remembered.reservation) request.current = current
           let row = pending.find(item => item.request_id === remembered.requestId)
           if (!row) {
             const result = await supabase.from('check_print_reservations').select('*').eq('request_id', remembered.requestId).maybeSingle().abortSignal(AbortSignal.timeout(30000))
             if (result.error) throw result.error
             row = result.data
+          }
+          if (remembered.reservation && (row?.request_id !== remembered.requestId || row.kind !== 'manual' ||
+            row.check_number !== remembered.reservation.check_number || row.status === 'reserved')) {
+            throw Error('Unable to verify this unfinished check. Close and reopen Blank check to retry.')
           }
           if (row?.kind === 'manual' && row.status !== 'canceled') current = createCheckPrintRequest('manual', row)
           else if (row) current = null
@@ -144,18 +167,30 @@ export default function ManualCheckDialog({ onClose, pendingRequest, onRequestSt
     callbacks.current.onRequestState({ request:current, saved, voidPending })
   }
   function rememberSavedCheck(row) { setSavedCheck(row); setAwaitingResult(false); setForm(manualCheckForm(row)); publish(row) }
+  function closePrintPreview() {
+    const target = printTarget.current
+    printTarget.current = null
+    if (target && !target.closed) target.close()
+  }
   async function releaseUnprinted() {
     if (getPayrollReserveReadOnly()) return
     const current = request.current
     if (!current || ['confirmed', 'canceled'].includes(current.reservation?.status)) return
-    if (awaitingResult || current.reservation?.status === 'printing' || current.outcome === 'printed') throw Error('Confirm whether this check printed before closing or opening another check.')
+    if (awaitingResult || current.reservation?.status === 'printing' || current.outcome === 'printed') throw Error('Confirm whether this check printed before opening another check.')
     if (!current.reservation) await reserveCheckNumber(supabase, current)
     if (getPayrollReserveReadOnly()) return
     await cancelCheckPrint(supabase, current); setReservation(current.reservation); journal(current)
   }
   async function closeDialog() {
     if (readOnly || getPayrollReserveReadOnly()) { if (!busy.current && !printing && !voiding && !settling) callbacks.current.onClose(); return }
-    if (busy.current || working || awaitingResult) return
+    if (busy.current || working) return
+    if (awaitingResult || request.current?.reservation?.status === 'printing') {
+      // Dismiss only. The user must explicitly confirm or cancel the attempt.
+      publish(null)
+      closePrintPreview()
+      callbacks.current.onClose()
+      return
+    }
     busy.current = true; setSettling(true); setErrors([])
     try {
       if (voidUncertain) publish(savedCheck, { reason:voidReason.trim() })
@@ -225,10 +260,7 @@ export default function ManualCheckDialog({ onClose, pendingRequest, onRequestSt
     if (readOnly || getPayrollReserveReadOnly() || busy.current || working || !request.current) return
     busy.current = true; setSettling(true); setErrors([])
     try {
-      // Close the copy popup when the print result is resolved. The original
-      // permission was already consumed, and the number is never recycled.
-      if (printTarget.current && !printTarget.current.closed) printTarget.current.close()
-      printTarget.current = null
+      closePrintPreview()
       if (printed) {
         const receipt = await confirmCheckPrinted(supabase, request.current)
         setReservation(request.current.reservation); rememberSavedCheck({ ...receipt.check, void_record:null }); setHistoryVersion(value => value + 1)
@@ -270,7 +302,10 @@ export default function ManualCheckDialog({ onClose, pendingRequest, onRequestSt
       target.document.open(); target.document.write('<!doctype html><html><head><meta charset="utf-8"><title>Manual check</title><style>@page{size:215.9mm 279.4mm;margin:0}html,body{margin:0;padding:0;background:white;color:black}#manual-check-print{width:215.9mm;margin:0;padding:0}</style></head><body><div id="manual-check-print"></div></body></html>'); target.document.close()
       const base = target.document.createElement('base'); base.href = document.baseURI; target.document.head.prepend(base)
       root = createRoot(target.document.getElementById('manual-check-print')); flushSync(() => root.render(<p>Preparing check…</p>))
-      target.addEventListener('pagehide', () => root.unmount(), { once:true }); target.focus()
+      target.addEventListener('pagehide', () => {
+        if (printTarget.current === target) printTarget.current = null
+        root.unmount()
+      }, { once:true }); target.focus()
       if (!savedCheck) await prepareMicrFont(target)
       if (target.closed) return
       if (getPayrollReserveReadOnly()) throw Error('Payroll reserve is read only. Printing is unavailable until activation.')
@@ -299,7 +334,7 @@ export default function ManualCheckDialog({ onClose, pendingRequest, onRequestSt
           printMode, originalPrintPermit, manualFields:{ payee:snapshot.payee, memo:snapshot.memo, amount:parseManualCheckAmount(snapshot.amount) } })))
       }
       renderCheck()
-      await new Promise(resolve => target.requestAnimationFrame(() => target.requestAnimationFrame(resolve)))
+      await waitForPrintLayout(target)
       if (getPayrollReserveReadOnly()) throw Error('Payroll reserve is read only. Printing is unavailable until activation.')
       if (target.closed) return
       if (savedCheck) target.print()
@@ -323,7 +358,7 @@ export default function ManualCheckDialog({ onClose, pendingRequest, onRequestSt
     <section ref={dialog} role="dialog" aria-modal="true" aria-labelledby="manual-check-title" className="payroll-dialog-frame flex max-h-[96vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-slate-700 bg-[#07111f] text-white shadow-2xl">
       <header className="flex shrink-0 items-start justify-between gap-3 border-b border-slate-800 px-4 py-3 sm:px-5">
         <div className="min-w-0"><h2 id="manual-check-title" className="text-lg font-bold">Blank check</h2><div aria-label="Manual check status" aria-live="polite" className="mt-1"><p className={`text-sm font-semibold ${voided ? 'text-red-200' : unsaved ? 'text-amber-200' : 'text-cyan-200'}`}>{checkStatus}</p><p className="mt-1 text-xs text-slate-300">{statusDescription}</p></div></div>
-        <button type="button" aria-label="Close blank check" onClick={closeDialog} disabled={working || (!readOnly && awaitingResult)} className="rounded-lg p-2 text-slate-300 hover:bg-slate-800 disabled:opacity-50"><X size={20}/></button>
+        <button type="button" aria-label="Close blank check" onClick={closeDialog} disabled={working} className="rounded-lg p-2 text-slate-300 hover:bg-slate-800 disabled:opacity-50"><X size={20}/></button>
       </header>
       <div className="payroll-dialog-body overflow-y-auto">
         {awaitingResult && requestView && <PrintResultPanel items={[{ requestId:requestView.requestId, checkNumber:number, label:form.payee, outcome:requestView.outcome, canConfirm:Boolean(reservation?.original_print_claimed_at) }]} busy={working || readOnly} error={errors.join(' ')} onPrinted={() => settlePrint(true)} onCanceled={() => settlePrint(false)} />}
@@ -352,7 +387,7 @@ export default function ManualCheckDialog({ onClose, pendingRequest, onRequestSt
             <CheckTextSizeToggle checked={largeCheckText} onChange={setLargeCheckText} disabled={working || awaitingResult || voidConfirm || voidUncertain} />
             {!number && !reserving && <button type="button" onClick={retryReservation} disabled={readOnly || working} className="rounded-lg border border-amber-500/60 px-4 py-2 text-sm text-amber-100 disabled:opacity-50">Retry reservation</button>}
             {savedCheck && !voided && !voidConfirm && <button type="button" onClick={() => { if (!readOnly) { setVoidConfirm(true); setErrors([]) } }} disabled={readOnly || working} className="rounded-lg border border-red-500/60 px-4 py-2 text-sm text-red-200 hover:bg-red-500/10 disabled:opacity-50">Void check</button>}
-            <button type="button" onClick={closeDialog} disabled={working || (!readOnly && awaitingResult)} className="rounded-lg border border-slate-700 px-4 py-2 text-sm hover:border-slate-500 disabled:opacity-50">Close</button>
+            <button type="button" onClick={closeDialog} disabled={working} className="rounded-lg border border-slate-700 px-4 py-2 text-sm hover:border-slate-500 disabled:opacity-50">Close</button>
             <button ref={printButton} type="submit" disabled={readOnly || working || awaitingResult || !number || voided || voidConfirm || voidUncertain} className="inline-flex items-center gap-2 rounded-lg bg-cyan-600 px-4 py-2 text-sm font-semibold hover:bg-cyan-500 disabled:opacity-50"><Printer size={16}/>{printing ? 'Preparing…' : voided ? 'Voided check' : savedCheck ? `Print copy #${number}` : `Print check #${number || '…'}`}</button>
           </div>
         </form>

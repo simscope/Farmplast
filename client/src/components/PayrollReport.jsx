@@ -579,6 +579,13 @@ export default function PayrollReport({ employees = [], onCheckSaved }) {
   const [error, setError] = useState('')
   const [selectedWeekStart, setSelectedWeekStart] = useState(defaultWeekStart)
 
+  function handleArchivedCheckSaved(receipt) {
+    if (receipt.kind === 'manual') {
+      setManualCheckRequest(previous => previous?.request?.requestId === receipt.check.request_id ? null : previous)
+    }
+    return onCheckSaved?.(receipt)
+  }
+
   async function loadWeekWorkLogs(weekStartText = selectedWeekStart) {
     const week = getWeekRangeFromStartText(weekStartText)
 
@@ -843,9 +850,14 @@ export default function PayrollReport({ employees = [], onCheckSaved }) {
           {error}
         </div>
       ) : null}
+      {!manualCheckOpen && manualCheckRequest?.request?.reservation?.status === 'printing' && (
+        <p role="status" className="mt-3 rounded-lg border border-amber-500/40 bg-amber-500/10 px-4 py-2 text-sm text-amber-100">
+          Manual check #{manualCheckRequest.request.reservation.check_number} needs a print result. Reopen Blank check to confirm.
+        </p>
+      )}
       {manualCheckOpen && <ManualCheckDialog pendingRequest={manualCheckRequest} onRequestState={setManualCheckRequest} onClose={()=>setManualCheckOpen(false)} />}
       {printedChecksOpen && <div style={{display:archivedCheck ? 'none' : undefined}}>
-        <PrintedChecksDialog active={!archivedCheck} onClose={()=>setPrintedChecksOpen(false)} onOpenCheck={setArchivedCheck} onSaved={onCheckSaved} />
+        <PrintedChecksDialog active={!archivedCheck} onClose={()=>setPrintedChecksOpen(false)} onOpenCheck={setArchivedCheck} onSaved={handleArchivedCheckSaved} />
       </div>}
       {printedChecksOpen && archivedCheck && <ArchivedCheckDetails check={archivedCheck} onClose={()=>setArchivedCheck(null)} />}
     </div>

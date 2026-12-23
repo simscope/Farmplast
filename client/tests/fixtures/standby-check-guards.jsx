@@ -19,7 +19,8 @@ const id='00000000-0000-4000-8000-000000000101',requestId='00000000-0000-4000-80
 const printed={archive_id:`manual:${id}`,kind:'manual',source:'issued',status:'printed',check_id:id,request_id:requestId,check_number:12761,payee:'Original Vendor',company:'',pay_date:'2026-12-05',period_start:null,period_end:null,amount:12.34,can_confirm:false,created_at:'2026-12-05T17:00:00Z'}
 const saved={id,request_id:requestId,check_number:12761,payee:'Original Vendor',pay_date:'2026-12-05',amount_cents:1234,memo:'Saved original',void_record:null}
 const pending={...printed,archive_id:`reservation:${requestId}`,source:'reservation',check_id:null,status:'printing',can_confirm:true}
-const reservation={request_id:requestId,kind:'manual',check_number:12761,status:'printing',payload:{payee:saved.payee,pay_date:saved.pay_date,amount_cents:saved.amount_cents,memo:saved.memo},receipt:null}
+const reservation={request_id:requestId,kind:'manual',check_number:12761,status:'printing',payload:{payee:saved.payee,pay_date:saved.pay_date,amount_cents:saved.amount_cents,memo:saved.memo},receipt:null,created_by:'synthetic',original_print_claimed_at:printed.created_at}
+if(scenario==='resume-manual')sessionStorage.setItem('farmplast.manual-check-print.v1',JSON.stringify({requestId}))
 const activity={calls:[],closed:0,published:0}
 let notify=()=>{}
 const client={
@@ -29,7 +30,11 @@ const client={
   if(name==='get_printed_check_details')return {data:{row:printed,check:saved,reservation:null,employee:null,payments:[]},error:null}
   throw Error(`Unexpected mutation ${name}`)
  },
- from(table){activity.calls.push({table});notify();const query={select(){return this},order(){return this},range(){return this},eq(){return this},in(){return this},ilike(){return this},filter(){return this},abortSignal(){return this},then(resolve){return Promise.resolve({data:[],count:0,error:null}).then(resolve)}};return query},
+ from(table){
+  activity.calls.push({table});notify()
+  const data=scenario==='resume-manual'&&table==='check_print_reservations'?[reservation]:[]
+  return {select(){return this},order(){return this},range(){return this},eq(){return this},in(){return this},ilike(){return this},filter(){return this},abortSignal(){return this},then(resolve){return Promise.resolve({data,count:data.length,error:null}).then(resolve)}}
+ },
 }
 supabase.rpc=client.rpc.bind(client);supabase.from=client.from.bind(client)
 supabase.auth.getSession=async()=>({data:{session:{user:{id:'synthetic'}}},error:null})
@@ -42,7 +47,7 @@ export default function Fixture(){
  const close=()=>{activity.closed++;notify();setOpen(false)}
  return <MemoryRouter initialEntries={['/dashboard']}><PayrollReserveBoundary>
   <output data-testid="standby-record">{JSON.stringify(record)}</output><output data-testid="readonly-state">{String(readOnly)}</output>
-  {scenario==='report'&&<PayrollReport/>}
+  {['report','resume-manual'].includes(scenario)&&<PayrollReport/>}
   {scenario==='archive'&&open&&<>{!selected&&<PrintedChecksDialog client={client} onClose={close} onOpenCheck={setSelected}/>} {selected&&<ArchivedCheckDetails check={selected} client={client} onClose={()=>setSelected(null)}/>}</>}
   {['manual','manual-pending'].includes(scenario)&&open&&<ManualCheckDialog pendingRequest={scenario==='manual-pending'?{request:createCheckPrintRequest('manual',reservation),saved:null}:null} onClose={close} onRequestState={()=>{activity.published++;notify()}}/>}
   {scenario==='payroll'&&open&&<PayrollPrintDocument rows={payrollRows} week={week} client={client} defaultPayDate='2026-12-05' getFullName={person=>person.first_name} onClose={close}/>}

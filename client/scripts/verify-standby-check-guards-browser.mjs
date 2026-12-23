@@ -1,4 +1,4 @@
-// Standby-only synthetic UI. No MSI, live database, or printer access.
+// Synthetic standby and recovery UI. No MSI, live database, or printer access.
 import assert from 'node:assert/strict'
 import {createRequire} from 'node:module'
 import {fileURLToPath,pathToFileURL} from 'node:url'
@@ -38,7 +38,7 @@ try{
  assert.equal(await page.getByRole('button',{name:'Printed — save check #12761',exact:true}).isDisabled(),true)
  await page.getByRole('button',{name:'Open check #12761',exact:true}).first().click()
  await page.locator('.archived-check-preview').waitFor()
- assert.equal(await page.getByRole('button',{name:'Reprint check',exact:true}).isDisabled(),true)
+ assert.equal(await page.getByRole('button',{name:'Print copy',exact:true}).isDisabled(),true)
  assert.equal(await page.locator('.payroll-check-stock').count(),3)
  assert.ok((await record()).calls.every(call=>!call.name||allowed.has(call.name)))
  stories.push('Archive list and original check details remain readable, but confirmation and reprint are disabled')
@@ -53,11 +53,30 @@ try{
  stories.push('Accidentally mounting new or pending ManualCheckDialog makes no mutating RPC; Close preserves pending claims')
  await open('payroll')
  await page.getByText('Payroll reserve is read-only. Open Printed checks to view saved checks.',{exact:true}).waitFor()
- assert.equal(await page.getByRole('button',{name:'Print',exact:true}).isDisabled(),true)
+ assert.equal(await page.getByRole('button',{name:'Print new originals',exact:true}).isDisabled(),true)
  await page.getByRole('button',{name:'Close',exact:true}).click()
  assert.equal((await record()).calls.filter(call=>call.name).length,0)
  stories.push('Accidental payroll preview mount cannot reserve or print, and readonly Close never cancels a number')
+ await open('resume-manual')
+ await page.evaluate(()=>window.__setReserveMode('active'))
+ const manual=page.getByRole('dialog',{name:'Blank check',exact:true})
+ async function resumeManual(){
+  await page.getByRole('button',{name:'Blank check',exact:true}).click()
+  await manual.getByRole('button',{name:'Printed — save',exact:true}).and(page.locator(':enabled')).waitFor()
+  assert.equal(await manual.getByRole('button',{name:'Print check #12761',exact:true}).isDisabled(),true)
+  assert.equal(await manual.getByLabel('Pay to',{exact:true}).inputValue(),'Original Vendor')
+ }
+ await resumeManual()
+ for(const action of ['Close','Close blank check','Escape']){
+  if(action==='Escape')await page.keyboard.press('Escape')
+  else await manual.getByRole('button',{name:action,exact:true}).click()
+  await manual.waitFor({state:'hidden'})
+  await page.getByRole('status').filter({hasText:'Manual check #12761 needs a print result'}).waitFor()
+  await resumeManual()
+  assert.equal((await record()).calls.filter(call=>call.name).length,0,'Closing and reopening must not issue a new number or decide the print result')
+ }
+ stories.push('Close, X and Escape dismiss an active pending print and reopen the same check with original printing disabled')
  assert.deepEqual(errors,[]);assert.deepEqual(unexpected,[])
  const output=fileURLToPath(new URL('../../.private-work/standby-check-guards-browser/',import.meta.url));await fs.mkdir(output,{recursive:true})
- const summary={passed:true,mode:'synthetic readonly standby only',stories};await fs.writeFile(`${output}/summary.json`,JSON.stringify(summary,null,2)+'\n');console.log(JSON.stringify(summary,null,2))
+ const summary={passed:true,mode:'synthetic standby and active recovery',stories};await fs.writeFile(`${output}/summary.json`,JSON.stringify(summary,null,2)+'\n');console.log(JSON.stringify(summary,null,2))
 }finally{await context.close();await browser.close();await server.close()}
