@@ -39,6 +39,35 @@ export function reservationPayloadToPayrollRow(reservation) {
   }
 }
 
+function recordedPayrollRow(item, receipt) {
+  return { ...item, recordedCheck:receipt.check, recordedPaymentDate:item.paymentDate,
+    print_check_number:receipt.check.check_number, printRequest:null }
+}
+
+// A replacement carries its own frozen print request. Only an unfinished
+// source hands off its journal entry to the new result buttons.
+export function adoptPayrollReissue(week, item, reservation, { journal, receipt } = {}) {
+  const payload = reservation?.payload
+  if (!payload || payload.pay_period_start !== week.startText || payload.pay_period_end !== week.endText ||
+    Number(number(item)) === reservation.check_number) throw Error('The replacement check does not match this payroll period.')
+  const replacement = reservationPayloadToPayrollRow(reservation)
+  if (item.recordedCheck) {
+    if (!receipt?.check || receipt.check.check_number !== reservation.check_number ||
+      receipt.check.employee_id !== item.recordedCheck.employee_id) throw Error('The replacement receipt could not be verified.')
+    return recordedPayrollRow(replacement,receipt)
+  }
+  const key = requestKey(week,item)
+  if (!item.printRequest || reservation.status !== 'printing' ||
+    reservation.reissue_source_request_id !== item.printRequest.requestId || key !== requestKey(week,replacement)) {
+    throw Error('The replacement does not match the unfinished check.')
+  }
+  if (journal) {
+    journal.values[key] = {requestId:replacement.printRequest.requestId,outcome:replacement.printRequest.outcome}
+    journal.save()
+  }
+  return replacement
+}
+
 export function payrollPrintPayload(item, week, paymentDate = item.paymentDate, printedAmount) {
   const date = getPayrollPaymentDate(paymentDate)
   const totals = mapPayrollRowToCheckTotals(item)
@@ -104,7 +133,7 @@ export async function preparePayrollReservations(client, week, rows, { storage }
     if (reservation.status === 'confirmed' && reservation.receipt?.check) {
       const recovered = reservationPayloadToPayrollRow(reservation)
       currentRequestRow=null
-      prepared.push({...recovered,recordedCheck:reservation.receipt.check,recordedPaymentDate:recovered.paymentDate,printRequest:null})
+      prepared.push(recordedPayrollRow(recovered,reservation.receipt))
       delete journal.values[key]; journal.save()
       continue
     }
@@ -152,7 +181,7 @@ export async function resolvePayrollReservation(client, week, item, printed, jou
   let resolved = null
   if (printed) {
     const receipt = await confirmCheckPrinted(client,request)
-    resolved = {...item,recordedCheck:receipt.check,recordedPaymentDate:item.paymentDate,print_check_number:receipt.check.check_number,printRequest:null}
+    resolved = recordedPayrollRow(item,receipt)
   } else await cancelCheckPrint(client,request)
   if (journal) { delete journal.values[key]; journal.save() }
   return resolved

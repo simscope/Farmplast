@@ -99,7 +99,8 @@ export function archivedCheckView(detail) {
   const totals = frozen ? mapPayrollRowToCheckTotals(frozen) : restoration?.totals || legacyTotals(original)
   // Current profile values are not a historical employee-number/pay-type record.
   const employee = frozen?.employee || {id:original.employee_id, employee_number:restoration?.historicalEmployee?.employee_number}
-  const fullName = frozen?.fullName || row.payee || [detail.employee?.first_name, detail.employee?.last_name].filter(Boolean).join(' ') || 'Payee unavailable'
+  const frozenName = [frozen?.employee?.first_name, frozen?.employee?.last_name].filter(Boolean).join(' ')
+  const fullName = frozen?.fullName || frozenName || row.payee || [detail.employee?.first_name, detail.employee?.last_name].filter(Boolean).join(' ') || 'Payee unavailable'
   return {
     row, detail, kind:'payroll', checkNumber:row.check_number, payee:employee.employer_form === 'Other' && employee.company_name ? employee.company_name : fullName, payDate,
     amount:Number(original.net_pay), pending, draft, voided, frozen:Boolean(frozen),

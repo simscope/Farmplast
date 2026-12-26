@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import {usePayrollReserveReadOnly, getPayrollReserveReadOnly} from '../../context/usePayrollReserveReadOnly'
 import { flushSync } from 'react-dom'
 import { Printer, X } from 'lucide-react'
@@ -12,8 +12,9 @@ import {
   mapPayrollRowToCheckTotals,
 } from '../../utils/payrollPrint'
 import PrintResultPanel from './PrintResultPanel'
+import PayrollReissue from './PayrollReissue'
 import CheckTextSizeToggle from './CheckTextSizeToggle'
-import { preparePayrollReservations, stagePayrollRows, resolvePayrollReservation, cancelUnprintedPayrollReservations } from '../../utils/payrollPrintReservations'
+import { adoptPayrollReissue, preparePayrollReservations, stagePayrollRows, resolvePayrollReservation, cancelUnprintedPayrollReservations } from '../../utils/payrollPrintReservations'
 import { createCheckPrintRequest, confirmCheckPrinted, cancelCheckPrint, claimOriginalCheckPrints, printClaimedCheckOriginals } from '../../utils/checkPrintReservations'
 
 function recordedDate(item) {
@@ -67,6 +68,11 @@ export default function PayrollPrintDocument({
   const preparationRef = useRef(null)
   const journalRef = useRef(null)
   const busyRef = useRef(false)
+  const reissueBusyChanged = useCallback(busy => {
+    busyRef.current = busy
+    setPrinting(busy)
+    if (busy) setError('')
+  }, [])
   useEffect(() => {
     if (reserveReadOnly) { setLoading(false); return }
     let active = true
@@ -155,6 +161,21 @@ export default function PayrollPrintDocument({
       setRows(previous=>[...previous])
       setError(err.message || 'Could not open printing. Resolve the result for the same check below.')
     } finally { busyRef.current=false; setPrinting(false) }
+  }
+
+  function replaceCheck(item, reservation, receipt) {
+    const next = adoptPayrollReissue(week,item,reservation,{journal:journalRef.current,receipt})
+    const matches = row => item.recordedCheck
+      ? row.recordedCheck?.id === item.recordedCheck.id
+      : row.printRequest?.requestId === item.printRequest.requestId
+    setRows(previous => previous.map(row => matches(row) ? next : row))
+    setEdits(previous => {
+      const edits = {...previous}
+      delete edits[getPrintRowKey(item)]
+      delete edits[getPrintRowKey(next)]
+      return edits
+    })
+    if (receipt) Promise.resolve().then(()=>onSaved?.()).catch(()=>{})
   }
 
   async function resolveResult(ids,printed) {
@@ -262,7 +283,23 @@ export default function PayrollPrintDocument({
       </div>
 
       <div className="no-print mx-auto max-w-[215.9mm]">
-        <PrintResultPanel items={pendingRows.map(item=>({requestId:item.printRequest.requestId,checkNumber:assignedNumber(item),label:item.fullName || getFullName(item.employee),outcome:item.printRequest.outcome,canConfirm:Boolean(item.printRequest.reservation?.original_print_claimed_at)}))} busy={printing || reserveReadOnly} error={pendingRows.length ? error : ''} onPrinted={ids=>resolveResult(ids,true)} onCanceled={ids=>resolveResult(ids,false)} />
+        <PrintResultPanel
+          items={pendingRows.map(item=>({
+            rowKey:getPrintRowKey(item),source:item,requestId:item.printRequest.requestId,checkNumber:assignedNumber(item),
+            label:item.fullName || getFullName(item.employee),outcome:item.printRequest.outcome,
+            canConfirm:Boolean(item.printRequest.reservation?.original_print_claimed_at),
+          }))}
+          busy={printing || reserveReadOnly || loading} error={pendingRows.length ? error : ''}
+          onPrinted={ids=>resolveResult(ids,true)} onCanceled={ids=>resolveResult(ids,false)}
+          renderReissue={({source,requestId,checkNumber,outcome})=>source.printRequest.reservation?.status === 'printing' && !outcome && (
+            <PayrollReissue client={client} sourceRequestId={requestId} sourceNumber={checkNumber}
+              largeCheckText={largeCheckText} disabled={printing || reserveReadOnly || loading}
+              onBusyChange={reissueBusyChanged} onStaged={(reservation,printError)=>{
+                replaceCheck(source,reservation)
+                if (printError) setError(printError)
+              }} />
+          )}
+        />
         {otherPending.length > 0 && <details className="m-3 rounded border border-amber-500/50 p-3 text-white"><summary>Other unfinished payroll checks ({otherPending.length})</summary>
           <PrintResultPanel items={otherPending.filter(item=>item.reservation.status==='printing').map(item=>({requestId:item.request.requestId,checkNumber:item.reservation.check_number,label:`${item.reservation.payload?.display?.row?.fullName || 'Payroll check'} · ${item.reservation.payload?.pay_period_start || ''}`,outcome:item.request.outcome,canConfirm:Boolean(item.request.reservation?.original_print_claimed_at)}))} busy={printing || reserveReadOnly} error={error} onPrinted={ids=>resolveOther(ids,true)} onCanceled={ids=>resolveOther(ids,false)} />
           {otherPending.filter(item=>item.reservation.status==='reserved').map(item=><div key={item.request.requestId} className="mt-2 flex justify-between gap-3 text-sm"><span>Unused draft #{item.reservation.check_number}</span><button disabled={printing || reserveReadOnly} className="rounded border border-amber-500 px-2 py-1" onClick={()=>resolveOther([item.request.requestId],false)}>Cancel draft — keep number</button></div>)}
@@ -314,6 +351,14 @@ export default function PayrollPrintDocument({
                 />
               </label>
               {item.recordedCheck && <p className="text-xs text-slate-300 md:col-span-3">Recorded payment — non-negotiable copy with the saved number, date and amount.</p>}
+              {item.recordedCheck?.status === 'printed' && !item.recordedCheck.voided_at && (
+                <div className="min-w-0 md:col-span-3">
+                  <PayrollReissue client={client} sourceCheckId={item.recordedCheck.id} sourceNumber={checkNumber}
+                    largeCheckText={largeCheckText} disabled={printing || reserveReadOnly || loading}
+                    onBusyChange={reissueBusyChanged}
+                    onResolved={({receipt,canceled,reservation})=>{ if (!canceled) replaceCheck(item,reservation,receipt) }} />
+                </div>
+              )}
               {readinessErrors.length > 0 && (
                 <div role="alert" className="rounded-lg border border-amber-600 bg-amber-950/40 p-3 text-xs text-amber-200 md:col-span-3">
                   <p className="font-semibold">PA payroll calculation needs review.</p>

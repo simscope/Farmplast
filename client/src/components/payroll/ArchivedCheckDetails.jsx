@@ -12,6 +12,7 @@ import { loadManualCheck, isManualCheckVoid } from '../../utils/manualCheckPersi
 import PayrollCheck from './PayrollCheck'
 import CompanyPayrollCheck from './CompanyPayrollCheck'
 import CheckTextSizeToggle from './CheckTextSizeToggle'
+import PayrollReissue from './PayrollReissue'
 import './PayrollCheck.css'
 
 const money = value => Number(value).toLocaleString('en-US', {style:'currency', currency:'USD'})
@@ -29,7 +30,7 @@ export function ArchivedCheckPreview({ view, largeCheckText = false }) {
   </div>
 }
 
-export default function ArchivedCheckDetails({ check, onClose, client = supabase }) {
+export default function ArchivedCheckDetails({ check, onClose, onChange, client = supabase }) {
   const readOnly = usePayrollReserveReadOnly()
   const [view, setView] = useState(null)
   const [error, setError] = useState('')
@@ -39,7 +40,21 @@ export default function ArchivedCheckDetails({ check, onClose, client = supabase
   const [revision, setRevision] = useState(0)
   const dialog = useRef(null)
   const printBusy = useRef(false)
-  const archiveId = check?.archive_id
+  const [replacementId,setReplacementId] = useState(null)
+  const [notice,setNotice] = useState('')
+  const [replacementPending,setReplacementPending] = useState(false)
+  const archiveId = replacementId || check?.archive_id
+  function resolvedReplacement({receipt,canceled,reservation}) {
+    setReplacementPending(false)
+    onChange?.(receipt)
+    if (canceled && view.pending) { onClose(); return }
+    if (canceled) {
+      setNotice(`Replacement #${reservation.check_number} canceled. Check #${view.checkNumber} is unchanged.`)
+      return
+    }
+    setNotice(`Replacement #${receipt.check.check_number} saved for #${view.checkNumber}.`)
+    setReplacementId(`payroll:${receipt.check.id}`)
+  }
   useEffect(() => {
     const controller = new AbortController()
     let active = true
@@ -126,7 +141,7 @@ export default function ArchivedCheckDetails({ check, onClose, client = supabase
         </div>
         <div className="flex flex-wrap items-center gap-2">
           {view?.payDate && <CheckTextSizeToggle checked={largeCheckText} onChange={setLargeCheckText} disabled={printing || loading} />}
-          {view?.canPrint && <button type="button" disabled={readOnly || printing || loading} onClick={reprint} className="inline-flex items-center gap-2 rounded-lg bg-cyan-600 px-4 py-2 text-sm font-semibold disabled:opacity-50"><Printer size={16}/>{printing ? 'Preparing...' : 'Print copy'}</button>}
+          {view?.canPrint && <button type="button" disabled={readOnly || printing || loading || replacementPending} onClick={reprint} className="inline-flex items-center gap-2 rounded-lg bg-cyan-600 px-4 py-2 text-sm font-semibold disabled:opacity-50"><Printer size={16}/>{printing ? 'Preparing...' : 'Print copy'}</button>}
           <button type="button" aria-label="Close check" disabled={printing} onClick={onClose} className="rounded-lg border border-slate-600 px-3 py-2 text-sm disabled:opacity-50"><X size={18}/></button>
         </div>
       </header>
@@ -135,14 +150,25 @@ export default function ArchivedCheckDetails({ check, onClose, client = supabase
         {loading && <p role="status" className="p-6 text-sm text-slate-300">Loading saved details...</p>}
         {!loading && !view && <button type="button" onClick={() => setRevision(value => value + 1)} className="m-4 rounded border border-slate-500 px-4 py-2 text-sm">Reload check</button>}
         {view && <>
-          <p className="border-b border-slate-700 px-4 py-3 text-xs text-slate-300">Archive prints are non-negotiable copies. The original number, date and saved amounts are preserved.</p>
+          <p className="border-b border-slate-700 px-4 py-3 text-xs text-slate-300">Print copy keeps the original number and produces a non-negotiable copy.</p>
+          {notice && <p role="status" className="px-4 pt-3 text-sm text-cyan-200">{notice}</p>}
           <dl className="grid grid-cols-2 gap-3 border-b border-slate-700 px-4 py-4 text-sm sm:grid-cols-4">
             <div><dt className="text-xs text-slate-400">Payee</dt><dd className="mt-1 font-semibold">{view.payee}</dd></div>
             <div><dt className="text-xs text-slate-400">Check date</dt><dd className="mt-1">{view.payDate || 'Unavailable'}</dd></div>
             <div><dt className="text-xs text-slate-400">Amount</dt><dd className="mt-1 font-semibold">{money(view.amount)}</dd></div>
             <div><dt className="text-xs text-slate-400">Check number</dt><dd className="mt-1 font-semibold">{view.checkNumber}</dd></div>
           </dl>
-          {view.pending && <p className="border-b border-amber-600/40 bg-amber-950/30 px-4 py-3 text-sm text-amber-100">The print result needs confirmation. Return to the check list to confirm printing and save the check. Its number and details stay reserved until confirmation.</p>}
+          {view.detail.reservation?.reissue_source_number && <p className="px-4 pt-3 text-sm text-slate-200">
+            Replacement for #{view.detail.reservation.reissue_source_number} · {view.detail.reservation.reissue_reason}
+          </p>}
+          {view.kind === 'payroll' && !view.voided && !view.draft && <div className="border-b border-slate-700 px-4 py-3">
+            {view.frozen && (view.canPrint || view.pending) ? <PayrollReissue client={client}
+              sourceRequestId={view.row.request_id} sourceNumber={view.checkNumber} sourceCheckId={view.row.check_id}
+              largeCheckText={largeCheckText} disabled={readOnly || printing || loading} onBusyChange={setPrinting}
+              onPrepared={()=>{ setNotice(''); setReplacementPending(true); onChange?.() }} onResolved={resolvedReplacement}/>
+              : <p className="text-xs text-amber-200">Reissue unavailable. The original payroll snapshot is missing or inactive.</p>}
+          </div>}
+          {view.pending && !replacementPending && <p className="border-b border-amber-600/40 bg-amber-950/30 px-4 py-3 text-sm text-amber-100">The print result needs confirmation. Return to the check list to confirm printing and save the check. Its number and details stay reserved until confirmation.</p>}
           {view.voided && <p role="status" className="border-b border-red-600/40 bg-red-950/30 px-4 py-3 text-sm text-red-200">This check is voided. Its number stays in history and will not be reused.</p>}
           {view.kind === 'payroll' && !view.frozen && <div aria-label="Restored check details" className="border-b border-slate-700 px-4 py-3 text-xs text-slate-300">
             <p className="font-semibold">Restored view — original check amounts are preserved.</p>

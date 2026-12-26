@@ -572,6 +572,7 @@ export default function PayrollReport({ employees = [], onCheckSaved }) {
   const [manualCheckRequest, setManualCheckRequest] = useState(null)
   const [printedChecksOpen, setPrintedChecksOpen] = useState(false)
   const [archivedCheck, setArchivedCheck] = useState(null)
+  const [archiveRevision, setArchiveRevision] = useState(0)
   const weekOptions = getPayrollWeekOptions()
   const defaultWeekStart = weekOptions[0]?.value || getPreviousWeekRange().startText
 
@@ -857,9 +858,13 @@ export default function PayrollReport({ employees = [], onCheckSaved }) {
       )}
       {manualCheckOpen && <ManualCheckDialog pendingRequest={manualCheckRequest} onRequestState={setManualCheckRequest} onClose={()=>setManualCheckOpen(false)} />}
       {printedChecksOpen && <div style={{display:archivedCheck ? 'none' : undefined}}>
-        <PrintedChecksDialog active={!archivedCheck} onClose={()=>setPrintedChecksOpen(false)} onOpenCheck={setArchivedCheck} onSaved={handleArchivedCheckSaved} />
+        <PrintedChecksDialog active={!archivedCheck} refreshKey={archiveRevision} onClose={()=>setPrintedChecksOpen(false)} onOpenCheck={setArchivedCheck} onSaved={handleArchivedCheckSaved} />
       </div>}
-      {printedChecksOpen && archivedCheck && <ArchivedCheckDetails check={archivedCheck} onClose={()=>setArchivedCheck(null)} />}
+      {printedChecksOpen && archivedCheck && <ArchivedCheckDetails check={archivedCheck} onClose={()=>setArchivedCheck(null)}
+        onChange={receipt=>{
+          setArchiveRevision(value=>value+1)
+          if (receipt) Promise.resolve().then(()=>onCheckSaved?.(receipt)).catch(()=>setError('Replacement saved. Reload to refresh payroll totals.'))
+        }} />}
     </div>
   )
 }

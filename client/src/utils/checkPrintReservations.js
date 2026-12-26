@@ -158,6 +158,28 @@ export function stageCheckPrint(client, request, payload) {
   })
 }
 
+// Never accept a recalculated amount, payee, date or pay stub for a replacement.
+// Keep the request ID across a lost RPC response so retrying cannot allocate twice.
+export function stagePayrollReissue(client, request, source, reason) {
+  return operation(request, 'reissue', async () => {
+    if (source?.kind !== 'payroll' || !source.payload?.display?.row ||
+      !['printing','confirmed'].includes(source.status) || request.kind !== 'payroll' ||
+      request.requestId === source.request_id || request.outcome || request.originalClaimAttempted) {
+      throw Error('Reopen the original payroll check before replacing it.')
+    }
+    const row = verifyReservation(one(await rpc(client, 'reissue_payroll_check', {
+      p_source_request_id:source.request_id, p_request_id:request.requestId, p_reason:reason,
+    })), request)
+    const predecessor = source.status === 'confirmed' ? source.receipt.check.id : source.reissue_check_id ?? null
+    if (row.status !== 'printing' || row.check_number === source.check_number ||
+      row.reissue_source_request_id !== source.request_id || row.reissue_source_number !== source.check_number ||
+      (row.reissue_check_id ?? null) !== predecessor || row.reissue_reason !== reason || !same(row.payload,source.payload)) {
+      throw Error('The replacement could not be verified. Review Printed checks before continuing.')
+    }
+    return remember(request,row)
+  })
+}
+
 export function confirmCheckPrinted(client, request) {
   return operation(request, 'confirm', () => outcomeLock(request, async () => {
     if (request.outcome === 'canceled') throw Error('Cancellation was already selected. Retry canceling this check; its number stays protected.')
