@@ -13,6 +13,8 @@ import {
 } from '../../utils/payrollPrint'
 import PrintResultPanel from './PrintResultPanel'
 import PayrollReissue from './PayrollReissue'
+import LastPayrollCheck from './LastPayrollCheck'
+import { useLastPayrollChecks } from './useLastPayrollChecks'
 import CheckTextSizeToggle from './CheckTextSizeToggle'
 import { adoptPayrollReissue, preparePayrollReservations, stagePayrollRows, resolvePayrollReservation, cancelUnprintedPayrollReservations } from '../../utils/payrollPrintReservations'
 import { createCheckPrintRequest, confirmCheckPrinted, cancelCheckPrint, claimOriginalCheckPrints, printClaimedCheckOriginals } from '../../utils/checkPrintReservations'
@@ -88,6 +90,7 @@ export default function PayrollPrintDocument({
     return () => { active = false }
   }, [client,week,initialRows,preparation,printWindow,reserveReadOnly])
   const displayedRows = rows
+  const lastChecks = useLastPayrollChecks(client,rows,reserveReadOnly || loading)
   const pendingRows = rows.filter(item => item.printRequest && (item.printRequest.payload || item.printRequest.reservation?.status === 'printing'))
   const locked = reserveReadOnly || loading || printing || pendingRows.length > 0
   const dates = rows.map(item => recordedDate(item) ?? edits[getPrintRowKey(item)]?.payDate ?? item.paymentDate ?? defaultPayDate)
@@ -135,7 +138,7 @@ export default function PayrollPrintDocument({
   }
 
   async function handlePrint() {
-    if (getPayrollReserveReadOnly() || busyRef.current || loading || pendingRows.length || !rows.length || !datesValid || !paRowsReady || !allNumbered) return
+    if (getPayrollReserveReadOnly() || busyRef.current || loading || lastChecks?.loading || pendingRows.length || !rows.length || !datesValid || !paRowsReady || !allNumbered) return
     busyRef.current=true; setPrinting(true); setError('')
     const target=printWindow || window
     try {
@@ -259,7 +262,7 @@ export default function PayrollPrintDocument({
               />
             </label>
             <button
-              type="button" onClick={handlePrint} disabled={locked || !rows.length || !allNumbered || !datesValid || !paRowsReady}
+              type="button" onClick={handlePrint} disabled={locked || lastChecks?.loading || !rows.length || !allNumbered || !datesValid || !paRowsReady}
               className="inline-flex items-center gap-2 rounded-lg bg-cyan-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-cyan-500 disabled:opacity-50"
             >
               <Printer size={16} />
@@ -350,6 +353,7 @@ export default function PayrollPrintDocument({
                   className="mt-1 w-full rounded-lg border border-slate-700 bg-[#0b1220] px-3 py-2 text-sm text-white outline-none transition focus:border-cyan-500 disabled:opacity-60"
                 />
               </label>
+              <LastPayrollCheck item={item} history={lastChecks} getFullName={getFullName}/>
               {item.recordedCheck && <p className="text-xs text-slate-300 md:col-span-3">Recorded payment — non-negotiable copy with the saved number, date and amount.</p>}
               {item.recordedCheck?.status === 'printed' && !item.recordedCheck.voided_at && (
                 <div className="min-w-0 md:col-span-3">
