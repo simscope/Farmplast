@@ -4,6 +4,7 @@ import { flushSync } from 'react-dom'
 import { Printer, X } from 'lucide-react'
 import PayrollCheck from './PayrollCheck'
 import { prepareMicrFont } from '../../utils/prepareMicrFont'
+import { validPrimaryVersion } from '../../utils/frontendFailover'
 import CompanyPayrollCheck from './CompanyPayrollCheck'
 import { getPayrollPaymentDate } from '../../utils/payrollYtd'
 import { assertPaPayrollReady } from '../../utils/payrollTaxSnapshot'
@@ -18,6 +19,28 @@ import { useLastPayrollChecks } from './useLastPayrollChecks'
 import CheckTextSizeToggle from './CheckTextSizeToggle'
 import { adoptPayrollReissue, preparePayrollReservations, stagePayrollRows, resolvePayrollReservation, cancelUnprintedPayrollReservations } from '../../utils/payrollPrintReservations'
 import { createCheckPrintRequest, confirmCheckPrinted, cancelCheckPrint, claimOriginalCheckPrints, printClaimedCheckOriginals } from '../../utils/checkPrintReservations'
+
+// The popup inherits the running dashboard bundle. Never reload it automatically:
+// a number may already be reserved, or a print may be awaiting confirmation.
+function PreviewVersionNotice() {
+  const [stale, setStale] = useState(false)
+  useEffect(() => {
+    const current = import.meta.env.VITE_FARMPLAST_RELEASE_COMMIT
+    if (!current) return
+    const controller = new AbortController()
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(4000)])
+    fetch('/version.json', { cache:'no-store', redirect:'error', signal })
+      .then(async response => {
+        const version = await response.json()
+        if (!signal.aborted && validPrimaryVersion(response, version) && version.applicationCommit !== current) setStale(true)
+      })
+      .catch(() => {}) // A failed version check must never interrupt a print.
+    return () => controller.abort()
+  }, [])
+  return stale && <p role="status" className="mx-auto mt-2 max-w-[215.9mm] text-sm text-amber-200">
+    Farmplast has been updated. Finish any open checks, then refresh the main Farmplast tab before starting another check.
+  </p>
+}
 
 function recordedDate(item) {
   if (item.recordedCheck) return getPayrollPaymentDate(item.paymentDate)
@@ -217,7 +240,12 @@ export default function PayrollPrintDocument({
       }
       if (printed) Promise.resolve(onSaved?.()).catch(()=>{})
     } catch (err) { setOtherPending([...remaining]); setError(err.message || 'Retry the same unfinished check.') }
-    finally { busyRef.current=false; setPrinting(false) }
+    finally {
+      // Refresh once per batch, including partial successes.
+      if (remaining.length !== otherPending.length) lastChecks?.retry()
+      busyRef.current=false
+      setPrinting(false)
+    }
   }
 
   async function closePreview() {
@@ -280,6 +308,7 @@ export default function PayrollPrintDocument({
         </div>
         {!allNumbered && <p className="mx-auto mt-2 max-w-[215.9mm] text-xs text-slate-300">The check number is reserved before preview. Printing does not save a payment until you confirm Printed — save.</p>}
         <p className="mx-auto mt-2 max-w-[215.9mm] text-xs text-slate-300">Choose US Letter, 100% scale (Actual size), and one copy. Saved checks print as non-negotiable copies. Canceled numbers are never reused.</p>
+        {newCount > 0 && !reserveReadOnly && <PreviewVersionNotice/>}
         {!loading && !allNumbered && <button type="button" className="mt-2 rounded border border-slate-500 px-3 py-1 text-sm" disabled={reserveReadOnly} onClick={()=>{if(getPayrollReserveReadOnly())return;setLoading(true);setPreparation(value=>value+1)}}>Retry reserving numbers</button>}
         {reserveReadOnly && <p role="status" className="mx-auto mt-2 max-w-[215.9mm] text-sm text-amber-200">Payroll reserve is read-only. Open Printed checks to view saved checks.</p>}
         {error ? <p role="alert" className="mx-auto mt-2 max-w-[215.9mm] text-sm text-red-300">{error}</p> : null}
@@ -303,12 +332,13 @@ export default function PayrollPrintDocument({
               }} />
           )}
         />
-        {otherPending.length > 0 && <details className="m-3 rounded border border-amber-500/50 p-3 text-white"><summary>Other unfinished payroll checks ({otherPending.length})</summary>
+        {otherPending.length > 0 && <details className="mt-3 rounded-lg border border-amber-500/50 bg-[#07111f] p-3 text-white">
+          <summary className="cursor-pointer text-sm font-semibold text-amber-200">Other unfinished payroll checks ({otherPending.length})</summary>
           <PrintResultPanel items={otherPending.filter(item=>item.reservation.status==='printing').map(item=>({requestId:item.request.requestId,checkNumber:item.reservation.check_number,label:`${item.reservation.payload?.display?.row?.fullName || 'Payroll check'} · ${item.reservation.payload?.pay_period_start || ''}`,outcome:item.request.outcome,canConfirm:Boolean(item.request.reservation?.original_print_claimed_at)}))} busy={printing || reserveReadOnly} error={error} onPrinted={ids=>resolveOther(ids,true)} onCanceled={ids=>resolveOther(ids,false)} />
           {otherPending.filter(item=>item.reservation.status==='reserved').map(item=><div key={item.request.requestId} className="mt-2 flex justify-between gap-3 text-sm"><span>Unused draft #{item.reservation.check_number}</span><button disabled={printing || reserveReadOnly} className="rounded border border-amber-500 px-2 py-1" onClick={()=>resolveOther([item.request.requestId],false)}>Cancel draft — keep number</button></div>)}
         </details>}
       </div>
-      {!loading && !rows.length && <p role="status" className="no-print p-6 text-center text-white">All checks in this preview were canceled. Their numbers will never be reused.</p>}
+      {!loading && !rows.length && <p role="status" className="no-print bg-white p-6 text-center text-slate-800">All checks in this preview were canceled. Their numbers will never be reused.</p>}
       {displayedRows.map((item) => {
         const employee = item.employee
         const checkNumber = assignedNumber(item) || 'pending'

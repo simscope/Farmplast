@@ -3,7 +3,7 @@ const cancelClass = 'rounded-lg border border-amber-500/60 px-3 py-2 text-sm tex
 
 export default function PrintResultPanel({ items = [], busy = false, error = '', onPrinted, onCanceled, renderReissue }) {
   if (!items.length) return null
-  return <section aria-label="Confirm print result" className="no-print border-y border-amber-500/40 bg-amber-500/10 p-4 text-white sm:p-5">
+  return <section aria-label="Confirm print result" className="no-print border-y border-amber-500/40 bg-slate-900 p-4 text-white sm:p-5">
     <h3 className="text-sm font-bold text-amber-100">Confirm the print result</h3>
     <p className="mt-1 text-xs text-slate-200">Save only checks that printed. Each number allows one original print attempt. Canceling retains the number permanently; it will never be issued again.</p>
     <div className="mt-3 space-y-3">

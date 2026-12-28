@@ -1,23 +1,27 @@
 import { useEffect, useState } from 'react'
 
 export const workers = item => item.grouped_company ? item.grouped_items : [item]
-export const isNew = item => !item.recordedCheck && !item.printRequest?.payload && item.printRequest?.reservation?.status === 'reserved'
+export const isNew = item => !item.recordedCheck && !item.printRequest?.payload
 
 async function fetchHistory(client,ids,signal) {
   const results = new Map()
   for (let i=0; i<ids.length; i+=500) {
     const batch = ids.slice(i,i+500)
-    const query = client.rpc('get_last_payroll_checks',{p_employee_ids:batch})
+    const query = client.rpc('get_payroll_preview_history',{p_employee_ids:batch})
     const {data,error} = await (query.abortSignal ? query.abortSignal(signal) : query)
     if (error || !Array.isArray(data)) throw Error('Check history unavailable')
     for (const row of data) {
-      if (!batch.includes(row.employee_id) || results.has(row.employee_id) ||
+      const entry = results.get(row.employee_id) || {}
+      const status = row.time_source === 'attempted' ? 'attempt' : 'printed'
+      if (!batch.includes(row.employee_id) || entry[status] ||
+        !['printed','confirmed','recorded','attempted'].includes(row.time_source) ||
         !Number.isSafeInteger(row.check_number) || !Number.isFinite(Date.parse(row.printed_at)) ||
         !row.period_start || !row.period_end || row.check_amount == null || !Number.isFinite(Number(row.check_amount)) ||
         (row.is_grouped && (row.employee_amount == null || !Number.isFinite(Number(row.employee_amount))))) {
         throw Error('Invalid check history')
       }
-      results.set(row.employee_id,row)
+      entry[status] = row
+      results.set(row.employee_id,entry)
     }
   }
   return results
@@ -41,6 +45,7 @@ export function useLastPayrollChecks(client,rows,skip) {
     return ()=>controller.abort()
   },[client,key,revision])
   if (!key) return null
-  if (history?.key !== key || history.revision !== revision) return {loading:true}
-  return {...history,retry:()=>setRevision(value=>value+1)}
+  const retry = ()=>setRevision(value=>value+1)
+  if (history?.key !== key || history.revision !== revision) return {loading:true,retry}
+  return {...history,retry}
 }

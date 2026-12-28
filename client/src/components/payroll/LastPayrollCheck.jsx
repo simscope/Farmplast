@@ -1,5 +1,5 @@
 import { isNew, workers } from './useLastPayrollChecks'
-import { History } from 'lucide-react'
+import { Clock, History } from 'lucide-react'
 
 const amount = new Intl.NumberFormat('en-US', {style:'currency',currency:'USD'})
 const printTime = new Intl.DateTimeFormat('en-US', {
@@ -7,6 +7,34 @@ const printTime = new Intl.DateTimeFormat('en-US', {
   hour:'numeric',minute:'2-digit',hour12:true,
 })
 const day = value => value.replace(/^(\d{4})-(\d{2})-(\d{2})$/, '$2/$3/$1')
+
+const timeLabel = {printed:'Printed',confirmed:'Print confirmed',recorded:'Recorded',attempted:'Attempted'}
+
+function CheckSummary({ check }) {
+  const attempted = check.time_source === 'attempted'
+  return <dl data-unconfirmed-payroll-check={attempted || undefined}
+    className="grid grid-cols-2 gap-x-3 gap-y-2 tabular-nums sm:grid-cols-[1fr_1.2fr_0.9fr_1.4fr]">
+    <div>
+      <dt className={`flex items-center gap-1 text-xs ${attempted ? 'text-amber-200' : 'text-cyan-200'}`}>
+        {attempted ? <><Clock size={14}/>Print not confirmed</> : <><History size={14}/>Last printed check</>}
+      </dt>
+      <dd className={`mt-1 font-semibold ${attempted ? 'text-amber-100' : 'text-cyan-100'}`}>#{check.check_number}</dd>
+    </div>
+    <div>
+      <dt className="text-xs text-slate-300">{timeLabel[check.time_source]} (ET)</dt>
+      <dd className="mt-1"><time dateTime={check.printed_at}>{printTime.format(new Date(check.printed_at))}</time></dd>
+    </div>
+    <div>
+      <dt className="text-xs text-slate-300">{check.is_grouped ? 'Company check' : 'Amount'}</dt>
+      <dd className="mt-1 font-semibold">{amount.format(check.check_amount)}</dd>
+      {check.is_grouped && <dd className="mt-0.5 text-xs text-slate-300">Share {amount.format(check.employee_amount)}</dd>}
+    </div>
+    <div>
+      <dt className="text-xs text-slate-300">Pay period</dt>
+      <dd className="mt-1">{day(check.period_start)} – {day(check.period_end)}</dd>
+    </div>
+  </dl>
+}
 
 export default function LastPayrollCheck({ item, history, getFullName }) {
   if (!history || !isNew(item)) return null
@@ -17,20 +45,13 @@ export default function LastPayrollCheck({ item, history, getFullName }) {
       : <div className="divide-y divide-slate-700">
         {workers(item).map(worker=>{
           const id = worker.employee.id
-          const check = history.data.get(id)
-          return <div key={id} data-last-payroll-check={id} className="py-2 first:pt-0 last:pb-0">
-            {item.grouped_company && <p className="mb-1.5 font-semibold">{worker.fullName || getFullName(worker.employee)}</p>}
-            {check ? <dl className="grid grid-cols-2 gap-x-4 gap-y-2 tabular-nums sm:grid-cols-[1fr_1.3fr_1fr_1.4fr]">
-              <div><dt className="flex items-center gap-1 text-xs text-cyan-200"><History size={14}/>Last printed check</dt>
-                <dd className="mt-1 font-semibold text-cyan-100">#{check.check_number}</dd></div>
-              <div><dt className="text-xs text-slate-300">{check.time_source === 'recorded' ? 'Recorded' : check.time_source === 'confirmed' ? 'Print confirmed' : 'Printed'} (ET)</dt>
-                <dd className="mt-1"><time dateTime={check.printed_at}>{printTime.format(new Date(check.printed_at))}</time></dd></div>
-              <div><dt className="text-xs text-slate-300">{check.is_grouped ? 'Company check' : 'Amount'}</dt>
-                <dd className="mt-1 font-semibold">{amount.format(check.check_amount)}</dd>
-                {check.is_grouped && <dd className="mt-1 text-xs text-slate-300">Share {amount.format(check.employee_amount)}</dd>}</div>
-              <div><dt className="text-xs text-slate-300">Pay period</dt>
-                <dd className="mt-1">{day(check.period_start)} – {day(check.period_end)}</dd></div>
-            </dl> : <p className="text-xs text-slate-300">No previously printed check</p>}
+          const {printed,attempt} = history.data.get(id) || {}
+          return <div key={id} data-last-payroll-check={id} className="space-y-2 py-2 first:pt-0 last:pb-0">
+            {item.grouped_company && <p className="font-semibold">{worker.fullName || getFullName(worker.employee)}</p>}
+            {printed ? <CheckSummary check={printed}/> : <p className="text-xs text-slate-300">
+              {attempt ? 'No confirmed check' : 'No previously printed check'}
+            </p>}
+            {attempt && <div className="border-t border-amber-500/30 pt-2"><CheckSummary check={attempt}/></div>}
           </div>
         })}
       </div>}

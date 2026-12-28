@@ -42,7 +42,7 @@ let update=()=>{}
 function changed() { sessionStorage.setItem(`synthetic.payroll.${scenario}`,JSON.stringify({tables,activity,nextNumber,free})); update() }
 const client = {
   async rpc(name,args) {
-    if (name === 'get_last_payroll_checks') return {data:[],error:null}
+    if (name === 'get_payroll_preview_history') return {data:[],error:null}
     activity.calls.push({type:'rpc',name,payload:structuredClone(args)})
     let row=tables.check_print_reservations.find(item=>item.request_id===args.p_request_id)
     let data,error=null
