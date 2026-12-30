@@ -7,7 +7,7 @@ import ClimateControl from '../components/monitoring/pa/ClimateControl'
 import { getPaPlant } from '../components/monitoring/pa/plant'
 import '../components/monitoring/pa/pa.css'
 
-const titles = { chillers: 'Chillers', barrels: 'Barrels / Mixers', machines: 'Machine Power', climate: 'Climate Control' }
+const titles = { chillers: 'Chillers', machines: 'Machine Power', climate: 'Climate Control' }
 
 export default function MonitoringPASectionPage({ section }) {
   const plant = getPaPlant()

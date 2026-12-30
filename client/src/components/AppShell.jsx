@@ -37,7 +37,7 @@ function routeLabel(pathname) {
   if (pathname.endsWith('/climate/programming')) return 'Climate diagnostics'
   if (pathname.endsWith('/climate')) return 'Climate control'
   if (pathname.endsWith('/machines')) return 'Machine power'
-  if (pathname.endsWith('/barrels')) return 'Barrels / Mixers'
+  if (pathname.endsWith('/barrels')) return 'Material Flow'
   if (pathname.endsWith('/chillers')) return 'Chillers'
   if (pathname.startsWith('/monitoring/pa')) return 'Monitoring PA'
   if (pathname.startsWith('/monitoring/nj')) return 'Monitoring NJ'
