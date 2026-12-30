@@ -10,7 +10,7 @@ export default function MonitoringPAPage() {
   const plant = getPaPlant()
   const sections = [
     { id: 'chillers', title: 'Chillers', summary: plant.chillers.length ? `${plant.chillers.length} chillers` : 'No PA chillers configured', icon: <Snowflake size={24} aria-hidden="true" />, status: 'NOT CONFIGURED' },
-    { id: 'barrels', title: 'Material Flow', summary: `${plant.barrels.length} silos · ${plant.mixers.length} mixers`, icon: <Cylinder size={24} aria-hidden="true" /> },
+    { id: 'barrels', title: 'Material Flow', summary: `${plant.barrels.length} silos · ${plant.mixers.length} mixers`, icon: <Cylinder size={24} aria-hidden="true" />, status: 'SIMULATION' },
     { id: 'machines', title: 'Machine Power', summary: `${plant.machines.length} machines`, icon: <Zap size={24} aria-hidden="true" /> },
     { id: 'climate', title: 'Climate', summary: `${plant.climateZones.length} zones`, icon: <Thermometer size={24} aria-hidden="true" /> },
   ]

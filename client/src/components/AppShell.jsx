@@ -80,6 +80,8 @@ export default function AppShell({ children }) {
   const bottomLinks = available
   const moreSelected = administrative.some(link => isSelected(link.to, pathname))
   const label = routeLabel(pathname)
+  const simulation = pathname === '/monitoring/pa/barrels' &&
+    <small className="farmplast-simulation" title="Runs in this tab without a connection to plant equipment">Simulation</small>
 
   async function handleLogout() {
     menu.current?.close()
@@ -118,8 +120,8 @@ export default function AppShell({ children }) {
     </aside>
     <div className="farmplast-workspace">
       <header className="farmplast-topbar">
-        <Link className="farmplast-mobile-brand" to="/dashboard" aria-label="Farmplast dashboard"><Factory size={22} aria-hidden="true" /><span>Farmplast</span></Link>
-        <div className="farmplast-breadcrumb"><span>Farmplast</span><ChevronRight size={15} aria-hidden="true" /><strong>{label}</strong></div>
+        <Link className="farmplast-mobile-brand" to="/dashboard" aria-label="Farmplast dashboard"><Factory size={22} aria-hidden="true" /><span>Farmplast{simulation}</span></Link>
+        <div className="farmplast-breadcrumb"><span>Farmplast</span><ChevronRight size={15} aria-hidden="true" /><strong>{label}</strong>{simulation}</div>
         <div className="farmplast-topbar-actions"><PwaInstall /><Link to={user ? '/dashboard' : '/login'} className="farmplast-account-link">{user ? 'Account' : 'Sign in'}</Link></div>
       </header>
       <div id="farmplast-route" className="farmplast-route" tabIndex={-1}>{children}</div>

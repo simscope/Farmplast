@@ -10,8 +10,8 @@ import '../components/monitoring/pa/pa.css'
 const titles = { chillers: 'Chillers', machines: 'Machine Power', climate: 'Climate Control' }
 
 export default function MonitoringPASectionPage({ section }) {
+  if (section === 'barrels') return <BarrelHmi />
   const plant = getPaPlant()
-  if (section === 'barrels') return <BarrelHmi plant={plant} />
   return <main className="pa-dashboard"><div className="pa-container">
     <header className="pa-header">
       <div><p className="pa-eyebrow">PENNSYLVANIA</p><h1>{titles[section]}</h1><p className="pa-muted">{section === 'climate' ? 'Building climate' : 'Equipment details · Monitoring only'}</p></div>

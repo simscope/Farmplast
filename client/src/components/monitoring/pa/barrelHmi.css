@@ -12,4 +12,12 @@
   min-width: 0;
   min-height: 0;
   object-fit: contain;
+  touch-action: pinch-zoom;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.pa-material-flow canvas:focus-visible {
+  outline: 2px solid #7cd5ff;
+  outline-offset: -2px;
 }

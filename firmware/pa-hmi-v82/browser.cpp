@@ -1,0 +1,93 @@
+// The V8.2 preview pairs the actual panel and controller in memory. The module
+// has no hardware, network, filesystem or host function imports.
+#include "pair.cpp"
+
+namespace {
+bank::Record saved;
+int pressed = -1;
+Screen::Page pressedPage;
+Screen::Area action;
+uint32_t pressedRevision;
+bool sliding = false;
+
+bool visible(int y) {
+    if (ui->page == Screen::Home) return y >= 74 && y < 711;
+    if (ui->page < Screen::TrendPage) return y >= 75 && y < 725;
+    return y >= 0 && y < 800;
+}
+}
+
+// Only the versioned configuration record survives a reload. Never restore
+// outputs, an in-progress batch, button presses or an open edit.
+API(settingsSize) int settingsSize() { return saved.Size; }
+API(settings) uintptr_t settings() {
+    if (plcBoard && plcBoard->owner.revision)
+        saved.encode(plcBoard->owner.config, plcBoard->owner.revision);
+    return uintptr_t(saved.bytes);
+}
+API(init) uintptr_t startPanel() {
+    Config config;
+    if (saved.decode(config) && config.english) {
+        for (auto &slot : nv) memcpy(slot, saved.bytes, saved.Size);
+    }
+    const auto pixels = init();
+    if (!pixels) return 0;
+    // Obtain the first complete snapshot before enabling touches.
+    for (int i = 0; i < 10; ++i) step();
+    return ui->english && ui->plcWritable() ? pixels : 0;
+}
+API(unit) int unit() { return ui->unit; }
+API(target) int target(int x, int y) {
+    if (x < 0 || x >= 1280 || !visible(y)) return -1;
+    return ui->targetAt(x, y);
+}
+
+// Mirror PanelR8.cpp. A drag belongs exclusively to the brightness control.
+// A new page, new revision or release over a different control cancels a tap.
+API(drag) int drag(int x, int) {
+    if (!sliding || ui->page != Screen::SettingsPage || !ui->plcEditing) return 0;
+    x = bound(x, 0, 1279);
+    if (ui->lightAt(x) == ui->draftBrightness) return 0;
+    ui->act(Screen::LightSlider, x);
+    ui->paint(Screen::LightSlider);
+    return 1;
+}
+API(press) int press(int x, int y) {
+    pressed = target(x, y);
+    pressedPage = ui->page;
+    pressedRevision = ui->link.revision;
+    sliding = pressed >= 0 && ui->lightContact(x, y);
+    if (pressed >= 0) action = ui->hit[pressed];
+    return drag(x, y);
+}
+API(release) int release(int x, int y) {
+    const bool tap = pressed >= 0 && !sliding && ui->page == pressedPage &&
+                     ui->link.revision == pressedRevision;
+    pressed = -1;
+    sliding = false;
+    const int at = target(x, y);
+    if (!tap || at < 0) return 0;
+    const auto &end = ui->hit[at];
+    if (action.cmd != end.cmd || action.arg != end.arg) return 0;
+    return ui->tap(x, y, true);
+}
+
+// Escape and keyboard entry dispatch the very same active touch targets.
+API(key) int key(int code) {
+    Screen::Act cmd = Screen::Close;
+    if (code != 27) {
+        if (ui->page != Screen::NumberPage) return 0;
+        if (code >= '0' && code <= '9') cmd = Screen::Digit;
+        else if (code == 8) cmd = Screen::Back;
+        else if (code == 13) cmd = Screen::Enter;
+        else if (code == 46) cmd = Screen::Clear;
+        else return 0;
+    }
+    for (int i = 0; i < ui->used; ++i) {
+        const auto &r = ui->hit[i];
+        if (r.cmd != cmd || (cmd == Screen::Digit && r.arg != code - '0')) continue;
+        const int x = r.x + r.w / 2, y = r.y + r.h / 2;
+        if (target(x, y) == i) return ui->tap(x, y, true);
+    }
+    return 0;
+}

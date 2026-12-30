@@ -4,11 +4,23 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter } from 'react-router-dom'
 import { createServer } from 'vite'
+import { displayArea, panelPoint } from '../src/components/monitoring/pa/materialFlow.js'
 
 const route = '/monitoring/pa/barrels'
 const render = (path, element) => renderToStaticMarkup(
   createElement(MemoryRouter, { initialEntries: [path] }, element),
 )
+
+test('letterboxed mouse and touch positions map into the visible firmware rows', () => {
+  const desktop = { left: 208, top: 65, width: 1600, height: 637 }
+  const phone = { left: 0, top: 65, width: 320, height: 710 }
+  assert.deepEqual(panelPoint(desktop, displayArea(0), 668, 122), [300, 131])
+  assert.ok(panelPoint(desktop, displayArea(0), 210, 120)[0] < 0)
+  assert.deepEqual(panelPoint(phone, displayArea(0), 160, 420), [640, 392])
+  assert.deepEqual(panelPoint(phone, displayArea(5), 160, 420), [640, 400])
+  assert.deepEqual(panelPoint(phone, displayArea(11), 160, 420), [640, 400])
+  assert.ok(panelPoint(phone, displayArea(0), 160, 95)[1] < 74)
+})
 
 test('PA Material Flow uses the existing route and shows only the English HMI screen', async t => {
   const server = await createServer({
@@ -32,10 +44,12 @@ test('PA Material Flow uses the existing route and shows only the English HMI sc
     assert.match(link ?? '', />Material Flow</)
     const shell = render(route, createElement(AuthContext.Provider, { value: {} }, createElement(AppShell)))
     assert.match(shell, /class="farmplast-breadcrumb"[\s\S]*?<strong>Material Flow<\/strong>/)
+    assert.match(shell, />Simulation</)
+    assert.match(link, />SIMULATION</)
     assert.doesNotMatch(overview + shell, /Barrels \/ Mixers/)
   })
 
-  await t.test('the panel has no page header, settings, simulator or command controls', async () => {
+  await t.test('the interactive canvas has no surrounding button bars', async () => {
     const { default: Section } = await server.ssrLoadModule('/src/pages/MonitoringPASectionPage.jsx')
     const page = render(route, createElement(Section, { section: 'barrels' }))
     const screens = page.match(/<canvas\b[^>]*>/g) ?? []
@@ -43,6 +57,7 @@ test('PA Material Flow uses the existing route and shows only the English HMI sc
     assert.match(screens[0], /width="1280"/)
     assert.match(screens[0], /height="637"/)
     assert.match(screens[0], /aria-label="[^"]*Material Flow/)
+    assert.match(screens[0], /role="application"/)
     assert.match(page, /lang="en"/)
     assert.doesNotMatch(page, /<(?:button|a|input|select|header|footer|nav|article)\b|role="button"/)
     assert.doesNotMatch(page, /Barrels \/ Mixers|Monitoring only|Back to PA Overview|\p{Script=Cyrillic}/u)

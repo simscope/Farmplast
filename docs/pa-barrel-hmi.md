@@ -1,18 +1,30 @@
 # PA Material Flow
 
-The PA overview and breadcrumb use **Material Flow**. Existing links to `/monitoring/pa/barrels` still work. The page contains the English V8.2 process diagram, with the Farmplast site navigation around it.
+The **Material Flow** tile in Monitoring PA opens `/monitoring/pa/barrels`. The Simulation label identifies an interactive English HMI V8.2 with the controller model from the V8.2 preview. There is no physical PLC connection. Commands, settings and alarms are local to the simulation.
 
-## Display
+## Using the screen
 
-`firmware/pa-hmi-v82/render.cpp` uses the panel's native `Screen::englishCaptions` and `Screen::workBoard` from the JC8012P4A1_HMI V8.2 source package. The 1280×637 canvas displays rows 74 through 710 of the 1280×800 framebuffer. The page fits the diagram to the available area while preserving the panel proportions.
+- Select a machine to change its participation and hopper timers or request a single feed.
+- Select a mixer body for batch settings or its name for the recipe. Select the central tank to change the source and fill settings.
+- Select a silo for its sensor details, bus settings and diagnostics. Select a valve, pump or the crusher for the corresponding control or information window. The firmware determines which controls are enabled for each channel.
+- Use the panel keypad or type digits. Enter applies a valid value and Escape closes the current window. The brightness slider accepts dragging.
+- **Save locally** commits the draft in the simulated controller. Its validated settings record is kept in session storage for this tab. A reload restores those settings if storage is available. Active commands, output states, open windows and unfinished edits reset on reload.
 
-The WebAssembly module exports only memory and a render function. It has no imports, timers, touch handlers, PLC transport or controller simulator. The web app supplies four whole percentages, a silo alarm mask and three mixer feedback values from the existing PA snapshot adapter. Unknown levels use -1. Mixer values represent unknown (0), stopped (1), running (2) and fault (3). A fault takes precedence over motion feedback.
+## Integration
 
-The PA cabinet currently has no telemetry source in `plant.js`. The panel shows its native English disconnected view. Stale data and test snapshots clear previous readings. Missing settings, pump pressures, machine states and tank levels remain unavailable.
+`firmware/pa-hmi-v82/browser.cpp` wraps the original `host/plc/pair.cpp` and uses the panel's own hit targets and touch handler. The build specializes temporary headers for English and removes the language switch. The module imports no external functions. The browser supplies pointer and key events and advances the paired firmware in 50 ms steps while the tab is visible.
 
-## Rebuilding the display module
+| View | Visible rows of the 1280 × 800 framebuffer |
+| --- | --- |
+| Main diagram | 74–710 |
+| Equipment, settings, help and keypad dialogs | 75–724 |
+| Service pages with their own tabs and return button | 0–799 |
 
-The checked-in module is sufficient for a normal Vite build. To regenerate it from the original V8.2 package, use Zig 0.13.0 and Node from the repository root. The source directory contains `JC8012P4A1_HMI` and `host/browser`.
+Pointer coordinates account for the displayed area, scale and margins. Both the web view and the native input layer exclude the two hidden rows of controls.
+
+## Rebuilding
+
+Vite uses the checked-in WebAssembly asset. To regenerate it with Node and Zig 0.13.0, use the original V8.2 package containing `JC8012P4A1_HMI`, `controller/Waveshare_R8`, `host/browser` and `host/plc`.
 
 ```sh
 node firmware/pa-hmi-v82/build.mjs <v8.2-source-directory> <zig-executable>
@@ -20,6 +32,4 @@ cd client
 node --test tests/pa-material-flow*.test.mjs
 ```
 
-The build specializes temporary copies of the headers for English and removes the footer. The pixel reference comes from the original V8.2 `host/plc/pair.wasm` preview. After initialization, advance 25 steps, select English at (895, 37), confirm at (970, 664), advance 30 steps, disconnect the simulated link and advance 90 steps. The build and tests compare the SHA-256 of the visible RGB565 bytes with that reference.
-
-The embedded Inter font license is included in `client/public/pa-hmi-Inter-OFL.txt`.
+The Inter font license is included in `client/public/pa-hmi-Inter-OFL.txt`.
