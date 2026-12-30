@@ -1,9 +1,12 @@
 import React, { useEffect, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate } from 'react-router-dom'
+import { flowRoute } from '../components/monitoring/pa/materialFlowMode'
 import { supabase } from '../lib/supabase.js'
 
 export default function LoginPage() {
   const navigate = useNavigate()
+  const { state } = useLocation()
+  const destination = state?.returnTo === flowRoute + '?mode=live' ? state.returnTo : '/dashboard'
 
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -33,7 +36,7 @@ export default function LoginPage() {
         }
 
         if (session) {
-          navigate('/dashboard', { replace: true })
+          navigate(destination, { replace: true })
         }
       } catch (err) {
         console.error('CHECK SESSION EXCEPTION:', err)
@@ -49,7 +52,7 @@ export default function LoginPage() {
     return () => {
       mounted = false
     }
-  }, [navigate])
+  }, [navigate, destination])
 
   async function handleSubmit(e) {
     e.preventDefault()
@@ -80,7 +83,7 @@ export default function LoginPage() {
 
       // Небольшая пауза, чтобы Supabase успел записать session
       setTimeout(() => {
-        navigate('/dashboard', { replace: true })
+        navigate(destination, { replace: true })
       }, 150)
     } catch (err) {
       console.error('LOGIN EXCEPTION:', err)

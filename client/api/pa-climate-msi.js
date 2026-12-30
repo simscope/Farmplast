@@ -1,6 +1,7 @@
 /* global process, Buffer */
 import {transportFetch} from '../server/climateTransport.mjs'
 import {verifyFarmplastUser} from '../server/verifiedUser.mjs'
+import {readMaterialFlow} from '../server/paMaterialFlow.mjs'
 export const config={api:{bodyParser:{sizeLimit:'2mb'}}}
 export const maxDuration=30
 const validId=s=>typeof s==='string'&&/^[A-Za-z0-9_-]{1,64}$/.test(s)
@@ -9,12 +10,16 @@ export default async function handler(req,res){
  const send=(code,body)=>res.status(code).json(body)
  const token=req.headers.authorization?.match(/^Bearer (\S{20,4096})$/)?.[1]
  if(!token)return send(401,{error:'Sign in to Farmplast.'})
+ if(Array.isArray(req.query?.view))return send(400,{error:'Expected a single view'})
+ const materialFlow=req.query?.view==='material-flow'
+ if(materialFlow&&req.method!=='GET')return send(405,{error:'Material Flow is read only'})
  const allow=(process.env.PA_CLIMATE_ALLOWED_USER_IDS||process.env.SACS_SSO_ALLOWED_USER_IDS||'').split(',').map(x=>x.trim()).filter(Boolean)
- if(!allow.length||!process.env.PA_CLIMATE_TRANSPORT_KEY)return send(503,{error:'MSI bridge not configured'})
+ if(!allow.length||(!materialFlow&&!process.env.PA_CLIMATE_TRANSPORT_KEY))return send(503,{error:'MSI bridge not configured'})
  try {
   const user=await verifyFarmplastUser({authUrl:process.env.VITE_SUPABASE_URL,authAnonKey:process.env.VITE_SUPABASE_ANON_KEY},token,{readOnly:req.method==='GET'})
   if(!user?.id)return send(401,{error:'Invalid Farmplast login'})
-  if(!allow.includes(user.id))return send(403,{error:'Climate operator access required'})
+  if(!allow.includes(user.id))return send(403,{error:materialFlow?'PA monitoring access required':'Climate operator access required'})
+  if(materialFlow)return send(200,await readMaterialFlow(process.env))
   let suffix,body,extra={}
   if(req.method==='GET')suffix=req.query.view==='replacements'?'/replacements':req.query.view==='releases'?'/releases':req.query.view==='jobs'?'/ota':'/zones'
   else if(req.method==='POST'){
@@ -57,5 +62,5 @@ export default async function handler(req,res){
   res.setHeader('X-Farmplast-Climate-Transport','msi-https')
   for(const name of ['content-type','content-disposition'])if(out.headers.has(name))res.setHeader(name,out.headers.get(name))
   return res.status(out.status).end(Buffer.from(await out.arrayBuffer()))
- }catch{return send(503,{error:'MSI climate unavailable'})}
+ }catch{return send(503,{error:materialFlow?'MSI Material Flow unavailable':'MSI climate unavailable'})}
 }

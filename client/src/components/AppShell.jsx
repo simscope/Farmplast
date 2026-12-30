@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { Archive, ChevronRight, Database, Factory, LogOut, Menu, ShieldCheck, Users, X } from 'lucide-react'
 import { useAuth } from '../context/useAuth'
+import { flowMode, flowRoute, rememberFlowMode } from './monitoring/pa/materialFlowMode'
 import PwaInstall from './PwaInstall'
 import './appShell.css'
 
@@ -70,8 +71,8 @@ function ScrollToRoute() {
 }
 
 export default function AppShell({ children }) {
-  const { user, profile, signOut } = useAuth()
-  const { pathname } = useLocation()
+  const { user, profile, signOut, loading } = useAuth()
+  const { pathname, search } = useLocation()
   const navigate = useNavigate()
   const menu = useRef(null)
   const available = mainLinks.filter(link => (!reserveBuild || link.to.startsWith('/dashboard'))
@@ -80,8 +81,8 @@ export default function AppShell({ children }) {
   const bottomLinks = available
   const moreSelected = administrative.some(link => isSelected(link.to, pathname))
   const label = routeLabel(pathname)
-  const simulation = pathname === '/monitoring/pa/barrels' &&
-    <small className="farmplast-simulation" title="Runs in this tab without a connection to plant equipment">Simulation</small>
+  const materialFlow = pathname === flowRoute
+  const mode = materialFlow && flowMode(search, user, loading)
 
   async function handleLogout() {
     menu.current?.close()
@@ -119,10 +120,20 @@ export default function AppShell({ children }) {
       </div>
     </aside>
     <div className="farmplast-workspace">
-      <header className="farmplast-topbar">
-        <Link className="farmplast-mobile-brand" to="/dashboard" aria-label="Farmplast dashboard"><Factory size={22} aria-hidden="true" /><span>Farmplast{simulation}</span></Link>
-        <div className="farmplast-breadcrumb"><span>Farmplast</span><ChevronRight size={15} aria-hidden="true" /><strong>{label}</strong>{simulation}</div>
-        <div className="farmplast-topbar-actions"><PwaInstall /><Link to={user ? '/dashboard' : '/login'} className="farmplast-account-link">{user ? 'Account' : 'Sign in'}</Link></div>
+      <header className={'farmplast-topbar' + (materialFlow ? ' has-flow-mode' : '')}>
+        <Link className="farmplast-mobile-brand" to="/dashboard" aria-label="Farmplast dashboard"><Factory size={22} aria-hidden="true" /><span>Farmplast</span></Link>
+        <div className="farmplast-breadcrumb"><span>Farmplast</span><ChevronRight size={15} aria-hidden="true" /><strong>{label}</strong></div>
+        {materialFlow && <nav className="farmplast-flow-mode" aria-label="Material Flow mode">
+          <Link to="?mode=live" replace title="Read-only PLC monitoring"
+            aria-current={mode === 'live' ? 'page' : undefined}
+            onClick={() => rememberFlowMode('live', user)}>Live</Link>
+          <Link to="?mode=simulation" replace title="Runs in this tab without a connection to plant equipment"
+            aria-current={mode === 'simulation' ? 'page' : undefined}
+            onClick={() => rememberFlowMode('simulation', user)}>Simulation</Link>
+        </nav>}
+        <div className="farmplast-topbar-actions"><PwaInstall /><Link to={user ? '/dashboard' : '/login'}
+          state={materialFlow && !user ? { returnTo: flowRoute + '?mode=live' } : undefined}
+          className="farmplast-account-link">{user ? 'Account' : 'Sign in'}</Link></div>
       </header>
       <div id="farmplast-route" className="farmplast-route" tabIndex={-1}>{children}</div>
     </div>

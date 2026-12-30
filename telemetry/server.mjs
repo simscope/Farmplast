@@ -8,6 +8,7 @@ import {createCloudReporter} from './otaBridge.mjs'
 import {openControlStore} from './controlStore.mjs'
 import {createLocalControlHttp} from './localControlHttp.mjs'
 import {createClimateGateway} from './climateGateway.mjs'
+import { createPaMaterialFlow } from './paMaterialFlow.mjs'
 
 function equal(actual, expected) {
   if (typeof actual !== 'string' || typeof expected !== 'string') return false
@@ -19,6 +20,12 @@ export function createTelemetryServer(config, state = createTelemetryState(), br
     if (typeof key !== 'string' || key.length < 48) throw new Error('Provision independent read/device keys before starting')
   }
   if (new Set([config.readKey, ...Object.values(config.devices)]).size !== 5) throw new Error('Keys must be distinct')
+  const flowKey = config.paMaterialFlowKey
+  if (flowKey !== undefined && (typeof flowKey !== 'string' || !/^[a-f0-9]{64}$/.test(flowKey) ||
+      [config.readKey, ...Object.values(config.devices), ...Object.values(config.legacyKeys || {}), config.climateProxy?.secret].includes(flowKey))) {
+    throw new Error('Provision an independent PA Material Flow device key')
+  }
+  const flow = flowKey ? createPaMaterialFlow() : null
   const lastPost = new Map()
   const climate = config.climateProxy ? createClimateGateway(config.climateProxy) : null
   const server = http.createServer({ requestTimeout: 10000, headersTimeout: 10000, maxHeaderSize: 8192 }, async (req, res) => {
@@ -30,6 +37,13 @@ export function createTelemetryServer(config, state = createTelemetryState(), br
     if(climate && await climate(req,res,url))return
     if(controlHttp && await controlHttp(req,res,url))return
     const token = req.headers.authorization?.match(/^Bearer ([A-Za-z0-9_-]{16,256})$/)?.[1]
+    if (flow && url.pathname === '/v1/ingest/pa-r8') {
+      if (req.method !== 'POST') return send(405, { error: 'POST required' })
+      if (!equal(token, flowKey)) return send(401, { error: 'Authentication required' })
+      const status = await flow.ingest(req)
+      if (status === 204) return res.writeHead(204).end()
+      return send(status, { error: 'Snapshot rejected' })
+    }
     if (url.pathname === '/healthz' && req.method === 'GET') return send(200, { ok: true, storage: 'memory', history: false })
     if (url.pathname === '/v1/status') {
       if (req.method !== 'GET') return send(405, { error: 'Read only' })
@@ -40,6 +54,7 @@ export function createTelemetryServer(config, state = createTelemetryState(), br
       if (req.method !== 'GET') return send(405, { error: 'Read only' })
       if (!equal(token, config.readKey)) return send(401, { error: 'Authentication required' })
       const view = url.pathname.slice('/v1/read/'.length)
+      if (flow && view === 'pa-r8') return send(200, flow.read())
       if (!VIEW_NAMES.includes(view)) return send(404, { error: 'Unknown view' })
       let rows = state.read(view)
       const asset = url.searchParams.get('asset_code')

@@ -21,3 +21,7 @@
   outline: 2px solid #7cd5ff;
   outline-offset: -2px;
 }
+
+.pa-material-flow canvas[hidden] { display: none; }
+.pa-material-status { padding: 16px; text-align: center; color: #bccee2; }
+.pa-material-status strong { display: block; margin-bottom: 6px; color: #ffca76; letter-spacing: .08em; }

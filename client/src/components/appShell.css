@@ -27,7 +27,14 @@
 .farmplast-topbar { position: sticky; top: 0; z-index: 30; min-height: var(--farmplast-header-height); padding: calc(10px + env(safe-area-inset-top, 0px)) max(20px, env(safe-area-inset-right, 0px)) 10px max(20px, env(safe-area-inset-left, 0px)); background: #071020; border-bottom: 1px solid #1e293b; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .farmplast-breadcrumb { display: flex; align-items: center; gap: 10px; min-width: 0; font-size: 13px; color: #94a8c2; }
 .farmplast-breadcrumb strong { font-weight: 600; color: #f1f5f9; }
-.farmplast-simulation { display: block; color: #ffca76; font-size: 12px; font-weight: 600; line-height: 1.2; letter-spacing: normal; }
+.farmplast-flow-mode { display: flex; margin-right: auto; padding: 2px; border: 1px solid #334155; background: #0b1728; border-radius: 9px; }
+.farmplast-flow-mode a { display: flex; align-items: center; gap: 6px; padding: 0 12px; min-height: 36px; border-radius: 6px; font-size: 13px; font-weight: 600; text-decoration: none; color: #a9bbd2; }
+.farmplast-flow-mode a:hover { color: #fff; background: #12243a; }
+.farmplast-flow-mode a:focus-visible { outline: 2px solid #67e8f9; }
+.farmplast-flow-mode a[aria-current] { color: #67e8f9; background: #103349; }
+.farmplast-flow-mode a:last-child[aria-current] { color: #ffcf86; background: #3b2c1b; }
+.farmplast-app:has(.pa-material-flow[data-state="live"]) .farmplast-flow-mode a:first-child[aria-current] { color: #8ff3cc; background: #0a3934; }
+.farmplast-app:has(.pa-material-flow[data-state="live"]) .farmplast-flow-mode a:first-child[aria-current]::before { content: ""; width: 7px; height: 7px; background: currentColor; border-radius: 50%; }
 .farmplast-breadcrumb svg { flex-shrink: 0; }
 .farmplast-topbar-actions { display: flex; align-items: center; justify-content: flex-end; gap: 9px; flex-shrink: 0; }
 .farmplast-account-link { display: inline-flex; min-height: 42px; align-items: center; justify-content: center; padding: 9px 12px; border: 1px solid #334155; border-radius: 8px; background: #111e31; color: #e2e8f0; text-decoration: none; font-size: 13px; white-space: nowrap; }
@@ -55,6 +62,15 @@
   .farmplast-bottom-nav .farmplast-nav-link { flex-direction: column; justify-content: center; gap: 4px; min-height: 56px; padding: 6px 2px; font-size: 11px; line-height: 1.15; text-align: center; }
   .farmplast-bottom-nav .farmplast-nav-link.is-active { border-color: transparent; }
   .farmplast-route { padding-left: env(safe-area-inset-left, 0px); padding-right: env(safe-area-inset-right, 0px); }
+}
+@media screen and (pointer: coarse) {
+  /* Keep 44px touch targets inside the existing 65px header. */
+  .farmplast-flow-mode { margin-block: -3px; }
+}
+@media screen and (max-width: 560px) {
+  .has-flow-mode .farmplast-mobile-brand span, .has-flow-mode .fpi-button span { display: none; }
+  .has-flow-mode .fpi-button { padding: 8px 10px; }
+  .has-flow-mode .farmplast-flow-mode a { min-height: 38px; padding: 0 9px; font-size: 12px; }
 }
 @media screen and (max-width: 359px) {
   .farmplast-topbar { gap: 7px; padding-left: 10px; padding-right: 10px; }

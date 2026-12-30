@@ -14,22 +14,61 @@ const scratch = mkdtempSync(join(tmpdir(), 'pa-hmi-v82-'))
 const source = fileURLToPath(new URL('./browser.cpp', import.meta.url))
 const asset = new URL('../../client/src/assets/pa-hmi-v82.wasm', import.meta.url)
 
+// Only specialize the temporary copies. Refuse to silently skip the hooks
+// that distinguish the observer from the original in-memory simulator.
+function inject(data, changes) {
+  for (const [from, to] of changes) {
+    const index = data.indexOf(from)
+    assert.ok(index >= 0 && index === data.lastIndexOf(from), 'Unexpected V8.2 source at ' + from)
+    data = data.replace(from, to)
+  }
+  return data
+}
+
 function specialize(name, data) {
   switch (name) {
+    case 'R8PlcClient.h':
+      return inject(data, [['private:', '#include "observe.h"\nprivate:']])
     case 'R8Config.h':
       return data.replace('low=30; high=80;', 'english=1; low=30; high=80;')
     case 'R8Screen.h':
-      return data.replace('bool english = false;', 'bool english = true;')
+      return inject(data, [
+        ['    void target(', '#include "inspection.h"\n    void target('],
+        ['if (used < int(sizeof(hit)', 'if (browserLive && !inspectionAction(cmd)) return;\n        if (used < int(sizeof(hit)'],
+        ['bool dis = cmd == Nothing;', 'if (browserLive && !inspectionAction(cmd)) return inspectionButton(x,y,w,h,s,cmd,accent,sz);\n        bool dis = cmd == Nothing;'],
+        ['void act(Act c, int n) {', 'void act(Act c, int n) {\n        if (browserLive && !inspectionAction(c)) return;'],
+        ['btn(x, y, 66, h, "-"', 'if (browserLive) return inspectionValue(x,y,w,h,s,k==5?gold:sky,24);\n        btn(x, y, 66, h, "-"'],
+        ['const bool changed=!stationSaved(unit);', 'if (browserLive) { inspectionPermit(); inspectionFooter(); return; }\n                const bool changed=!stationSaved(unit);'],
+        ['"Changing the mode does not start the line."', 'browserLive ? "Settings from the PLC." : "Changing the mode does not start the line."'],
+      ]).replace('bool english = false;', 'bool english = true;')
         .replace('return english ? s.en : s.ru;', 'return s.en;')
         .replace(/^\s*btn\(805, 11, 182, 52, english .+?;$/m, '')
         .replace(/btn\(337,101,201,60,draftEnglish[^;]+;/, '')
-        .replace('"Work mode"', '"Simulation"')
+        .replace('tr(labels::cycleParticipation)', 'browserLive ? "Feed cycle participation" : tr(labels::cycleParticipation)')
+        .replace('tr(labels::addressInfo)', 'browserLive ? "Device addresses from the PLC." : tr(labels::addressInfo)')
+        .replace('"Work mode"', 'browserLive ? "Live" : "Simulation"')
     case 'R8PlcPages.h':
-      return data.replace('"Save to PLC"', '"Save locally"')
+      return inject(data, [
+        ['void plcFooter(bool ok) {', 'void plcFooter(bool ok) {\n        if (browserLive) return inspectionFooter();'],
+        ['if(known && !releasing) {', 'if (browserLive) inspectionValve(known, manual); else {\n        if(known && !releasing) {'],
+        ['text(147,572,hint,19,manual?gold:text2,0,982);', '$&\n        }'],
+        ['btn(618,214,247,70,', 'if (browserLive) inspectionPump(known); else {\n        btn(618,214,247,70,'],
+        ['if (unit) infoActions(', '}\n        if (unit) infoActions('],
+      ]).replace('"Save to PLC"', '"Save locally"')
+        .replace('tr(labels::enterRecipe)', '(browserLive ? "No recipe" : tr(labels::enterRecipe))')
         .replace('"Saved to PLC"', '"Saved locally"')
-        .replace('"PLC online"', '"Virtual PLC online"')
+        .replace('"PLC online"', 'browserLive ? "PLC online" : "Virtual PLC online"')
     case 'R8Service.h':
-      return data.replace('return english ? en : ru;', 'return en;').replace('"WORK"', '"SIM"')
+      return data.replace('return english ? en : ru;', 'return en;')
+        .replace('"WORK"', 'browserLive ? "LIVE" : "SIM"')
+        .replace('"UART   115200   8N1"', 'browserLive ? "Ethernet" : "UART   115200   8N1"')
+        .replace('"PLC · UART v%d"', 'browserLive ? "PLC · Ethernet v%d" : "PLC · UART v%d"')
+        .replace('"UART online"', 'browserLive ? "Ethernet online" : "UART online"')
+        .replace('"Use RS-485 to edit communication settings."', 'browserLive ? "Use RS-485 to view communication settings." : "Use RS-485 to edit communication settings."')
+        .replace('"Monitoring PLC storage and the panel link."', 'browserLive ? "Monitoring PLC storage and sensor communication." : "Monitoring PLC storage and the panel link."')
+        .replace('"After reconnection, press Cycle to request a new start."', 'browserLive ? "Control is available on the physical panel." : "After reconnection, press Cycle to request a new start."')
+        .replace('"Panel preview"', 'browserLive ? "Ethernet · Read only" : "Panel preview"')
+        .replace('"Preview"', 'browserLive ? "--" : "Preview"')
     case 'R8Link.h':
       return data.replace('return english ? en[st] : ru[st];', 'return en[st];')
     case 'R8Text.h':
@@ -47,14 +86,15 @@ try {
   }
   // Expose only the loop and status from the preview. All input must pass
   // through the visible-target checks in browser.cpp, including after resize.
-  const pair = readFileSync(resolve(root, 'host/plc/pair.cpp'), 'utf8')
-    .replace(/^API\((?!step\)|page\)|brightness\)|revision\)|outputMask\))\w+\) /gm, '')
+  const pair = inject(readFileSync(resolve(root, 'host/plc/pair.cpp'), 'utf8'), [
+    ['exchange(*this,now,transport);', 'if (!browserLive) exchange(*this,now,transport);'],
+  ]).replace(/^API\((?!page\)|brightness\))\w+\) /gm, '')
   writeFileSync(join(scratch, 'pair.cpp'), pair)
   const output = join(scratch, 'panel.wasm')
   execFileSync(zig, [
     'c++', '-target', 'wasm32-freestanding', '-mbulk-memory', '-std=c++14', '-O2',
     '-fno-exceptions', '-fno-rtti', '-fno-stack-protector', '-nostdlib', '-fno-sanitize=all',
-    '-I' + scratch, '-I' + resolve(root, 'host/browser'), '-I' + headers,
+    '-I' + scratch, '-I' + dirname(source), '-I' + resolve(root, 'host/browser'), '-I' + headers,
     '-I' + resolve(root, 'controller/Waveshare_R8'), '-Wl,--no-entry', '-Wl,--export-memory',
     '-Wl,--strip-all', source, '-o', output,
   ], { windowsHide: true, stdio: 'inherit' })
@@ -69,6 +109,13 @@ try {
   api.press(81, 166)
   api.release(81, 166)
   assert.equal(api.page(), 5)
+  assert.equal(api.initLive(), 0)
+  const live = new WebAssembly.Instance(module).exports
+  assert.ok(live.initLive())
+  assert.equal(live.init(), 0)
+  assert.equal(live.liveSize(), 212)
+  assert.equal(live.liveApply(), 0)
+  assert.equal(live.target(81, 166), -1)
   writeFileSync(asset, bytes)
 } finally {
   assert.equal(dirname(resolve(scratch)), resolve(tmpdir()))

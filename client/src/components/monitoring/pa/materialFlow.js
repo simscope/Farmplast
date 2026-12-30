@@ -35,13 +35,14 @@ function restoreSettings(panel) {
   } catch { /* Storage may be unavailable in private browsing. */ }
 }
 
-export function mountMaterialFlow(canvas, panel) {
-  restoreSettings(panel)
-  const start = panel.init()
+export function mountMaterialFlow(canvas, panel, firstFrame) {
+  const live = firstFrame !== undefined
+  if (!live) restoreSettings(panel)
+  const start = live ? panel.initLive() : panel.init()
   const context = canvas.getContext('2d', { alpha: false })
   if (!start || !context) throw new Error('HMI initialization failed')
   const frame = new Uint16Array(panel.memory.buffer, start, 1280 * 800)
-  let revision = panel.revision()
+  let revision = live ? 0 : panel.revision()
   let page, area, image, pointer = null
 
   function draw() {
@@ -52,7 +53,8 @@ export function mountMaterialFlow(canvas, panel) {
       image = context.createImageData(1280, area.height)
       canvas.dataset.page = String(page)
       const number = [1, 2, 4, 5, 6].includes(page) ? ' ' + (panel.unit() + 1) : ''
-      canvas.setAttribute('aria-label', `Material Flow HMI v8.2 — Simulation — ${pageNames[page]}${number}`)
+      const mode = live ? 'Live · Read only' : 'Simulation'
+      canvas.setAttribute('aria-label', `Material Flow HMI v8.2 — ${mode} — ${pageNames[page]}${number}`)
     }
     const dst = image.data
     // Match the original panel preview's 16-bit RGB565 conversion.
@@ -65,7 +67,7 @@ export function mountMaterialFlow(canvas, panel) {
     }
     context.putImageData(image, 0, 0)
     canvas.style.filter = 'brightness(' + (0.48 + panel.brightness() * 0.0052) + ')'
-    if (revision !== panel.revision()) {
+    if (!live && revision !== panel.revision()) {
       revision = panel.revision()
       try {
         sessionStorage.setItem(storageKey, btoa(String.fromCharCode(...settingsBuffer(panel))))
@@ -73,7 +75,16 @@ export function mountMaterialFlow(canvas, panel) {
     }
   }
 
-  draw()
+  function applyFrame(encoded) {
+    const bytes = Uint8Array.from(atob(encoded), char => char.charCodeAt(0))
+    if (!live || bytes.length !== panel.liveSize()) throw new Error('Unexpected R8 snapshot size')
+    new Uint8Array(panel.memory.buffer, panel.liveBuffer(), bytes.length).set(bytes)
+    if (panel.liveApply() !== 1) throw new Error('Invalid R8 snapshot')
+    draw()
+  }
+
+  if (live) applyFrame(firstFrame)
+  else draw()
   const events = new AbortController()
   const on = (name, handler) => canvas.addEventListener(name, handler, { signal: events.signal })
   const point = event => panelPoint(canvas.getBoundingClientRect(), area, event.clientX, event.clientY)
@@ -118,8 +129,13 @@ export function mountMaterialFlow(canvas, panel) {
   const timer = setInterval(() => {
     if (!document.hidden && panel.step()) draw()
   }, 50)
-  return () => {
-    clearInterval(timer)
-    events.abort()
+  return {
+    applyFrame,
+    dispose() {
+      clearInterval(timer)
+      events.abort()
+      context.clearRect(0, 0, canvas.width, canvas.height)
+      delete canvas.dataset.page
+    },
   }
 }
