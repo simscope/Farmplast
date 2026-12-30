@@ -129,9 +129,9 @@ test('live frames are size checked before copying and the original parser must a
     initLive: () => 64, liveSize: () => 1, liveBuffer: () => 0,
     liveApply() { errors++; return 0 },
   }
-  const canvas = { getContext: () => ({}) }
-  assert.throws(() => mountMaterialFlow(canvas, panel, 'YWI='), /size/)
+  const publish = () => assert.fail("Cannot publish an invalid frame")
+  assert.throws(() => mountMaterialFlow(publish, panel, 'YWI='), /size/)
   assert.equal(errors, 0)
-  assert.throws(() => mountMaterialFlow(canvas, panel, 'YQ=='), /Invalid R8/)
+  assert.throws(() => mountMaterialFlow(publish, panel, 'YQ=='), /Invalid R8/)
   assert.equal(errors, 1)
 })

@@ -8,7 +8,7 @@ Open `/monitoring/pa/barrels?mode=live` with a Farmplast account authorized for 
 
 The W5500 uses DHCP, DNS, NTP and outbound HTTPS on TCP 10000. A separate task publishes one 212-byte V8 Snapshot approximately every 400 ms. The control loop copies state into a single overwrite queue. It never waits on the network. Only the local panel can send commands or acknowledge the panel watchdog. No network listener runs on the PLC.
 
-The MSI gateway accepts a provisioned, device-only bearer token on `POST /v1/ingest/pa-r8` and keeps the latest frame in RAM. A separate server read credential protects `GET /v1/read/pa-r8`. The Farmplast PA operator endpoint `GET /api/pa-climate-msi?view=material-flow` verifies the signed-in user and checks the PA allowlist. Browsers receive no device or gateway credentials. Visible tabs poll every 500 ms. A sample expires at 3.5 seconds including the browser round trip. The page clears stale data and stays in Live until the operator changes mode.
+The MSI gateway accepts a provisioned, device-only bearer token on `POST /v1/ingest/pa-r8` and keeps the latest frame in RAM. A separate server read credential protects `GET /v1/read/pa-r8`. The Farmplast PA operator endpoint `GET /api/pa-climate-msi?view=material-flow` verifies the signed-in user and checks the PA allowlist. Browsers receive no device or gateway credentials. Visible tabs poll every 500 ms. A sample expires at 3.5 seconds including the browser round trip. The page clears stale data and stays in Live until the operator changes mode. The diagram remains available with unknown readings. Selecting equipment while offline shows its name and the connection status.
 
 ## Provisioning the Ethernet build
 
@@ -29,17 +29,11 @@ The simulation runs locally in this tab and has no connection to plant equipment
 - Use the panel keypad or type digits. Enter applies a valid value and Escape closes the current window. The brightness slider accepts dragging.
 - **Save locally** commits the draft in the simulated controller. Its validated settings record is kept in session storage for this tab. A reload restores those settings if storage is available. Active commands, output states, open windows and unfinished edits reset on reload.
 
-## Integration
+## Web drawing
 
-`firmware/pa-hmi-v82/browser.cpp` wraps the original `host/plc/pair.cpp` and uses the panel's own hit targets and touch handler. The build specializes temporary headers for English and removes the language switch. The module imports no external functions. The browser supplies pointer and key events and advances the paired firmware in 50 ms steps while the tab is visible.
+The browser renders the plant as SVG. Machine doors, tank gauges, impellers, valves and pipe routes are independent vector geometry. Blue lines represent vacuum and amber lines represent material. A moving route indicates a controller command. The diagram has 39 equipment and recipe targets. In portrait mode it divides the same network into three scrollable sections.
 
-| View | Visible rows of the 1280 × 800 framebuffer |
-| --- | --- |
-| Main diagram | 74–710 |
-| Equipment, settings, help and keypad dialogs | 75–724 |
-| Service pages with their own tabs and return button | 0–799 |
-
-Pointer coordinates account for the displayed area, scale and margins. Both the web view and the native input layer exclude the two hidden rows of controls.
+The V8.2 module provides the control logic and equipment readings. The web app never enlarges a panel screenshot. It reads the controller values, text, drawing primitives, and permitted touch targets through `hmiVectorData.js`. Equipment placement is independent of native panel coordinates. An activated web element dispatches to the corresponding native action. Service views use their own tabs, and phone forms reflow into labeled rows. Neither hidden control strip is accessible from the diagram.
 
 ## Rebuilding
 

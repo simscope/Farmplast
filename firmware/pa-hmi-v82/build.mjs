@@ -27,12 +27,28 @@ function inject(data, changes) {
 
 function specialize(name, data) {
   switch (name) {
+    case 'R8Paint.h':
+      return inject(data, [
+        ['struct Painter {', '#include "vector.h"\nstruct Painter {'],
+        ['void box(int x, int y, int w, int h, C c, int r = 0) {', '$&\n        vector::rect(x,y,w,h,c,r);\n        pixelBox(x,y,w,h,c,r);\n    }\n    void pixelBox(int x, int y, int w, int h, C c, int r) {'],
+        ['void frame(int x,int y,int w,int h,C bgc,C outline=stroke,int r=11) {', '$&\n        vector::rect(x,y,w,h,bgc,r,outline);'],
+        ['box(x,y,w,h,outline,r);', 'pixelBox(x,y,w,h,outline,r);'],
+        ['box(x+2,y+2,w-4,h-4,bgc,r-2);', 'pixelBox(x+2,y+2,w-4,h-4,bgc,r-2);'],
+        ['if(y+2*sz<clip.top || y-2*sz>=clip.bottom) return;', 'vector::label(x,y,s,sz,c,align,maxw);\n        $&'],
+      ])
     case 'R8PlcClient.h':
       return inject(data, [['private:', '#include "observe.h"\nprivate:']])
     case 'R8Config.h':
       return data.replace('low=30; high=80;', 'english=1; low=30; high=80;')
-    case 'R8Screen.h':
+    case 'R8Screen.h': {
+      // The panel is the source of truth for command names and order.
+      const actions = data.match(/enum Act\s*\{([^}]+)\}/)[1].split(',').map(a => a.trim())
+      assert.ok(actions.every(a => /^[A-Za-z]+$/.test(a)))
+      writeFileSync(join(scratch, 'commands.h'), JSON.stringify(actions.join(',')))
       return inject(data, [
+        ['preparePaint(action);', '$&\n        vector::start(page >= TrendPage);'],
+        ['drawPage();', '$&\n        vector::recording = false;'],
+        ['frame(100, 75, 1080, 650, panel, stroke, 19);', 'vector::start(true);\n        $&'],
         ['    void target(', '#include "inspection.h"\n    void target('],
         ['if (used < int(sizeof(hit)', 'if (browserLive && !inspectionAction(cmd)) return;\n        if (used < int(sizeof(hit)'],
         ['bool dis = cmd == Nothing;', 'if (browserLive && !inspectionAction(cmd)) return inspectionButton(x,y,w,h,s,cmd,accent,sz);\n        bool dis = cmd == Nothing;'],
@@ -47,6 +63,7 @@ function specialize(name, data) {
         .replace('tr(labels::cycleParticipation)', 'browserLive ? "Feed cycle participation" : tr(labels::cycleParticipation)')
         .replace('tr(labels::addressInfo)', 'browserLive ? "Device addresses from the PLC." : tr(labels::addressInfo)')
         .replace('"Work mode"', 'browserLive ? "Live" : "Simulation"')
+    }
     case 'R8PlcPages.h':
       return inject(data, [
         ['void plcFooter(bool ok) {', 'void plcFooter(bool ok) {\n        if (browserLive) return inspectionFooter();'],

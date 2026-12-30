@@ -79,3 +79,22 @@
   .pa-readings dt, .pa-readings dd { min-width: 0; flex: 1; }
   .pa-summary-item strong { font-size: 24px; }
 }
+
+.pa-section-link:has(.pa-flow-preview) {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  container-type: inline-size;
+}
+.pa-flow-preview {
+  position: absolute;
+  pointer-events: none;
+  z-index: -1;
+  top: 8px;
+  right: 0;
+  width: min(42cqw, 224px);
+  opacity: .9;
+}
+@container (max-width: 360px) {
+  .pa-flow-preview { display: none; }
+}
