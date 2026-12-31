@@ -1,6 +1,11 @@
-export const PA_TAX_YEAR = 2026
+import { PA_PAYROLL_YEARS } from '../lib/paPayrollYears.js'
+
+export const PA_TAX_YEAR = 2027
 export const PA_PAY_PERIODS_PER_YEAR = { weekly: 52, biweekly: 26, semimonthly: 24, monthly: 12 }
-export const MUNCY_2026_PSD_CODES = Object.freeze(['410601', '410602', '410603'])
+// DCED official register, effective January 1, 2027, rows 1502–1504.
+// https://apps.dced.pa.gov/munstats-public/ReportToPdf.aspx?report=EitWithCollector_Dyn_Excel&paramList=O;2027
+export const MUNCY_PSD_CODES = Object.freeze(['410601', '410602', '410603'])
+export const isMuncyPreset = preset => preset === 'muncy_2026' || preset === 'muncy_2027'
 
 function numericInput(value, fallback = '') {
   if (value === null || value === undefined) return fallback
@@ -14,11 +19,26 @@ export function isPennsylvaniaEmployee(employee) {
   return String(employee?.plant_location || '').trim().toUpperCase() === 'PA'
 }
 
+function openingFields(value) {
+  return {
+    lst_exemption: String(value?.lst_exemption ?? 'none'),
+    lst_exemption_year: numericInput(value?.lst_exemption_year),
+    lst_prior_withheld: numericInput(value?.lst_prior_withheld),
+    lst_prior_local_wages: numericInput(value?.lst_prior_local_wages),
+    lst_prior_exempt_periods: numericInput(value?.lst_prior_exempt_periods, 0),
+  }
+}
+
 // Keep incomplete fields blank: saving a profile is separate from approving a
 // payroll calculation, and an unknown local rate is not a zero tax rate.
 export function normalizePaTaxSettings(value) {
   const settings = value && typeof value === 'object' && !Array.isArray(value) ? value : {}
+  // Unversioned balances came from the original 2026 form. Never roll those
+  // amounts into a later year simply because the UI now defaults to 2027.
+  const legacyOpening = ['lst_prior_withheld','lst_prior_local_wages','lst_prior_exempt_periods']
+    .some(key => settings[key] != null && settings[key] !== '')
   return {
+    federal_w4_step2_2027: settings.federal_w4_step2_2027 === true,
     residence_state: String(settings.residence_state ?? '').trim().toUpperCase(),
     address_version: String(settings.address_version ?? '').trim(),
     address_effective_date: String(settings.address_effective_date ?? '').trim(),
@@ -34,36 +54,69 @@ export function normalizePaTaxSettings(value) {
     work_psd: String(settings.work_psd ?? '').trim(),
     work_eit_rate: numericInput(settings.work_eit_rate),
     lst_annual: numericInput(settings.lst_annual),
-    lst_exemption: String(settings.lst_exemption ?? 'none'),
-    lst_exemption_year: numericInput(settings.lst_exemption_year),
     lst_low_income_threshold: numericInput(settings.lst_low_income_threshold, 12000),
     lst_nonexempt_annual: numericInput(settings.lst_nonexempt_annual, 0),
-    lst_prior_withheld: numericInput(settings.lst_prior_withheld),
-    lst_prior_local_wages: numericInput(settings.lst_prior_local_wages),
-    lst_prior_exempt_periods: numericInput(settings.lst_prior_exempt_periods, 0),
-    opening_year: numericInput(settings.opening_year, PA_TAX_YEAR),
+    ...openingFields(settings),
+    lst_openings: Object.fromEntries(Object.keys(PA_PAYROLL_YEARS)
+      .filter(year => settings.lst_openings?.[year])
+      .map(year => [year, openingFields(settings.lst_openings[year])])),
+    opening_year: numericInput(settings.opening_year, legacyOpening ? 2026 : PA_TAX_YEAR),
     pay_frequency: String(settings.pay_frequency ?? 'weekly'),
   }
 }
 
-// These three Muncy municipalities share a 2026 resident EIT rate. Selecting
+// Switch the form without re-dating prior amounts. A saved prior year remains
+// available to backdated checks even after a new year's opening is entered.
+export function selectPaOpeningYear(value, year) {
+  const settings = normalizePaTaxSettings(value)
+  if (settings.opening_year === year || !Object.hasOwn(PA_PAYROLL_YEARS,year)) return settings
+  const openings = { ...settings.lst_openings, [settings.opening_year]: openingFields(settings) }
+  const next = openingFields(openings[year])
+  // Earlier forms allowed a new certificate before switching the opening year.
+  if (settings.lst_exemption_year === year && next.lst_exemption === 'none') {
+    next.lst_exemption = settings.lst_exemption
+    next.lst_exemption_year = year
+    openings[settings.opening_year].lst_exemption = 'none'
+    openings[settings.opening_year].lst_exemption_year = ''
+  }
+  delete openings[year]
+  return { ...settings, ...next, opening_year:year, lst_openings:openings }
+}
+
+// The $5 school portion is still due under the municipal low-income exemption.
+export function muncyLstRules(settings, year) {
+  return year === 2027 && settings.work_psd === '410601' && settings.lst_annual === 52
+    ? { lst_low_income_threshold:12000, lst_nonexempt_annual:5 } : null
+}
+
+export function paSettingsForPayment(value, paymentDate) {
+  const settings = normalizePaTaxSettings(value)
+  const year = Number(paPaymentDate(paymentDate).slice(0,4))
+  if (year !== settings.opening_year && settings.lst_openings[year]) {
+    Object.assign(settings, settings.lst_openings[year], {opening_year:year})
+  }
+  return Object.assign(settings, muncyLstRules(settings,year))
+}
+
+// These three Muncy municipalities share a resident EIT rate. Selecting
 // that rate does not establish which municipality contains a home address.
 // Existing LST balances and certificates must survive applying the preset;
 // unknown prior withholding remains blank until the payroll operator confirms it.
-// Keep an existing opening year with its balances so applying 2026 rates never
-// certifies withholding from another year as a 2026 opening amount.
+// Keep an existing opening year with its balances when applying a new preset.
 export function getMuncyTaxSettings(existing = {}) {
   const settings = normalizePaTaxSettings(existing)
   return {
     ...settings,
-    local_rate_preset: 'muncy_2026',
+    local_rate_preset: 'muncy_2027',
     location_verified: false,
     resident: true,
-    resident_psd: MUNCY_2026_PSD_CODES.includes(settings.resident_psd) ? settings.resident_psd : '',
+    resident_psd: MUNCY_PSD_CODES.includes(settings.resident_psd) ? settings.resident_psd : '',
     resident_eit_rate: 1.75,
     work_psd: '410601',
     work_eit_rate: 0.5,
     lst_annual: 52,
+    lst_low_income_threshold: 12000,
+    lst_nonexempt_annual: 5,
     pay_frequency: 'weekly',
   }
 }
@@ -85,7 +138,7 @@ export function paPaymentDate(value) {
 // priorPayments is the employee's earlier, non-voided payments selected by the
 // existing YTD loader. Opening amounts cover pre-rollout withholding only.
 export function getPaLstHistory(value, { paymentDate, priorPayments = [] } = {}) {
-  const settings = normalizePaTaxSettings(value)
+  const settings = paSettingsForPayment(value,paymentDate)
   const date = paPaymentDate(paymentDate)
   const year = date ? Number(date.slice(0, 4)) : null
   const snapshots = priorPayments.map(payment => payment?.tax_snapshot).filter(snapshot =>
@@ -140,19 +193,19 @@ export function getPaTaxSettingsErrors(value, context = {}) {
   const date = paPaymentDate(context.paymentDate)
   if (!date) return ['Choose a valid payment date for PA payroll.']
   const year = Number(date.slice(0, 4))
-  return year === PA_TAX_YEAR ? [] : [`PA payroll is configured for ${PA_TAX_YEAR}; confirm the tax rules for ${year} before printing.`]
+  return Object.hasOwn(PA_PAYROLL_YEARS,year) ? [] : [`PA payroll supports 2026 and 2027. Confirm the tax rules for ${year} before printing.`]
 }
 
 // Tax setup is advisory. An incomplete address or certificate must never stop
 // ordinary payroll; snapshots retain the warnings and the rates actually used.
 export function getPaTaxSettingsWarnings(value, context = {}) {
-  const settings = normalizePaTaxSettings(value)
+  const settings = paSettingsForPayment(value,context.paymentDate)
   const date = paPaymentDate(context.paymentDate)
   const year = date ? Number(date.slice(0, 4)) : null
   const history = getPaLstHistory(settings, context)
   const errors = [...history.errors]
-  const isMuncyPreset = settings.local_rate_preset === 'muncy_2026'
-  const hasMuncyRates = settings.resident === true && year === PA_TAX_YEAR &&
+  const muncy = isMuncyPreset(settings.local_rate_preset)
+  const hasMuncyRates = settings.resident === true &&
     settings.resident_eit_rate === 1.75 && settings.work_psd === '410601' &&
     settings.work_eit_rate === 0.5 && settings.lst_annual === 52
   if (!['PA', 'NJ'].includes(settings.residence_state)) errors.push('The employee home address and state have not been entered.')
@@ -160,11 +213,11 @@ export function getPaTaxSettingsWarnings(value, context = {}) {
   if (!paPaymentDate(settings.address_effective_date) || settings.address_effective_date > date) errors.push('Review the address effective date for this payment.')
   if (settings.resident !== (settings.residence_state === 'PA')) errors.push('PA residency must agree with the saved home state.')
   if (settings.residence_state === 'NJ' && (!settings.nj_reciprocity_on_file || !paPaymentDate(settings.nj_reciprocity_date) || settings.nj_reciprocity_date > date)) errors.push('NJ REV-419EX is missing or not effective for this payment; PA state income tax is withheld until a valid certificate is recorded.')
-  if (settings.local_rate_preset && !isMuncyPreset) errors.push('Choose a supported PA local rate preset or use manual local tax settings.')
-  if (isMuncyPreset && !hasMuncyRates) {
-    errors.push('The Muncy 2026 preset requires PA residency, resident EIT 1.75%, work PSD 410601, worksite EIT 0.5% and annual LST $52. Use manual settings for a different locality or rate.')
+  if (settings.local_rate_preset && !muncy) errors.push('Choose a supported PA local rate preset or use manual local tax settings.')
+  if (muncy && !hasMuncyRates) {
+    errors.push('The Muncy preset requires PA residency, resident EIT 1.75%, work PSD 410601, worksite EIT 0.5% and annual LST $52. Use manual settings for a different locality or rate.')
   }
-  if (isMuncyPreset && settings.resident_psd && !MUNCY_2026_PSD_CODES.includes(settings.resident_psd)) {
+  if (muncy && settings.resident_psd && !MUNCY_PSD_CODES.includes(settings.resident_psd)) {
     errors.push('The residence PSD is outside the Muncy preset. Use manual local tax settings for this residence.')
   }
   for (const [label, key] of [['Residence', 'resident_psd'], ['Worksite', 'work_psd']]) {
@@ -194,7 +247,7 @@ export function getPaTaxSettingsWarnings(value, context = {}) {
   if (!Number.isSafeInteger(settings.lst_prior_exempt_periods) || settings.lst_prior_exempt_periods < 0) {
     errors.push('Prior exempt payroll periods must be a nonnegative whole number.')
   }
-  if (settings.opening_year !== year) errors.push('Confirm the opening LST amounts for the payment tax year.')
+  if (settings.opening_year !== year) errors.push(`Review ${year} LST opening amounts. Prior-year balances and exemptions do not carry over.`)
   if (settings.lst_prior_withheld !== '' && !money(settings.lst_prior_withheld)) errors.push('Opening LST withholding must be a nonnegative dollar amount.')
   if (history.openingPriorWithheld === null) errors.push('Enter LST already withheld before PA payroll setup, including an explicit 0 if none.')
   if (settings.lst_prior_local_wages !== '' && !money(settings.lst_prior_local_wages)) errors.push('Opening worksite wages must be a nonnegative dollar amount.')

@@ -89,7 +89,7 @@ test('missing setup remains unverified but can be paid using explicit worksite d
 })
 
 test('invalid dates and unsupported tax years remain errors, while tax setup issues are warnings', () => {
-  assert.equal(calculate({ paymentDate: '2027-01-08' }).taxMeta.isReady, false)
+  assert.equal(calculate({ paymentDate: '2028-01-08' }).taxMeta.isReady, false)
   assert.equal(calculate({ paymentDate: '2026-02-30' }).taxMeta.isReady, false)
   for (const changes of [{ resident: false }, { resident_psd: '510101' }, { work_psd: '880000' }, { work_eit_rate: false }]) {
     const result = calculate({}, changes)

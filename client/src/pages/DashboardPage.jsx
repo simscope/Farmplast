@@ -45,7 +45,7 @@ import {
   loadPayrollPaymentHistory,
 } from '../utils/payrollYtd'
 import { calculatePaystubDetails, paPayrollCheckFields } from '../utils/payrollTaxSnapshot'
-import { createPayrollPrintWindow, renderPayrollPrintWindow } from '../utils/payrollPrintWindow'
+import { createPayrollPrintWindow, renderPayrollPrintWindow, showPayrollPrintError } from '../utils/payrollPrintWindow'
 import { mapPayrollRowToCheckTotals } from '../utils/payrollPrint'
 import { hydrateSavedPayrollRows } from '../utils/savedPayrollChecks'
 import '../components/payroll/PayrollCheck.css'
@@ -977,9 +977,7 @@ export default function DashboardPage() {
     }
   }
 
-  async function loadPreviousWeekWorkLogs() {
-    const week = getPreviousWeekRange()
-
+  async function loadPreviousWeekWorkLogs(week) {
     const { data, error } = await supabase
       .from('employee_work_logs')
       .select('*')
@@ -991,9 +989,7 @@ export default function DashboardPage() {
 
     if (error) throw error
 
-    const logs = data || []
-
-    return { week, logs }
+    return data || []
   }
 
   async function tryLoadPayrollDeductions(week) {
@@ -1506,6 +1502,7 @@ export default function DashboardPage() {
 
   async function handlePrintSingleCheck(employee) {
     if (getPayrollReserveReadOnly()) return
+    let printWindow
     try {
       setReportLoading(true)
       setReportError('')
@@ -1515,8 +1512,9 @@ export default function DashboardPage() {
         throw new Error('Employee not found for check printing')
       }
 
-      const printWindow = createPayrollPrintWindow()
-      const { week, logs } = await loadPreviousWeekWorkLogs()
+      const week = getPreviousWeekRange()
+      printWindow = createPayrollPrintWindow(week)
+      const logs = await loadPreviousWeekWorkLogs(week)
       const deductionsRows = await tryLoadPayrollDeductions(week)
       const priorPayments = await loadPriorPayrollPayments()
       const allPayrollRows = buildPayrollRows(week, logs, deductionsRows, {
@@ -1539,7 +1537,7 @@ export default function DashboardPage() {
       }
 
       if (rowsToPrint.length === 0) {
-        throw new Error('This employee has no net pay for previous week')
+        throw new Error('This employee has no net pay for the previous week. Check hours and deductions. To choose another week, open the employee card and use Pay & Print.')
       }
 
       const companyLookup = await loadCompanyLookupForPayrollRows(rowsToPrint)
@@ -1548,9 +1546,10 @@ export default function DashboardPage() {
       openPayrollDraftWindow(week, logs, deductionsRows, priorPayments, companyLookup, printRows, printWindow)
     } catch (err) {
       console.error('handlePrintSingleCheck error:', err)
-      const message = err.message || 'Failed to print check'
+      const message = err?.message || 'Failed to prepare the check. Close this window and try again.'
       setReportError(message)
       setError(message)
+      showPayrollPrintError(printWindow, message)
     } finally {
       setReportLoading(false)
     }
@@ -1558,6 +1557,7 @@ export default function DashboardPage() {
 
   async function handlePrintSelectedChecks() {
     if (getPayrollReserveReadOnly()) return
+    let printWindow
     try {
       setReportLoading(true)
       setReportError('')
@@ -1567,9 +1567,10 @@ export default function DashboardPage() {
         throw new Error('Select at least one employee for check printing')
       }
 
-      const printWindow = createPayrollPrintWindow()
+      const week = getPreviousWeekRange()
+      printWindow = createPayrollPrintWindow(week)
       const selectedIdSet = new Set(selectedCheckIds)
-      const { week, logs } = await loadPreviousWeekWorkLogs()
+      const logs = await loadPreviousWeekWorkLogs(week)
       const deductionsRows = await tryLoadPayrollDeductions(week)
       const priorPayments = await loadPriorPayrollPayments()
       const payrollRows = buildPayrollRows(week, logs, deductionsRows, {
@@ -1580,7 +1581,7 @@ export default function DashboardPage() {
         .filter((item) => Number(item.netPay || 0) > 0)
 
       if (payrollRows.length === 0) {
-        throw new Error('Selected employees have no net pay for previous week')
+        throw new Error('The selected employees have no net pay for the previous week. Check hours and deductions. To choose another week, open an employee card and use Pay & Print.')
       }
 
       const companyLookup = await loadCompanyLookupForPayrollRows(payrollRows)
@@ -1590,9 +1591,10 @@ export default function DashboardPage() {
       setSelectedCheckIds([])
     } catch (err) {
       console.error('handlePrintSelectedChecks error:', err)
-      const message = err.message || 'Failed to print selected checks'
+      const message = err?.message || 'Failed to prepare the selected checks. Close this window and try again.'
       setReportError(message)
       setError(message)
+      showPayrollPrintError(printWindow, message)
     } finally {
       setReportLoading(false)
     }

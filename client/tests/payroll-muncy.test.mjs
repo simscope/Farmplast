@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { calculatePaystubDetails } from '../src/lib/payrollTaxMath.js'
-import { createPaTaxSnapshot, getMuncyTaxSettings, MUNCY_2026_PSD_CODES } from '../src/utils/paTaxProfile.js'
+import { createPaTaxSnapshot, getMuncyTaxSettings, MUNCY_PSD_CODES } from '../src/utils/paTaxProfile.js'
 import { verifiedResidence } from './fixtures/verifiedResidence.mjs'
 
 const employee = { plant_location:'PA', employer_form:'W2', pay_type:'one_time', monthly_salary:1000 }
@@ -36,8 +36,8 @@ test('a verified Muncy address and PSD produce the official $1,000 example with 
 })
 
 test('all three Muncy municipalities share the same tax rate, and a pending home PSD is a filing warning',()=>{
- assert.deepEqual(MUNCY_2026_PSD_CODES,['410601','410602','410603'])
- for(const resident_psd of MUNCY_2026_PSD_CODES){assert.equal(calculate(ready({resident_psd})).taxMeta.isReady,true);assert.equal(calculate(ready({resident_psd})).netPay,795.56)}
+ assert.deepEqual(MUNCY_PSD_CODES,['410601','410602','410603'])
+ for(const resident_psd of MUNCY_PSD_CODES){assert.equal(calculate(ready({resident_psd})).taxMeta.isReady,true);assert.equal(calculate(ready({resident_psd})).netPay,795.56)}
  const pending=calculate({...ready(),resident_psd:''})
  assert.equal(pending.taxMeta.isReady,true)
  assert.equal(pending.taxMeta.filingReady,false)
@@ -64,6 +64,6 @@ test('unsupported years remain errors while unverified changes and preset mismat
   assert.ok(result.taxMeta.warnings.length>0,JSON.stringify(change))
   assert.equal(result.taxMeta.filingReady,false,JSON.stringify(change))
  }
- assert.equal(calculate(ready(),{paymentDate:'2027-01-01'}).taxMeta.isReady,false)
+ assert.equal(calculate(ready(),{paymentDate:'2028-01-01'}).taxMeta.isReady,false)
  assert.equal(calculate({...ready(),local_rate_preset:'',resident_psd:'410301',resident_eit_rate:2}).taxMeta.isReady,true)
 })

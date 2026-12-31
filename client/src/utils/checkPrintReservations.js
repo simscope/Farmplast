@@ -151,8 +151,24 @@ export function stageCheckPrint(client, request, payload) {
     if (request.reservation?.status === 'confirmed') throw Error('This check was already saved. Print a non-negotiable copy of the saved check instead.')
     if (request.outcome) throw Error('Resolve the previous print result before printing this check again.')
     if (request.payload && !same(request.payload, payload)) throw Error('Resolve the previous print result before changing this check.')
+    const firstAttempt = !request.payload
     request.payload ||= structuredClone(payload)
-    const row = verifyReservation(one(await rpc(client, 'stage_check_print_v2', { p_request_id:request.requestId, p_payload:request.payload })), request)
+    let response
+    try {
+      response = await rpc(client, 'stage_check_print_v2', { p_request_id:request.requestId, p_payload:request.payload })
+    } catch (error) {
+      if (request.kind === 'payroll' && error.code === '23514' && error.message?.includes('Another print session has already reserved this payroll period')) {
+        // This specific transaction was rolled back. An unknown response must
+        // instead retain the frozen payload and require result recovery.
+        if (firstAttempt && request.reservation?.status === 'reserved') request.payload = null
+        throw Error('Another print session is handling this pay period. Check Printed checks and have the original operator resolve the attempt. If it was canceled, retry this draft. If saved, close this draft and reopen the saved check.')
+      }
+      if (request.kind === 'payroll' && error.code === '55000') {
+        throw Object.assign(Error(error.message),{staleRequestId:request.requestId})
+      }
+      throw error
+    }
+    const row = verifyReservation(one(response), request)
     if (row.status !== 'printing' || !same(row.payload, request.payload)) throw Error('The prepared check details could not be verified. Recover the same request before printing.')
     return remember(request, row)
   })
@@ -236,6 +252,23 @@ export async function loadPendingCheckPrints(client, { kind } = {}) {
   }
 }
 
+// Only read a known UUID. Do not use the reserve RPC to look up a stale
+// preview since that RPC can allocate a number if an ID is missing.
+export async function readPayrollReservation(client, request) {
+  if (request.kind !== 'payroll' || !request.reservation) throw Error('Select an existing payroll check.')
+  const query = client.from('check_print_reservations').select(reservationFields)
+    .eq('kind','payroll').eq('request_id',request.requestId).limit(1)
+  const result = await (query.abortSignal ? query.abortSignal(AbortSignal.timeout(10000)) : query)
+  if (result.error) throw result.error
+  const row = verifyReservation(one(result.data),request)
+  if (row.payload && request.payload && !same(row.payload,request.payload)) {
+    throw Error('The check details changed. Review Printed checks before continuing.')
+  }
+  if (row.status === 'confirmed') verifyReceipt(row.receipt,{...request,payload:row.payload})
+  if (row.status === 'canceled') clearOutcome(request)
+  return row
+}
+
 // These opaque permissions exist only in the window that received the first
 // successful server claim. Rehydrating a reservation never recreates one.
 export function isOriginalCheckPrintPermit(permit, checkNumber) {
@@ -276,7 +309,7 @@ export async function claimOriginalCheckPrints(client, requests) {
   return verified.map(({request, row}) => {
     remember(request, row)
     const permit = Object.freeze({})
-    originalPermits.set(permit, {requestId:request.requestId, checkNumber:row.check_number, active:false, used:false})
+    originalPermits.set(permit, {request, checkNumber:row.check_number, active:false, used:false})
     return {requestId:request.requestId, checkNumber:row.check_number, reservation:row, permit}
   })
 }
@@ -315,6 +348,12 @@ export function printClaimedCheckOriginals(target, claims, {renderOriginal, rend
     nativeCall = true
     html.setAttribute('data-check-original-print-active', 'true')
     target.print()
+    // A blocked or deferred native call may return without beforeprint.
+    // The one-use claim remains consumed even if no dialog was observed.
+    if (!beforeSeen && metadata.some(saved=>saved.request.kind === 'payroll')) {
+      throw Error('The browser did not report opening the print dialog. Check the printer and queue before confirming or replacing any check.')
+    }
+    for (const saved of metadata) saved.request.printDialogObserved = beforeSeen
   } finally {
     nativeCall = false
     cleanup()

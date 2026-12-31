@@ -3,7 +3,10 @@ import { supabase } from '../lib/supabase'
 import { normalizeTaxAddress, taxAddressErrors } from '../utils/taxAddress'
 import {
   getMuncyTaxSettings,
-  MUNCY_2026_PSD_CODES,
+  MUNCY_PSD_CODES,
+  isMuncyPreset,
+  muncyLstRules,
+  selectPaOpeningYear,
   normalizePaTaxSettings,
 } from '../utils/paTaxProfile'
 
@@ -41,7 +44,8 @@ export default function PennsylvaniaTaxSettings({ form, setForm }) {
   const lookupResult = lookup.key === lookupKey ? lookup.result : null
   const settings = normalizePaTaxSettings(form.pa_tax_settings)
   const locationSource = settings.location_source
-  const usingMuncySettings = settings.local_rate_preset === 'muncy_2026'
+  const usingMuncySettings = isMuncyPreset(settings.local_rate_preset)
+  const fixedLst = muncyLstRules(settings,settings.opening_year)
   const update = (key, value) => {
     if (['resident_psd','resident_eit_rate','work_psd','work_eit_rate','lst_annual','lst_low_income_threshold','lst_nonexempt_annual'].includes(key)) {
       manualRateRevision.current++
@@ -53,10 +57,10 @@ export default function PennsylvaniaTaxSettings({ form, setForm }) {
       [key]: value,
       ...(['resident_psd','resident_eit_rate','work_psd','work_eit_rate','lst_annual'].includes(key) ? { location_verified:false } : {}),
     }
-    if (nextSettings.local_rate_preset === 'muncy_2026') {
+    if (isMuncyPreset(nextSettings.local_rate_preset)) {
       const next = normalizePaTaxSettings(nextSettings)
       const matchesMuncy = next.resident === true &&
-        (!next.resident_psd || MUNCY_2026_PSD_CODES.includes(next.resident_psd)) &&
+        (!next.resident_psd || MUNCY_PSD_CODES.includes(next.resident_psd)) &&
         next.resident_eit_rate === 1.75 && next.work_psd === '410601' &&
         next.work_eit_rate === 0.5 && next.lst_annual === 52
       if (!matchesMuncy) nextSettings.local_rate_preset = ''
@@ -129,6 +133,11 @@ export default function PennsylvaniaTaxSettings({ form, setForm }) {
   return (
     <section aria-labelledby="pa-tax-heading" className="mt-1 border-t border-slate-800 pt-3">
       <h4 id="pa-tax-heading" className="text-sm font-semibold text-emerald-300">Pennsylvania taxes</h4>
+      <p className="mt-1 text-xs text-slate-300">The payment date selects the 2026 or 2027 tax rules. Review local rates and LST exemptions for each new year.</p>
+      <label className="mt-3 flex items-start gap-2 text-xs text-slate-200">
+        <input type="checkbox" checked={settings.federal_w4_step2_2027} onChange={event=>update('federal_w4_step2_2027',event.target.checked)} />
+        Use the W-4 Step 2(c) multiple jobs schedule for 2027 payments. Select only if the employee checked that box.
+      </label>
       <div className="mt-3 rounded-lg border border-slate-700 p-3">
         <h5 className="text-sm font-medium text-white">Employee home address</h5>
         <div className="mt-3 grid gap-3 md:grid-cols-2">
@@ -172,9 +181,9 @@ export default function PennsylvaniaTaxSettings({ form, setForm }) {
             }}
             className="rounded-lg border border-cyan-700 bg-cyan-950/40 px-3 py-2 text-xs font-semibold text-cyan-200 transition hover:border-cyan-400 disabled:opacity-50"
           >
-            Use Muncy — 2026 settings
+            Use Muncy — 2027 settings
           </button>
-          {usingMuncySettings && <span className="text-xs font-semibold text-emerald-300">Muncy 2026 settings selected</span>}
+          {usingMuncySettings && <span className="text-xs font-semibold text-emerald-300">Muncy rates selected for 2026 and 2027</span>}
         </div>
         <p className="mt-2 text-[11px] text-slate-400">Apply for confirmed residents of Muncy Borough, Muncy Creek Township or Muncy Township working at 100 Sherman St.</p>
         {usingMuncySettings && !settings.resident_psd && (
@@ -254,20 +263,23 @@ export default function PennsylvaniaTaxSettings({ form, setForm }) {
           placeholder="For example, 52.00"
           help="Use the annual amount for the work location, or enter 0 if none applies."
         />
-        <TaxInput
-          name="opening-year"
-          label="Payroll year for PA setup"
-          value={settings.opening_year}
-          onChange={value => update('opening_year', value)}
-          type="number"
-          min="2000"
-          max="2100"
-          step="1"
-        />
+        <div>
+          <label htmlFor="pa-tax-opening-year" className="mb-1 block text-xs text-slate-300">LST opening balance year</label>
+          <select id="pa-tax-opening-year" className={inputClass} value={settings.opening_year}
+            onChange={event => {
+              const year = Number(event.target.value)
+              setForm(prev => ({ ...prev, pa_tax_settings:selectPaOpeningYear(prev.pa_tax_settings,year) }))
+            }}>
+            {![2026,2027].includes(settings.opening_year) && <option value={settings.opening_year}>{settings.opening_year || 'Choose year'}</option>}
+            <option value="2026">2026</option>
+            <option value="2027">2027</option>
+          </select>
+          <p className="mt-1 text-[11px] text-slate-400">Switch years to review balances and exemption certificates. The check date selects the applicable year.</p>
+        </div>
         <div className="md:col-span-2">
           <TaxInput
             name="lst-prior-withheld"
-            label="LST already withheld this year before PA setup ($)"
+            label={`LST already withheld in ${settings.opening_year} before PA setup ($)`}
             value={settings.lst_prior_withheld}
             onChange={value => update('lst_prior_withheld', value)}
             type="number"
@@ -302,6 +314,7 @@ export default function PennsylvaniaTaxSettings({ form, setForm }) {
             <TaxInput
               name="lst-exemption-year"
               label="Exemption certificate year"
+              help="Choose the matching opening balance year above before entering a certificate."
               value={settings.lst_exemption_year}
               onChange={value => update('lst_exemption_year', value)}
               type="number"
@@ -326,7 +339,8 @@ export default function PennsylvaniaTaxSettings({ form, setForm }) {
               <TaxInput
                 name="lst-low-income-threshold"
                 label="Annual low-income exemption threshold ($)"
-                value={settings.lst_low_income_threshold}
+                value={fixedLst?.lst_low_income_threshold ?? settings.lst_low_income_threshold}
+                readOnly={!!fixedLst}
                 onChange={value => update('lst_low_income_threshold', value)}
                 type="number"
                 min="0"
@@ -335,16 +349,17 @@ export default function PennsylvaniaTaxSettings({ form, setForm }) {
               <TaxInput
                 name="lst-nonexempt-annual"
                 label="Annual LST portion still due during exemption ($)"
-                value={settings.lst_nonexempt_annual}
+                value={fixedLst?.lst_nonexempt_annual ?? settings.lst_nonexempt_annual}
+                readOnly={!!fixedLst}
                 onChange={value => update('lst_nonexempt_annual', value)}
                 type="number"
                 min="0"
                 step="0.01"
-                help="For example, a school district portion that remains due. Enter 0 if the exemption covers the full amount."
+                help={fixedLst ? 'Muncy Borough 2027. The $12,000 municipal exemption leaves the $5 school tax due.' : 'Enter 0 if the exemption covers the full amount.'}
               />
               <TaxInput
                 name="lst-prior-exempt-periods"
-                label="Earlier exempt pay periods this year"
+                label={`Earlier exempt pay periods in ${settings.opening_year}`}
                 value={settings.lst_prior_exempt_periods}
                 onChange={value => update('lst_prior_exempt_periods', value)}
                 type="number"

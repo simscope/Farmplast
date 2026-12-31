@@ -9,11 +9,13 @@ import {
   getPaTaxSettingsErrors,
   getPaTaxSettingsWarnings,
   isPennsylvaniaEmployee,
-  normalizePaTaxSettings,
+  isMuncyPreset,
+  paSettingsForPayment,
   PA_PAY_PERIODS_PER_YEAR,
   paPaymentDate,
 } from '../utils/paTaxProfile.js'
 import { njResidentWithholding } from './njResidentWithholding.js'
+import { federalWithholding2027, PA_PAYROLL_YEARS } from './paPayrollYears.js'
 
 const PAY_PERIODS_PER_YEAR = {
   weekly: 52,
@@ -184,15 +186,19 @@ const NJ_ALLOWANCE_BY_PERIOD = {
 
 const TAX_LIMITS_2026 = {
   socialSecurityWageBase: 184500,
-  additionalMedicareThreshold: 200000,
   njUiWorkforceWageBase: 44800,
   njDiFliWageBase: 171100,
 }
 
-const TAX_RATES_2026 = {
+// Employee FICA rates and the Additional Medicare withholding threshold are unchanged in 2027.
+const FICA = {
+  additionalMedicareThreshold: 200000,
   socialSecurity: 0.062,
   medicare: 0.0145,
   additionalMedicare: 0.009,
+}
+
+const TAX_RATES_2026 = {
   njUi: 0.003825,
   njWorkforce: 0.000425,
   njDisability: 0.0019,
@@ -287,20 +293,24 @@ function calculateFederalIncomeTax({
   employee,
   payPeriod,
   isTaxExempt,
+  use2027,
+  step2,
 }) {
   if (isTaxExempt) return 0
 
   const safeEmployee = employee || {}
   const periodsPerYear = PAY_PERIODS_PER_YEAR[payPeriod] || 52
   const filingStatus = getFederalFilingStatus(safeEmployee)
-  const rows =
-    FEDERAL_2026_PERCENTAGE_TABLES[payPeriod]?.[filingStatus] ||
-    FEDERAL_2026_PERCENTAGE_TABLES.weekly.single
-
   const otherIncome = numberOrZero(safeEmployee.federal_w4_step4a)
   const deductions = numberOrZero(safeEmployee.federal_w4_step4b)
   const credits = numberOrZero(safeEmployee.federal_w4_step3)
   const additional = numberOrZero(safeEmployee.federal_w4_step4c)
+  if (use2027) {
+    return federalWithholding2027({grossPay, periodsPerYear, filingStatus, step2, otherIncome, deductions, credits, additional})
+  }
+  const rows =
+    FEDERAL_2026_PERCENTAGE_TABLES[payPeriod]?.[filingStatus] ||
+    FEDERAL_2026_PERCENTAGE_TABLES.weekly.single
   const adjustedWage = Math.max(0, grossPay + otherIncome / periodsPerYear - deductions / periodsPerYear)
   const tentative = applyPercentageTable(adjustedWage, rows)
   const afterCredits = Math.max(0, tentative - credits / periodsPerYear)
@@ -341,6 +351,8 @@ function calculateNewJerseyIncomeTax({
 function calculatePennsylvaniaTaxes({ grossPay, settings, employee, paymentDate, priorPayments, payPeriod }) {
   const date = paPaymentDate(paymentDate)
   const year = date ? Number(date.slice(0, 4)) : null
+  // Unsupported years can only produce a blocked preview, never a payable snapshot.
+  const rules = PA_PAYROLL_YEARS[year] ?? PA_PAYROLL_YEARS[2026]
   const errors = getPaTaxSettingsErrors(settings, { paymentDate, priorPayments })
   const warnings = getPaTaxSettingsWarnings(settings, { paymentDate, priorPayments })
   if (grossPay < 0) errors.push('PA payroll requires nonnegative wages; corrections need a separate review.')
@@ -361,7 +373,7 @@ function calculatePennsylvaniaTaxes({ grossPay, settings, employee, paymentDate,
   const installment = annual > 10 ? Math.floor((annual * 100 + 0.0000001) / periodsPerYear) / 100 : annual
   const nonexemptInstallment = annual > 10 ? Math.floor((nonexemptAnnual * 100 + 0.0000001) / periodsPerYear) / 100 : nonexemptAnnual
   const openingPriorWithheld = history.openingPriorWithheld ?? 0
-  const openingExemptPeriods = Number.isSafeInteger(settings.lst_prior_exempt_periods) && settings.lst_prior_exempt_periods >= 0
+  const openingExemptPeriods = settings.opening_year === year && Number.isSafeInteger(settings.lst_prior_exempt_periods) && settings.lst_prior_exempt_periods >= 0
     ? settings.lst_prior_exempt_periods : 0
   const withheldBefore = moneyRound(openingPriorWithheld + history.snapshotWithheld)
   const remaining = Math.max(0, moneyRound(annual - withheldBefore))
@@ -403,28 +415,35 @@ function calculatePennsylvaniaTaxes({ grossPay, settings, employee, paymentDate,
     if (!Number.isSafeInteger(Number(employee.nj_allowances ?? 0)) || Number(employee.nj_allowances ?? 0) < 0) warnings.push('NJ allowances must be a nonnegative whole number.')
     if (!Number.isFinite(Number(employee.nj_additional_withholding ?? 0)) || Number(employee.nj_additional_withholding ?? 0) < 0) warnings.push('Additional NJ withholding must be nonnegative.')
   }
-  const stateTax = njResident ? njResidentWithholding({ grossPay:taxableWages, rate:getNjRateCode(employee), period:payPeriod, allowances:Math.max(0,numberOrZero(employee.nj_allowances)), additional:Math.max(0,numberOrZero(employee.nj_additional_withholding)), exempt:employee.nj_exempt === true }) : moneyRound(taxableWages * 0.0307)
+  // Integer cents and basis points avoid losing a cent at half-cent boundaries.
+  const paWithholding = percent => Math.round(Math.round(taxableWages * 100) * Math.round(percent * 100) / 10000) / 100
+  const stateTax = njResident ? njResidentWithholding({ grossPay:taxableWages, rate:getNjRateCode(employee), period:payPeriod, allowances:Math.max(0,numberOrZero(employee.nj_allowances)), additional:Math.max(0,numberOrZero(employee.nj_additional_withholding)), exempt:employee.nj_exempt === true }) : paWithholding(rules.incomePercent)
   return {
     taxes: [
       { key: njResident ? 'njStateIncomeTax' : 'paStateIncomeTax', label: njResident ? 'NJ State Income Tax (PA reciprocity)' : 'PA State Income Tax', amount: stateTax, taxableWages },
-      { key: 'paUnemploymentInsurance', label: 'PA Unemployment Compensation', amount: moneyRound(taxableWages * 0.0007), taxableWages },
+      { key: 'paUnemploymentInsurance', label: 'PA Unemployment Compensation', amount: paWithholding(rules.ucPercent), taxableWages },
       { key: 'paLocalEarnedIncomeTax', label: 'PA Local Earned Income Tax', amount: moneyRound(taxableWages * (eitRate ?? 0) / 100), taxableWages },
       { key: 'paLocalServicesTax', label: 'PA Local Services Tax', amount: lst },
     ],
     meta: {
       jurisdiction: 'PA', isReady: errors.length === 0, errors, warnings: [...new Set(warnings)],
       paymentDate: date, year, payPeriod, periodsPerYear,
-      localRatePreset: settings.local_rate_preset,
+      localRatePreset: isMuncyPreset(settings.local_rate_preset) ? `muncy_${year}` : settings.local_rate_preset,
+      ...(year === 2027 ? {
+        federalMethod:'IRS 15-T 2027 Worksheet 1A',
+        federalW4Step2:settings.federal_w4_step2_2027,
+        socialSecurityWageBase:rules.socialSecurityWageBase,
+      } : {}),
       residencePsdPending, filingReady: errors.length === 0 && warnings.length === 0 && !residencePsdPending,
       residentPsd: settings.resident_psd, workPsd: settings.work_psd,
       residenceState: settings.residence_state, addressVersion: settings.address_version,
       addressEffectiveDate: settings.address_effective_date, locationVerifiedAt: settings.location_verified_at,
       locationSource: settings.location_source, stateIncomeJurisdiction: njResident ? 'NJ' : 'PA',
       njReciprocityCertificateDate: njResident ? settings.nj_reciprocity_date : null,
-      stateWithholding: njResident ? { jurisdiction:'NJ', rate:getNjRateCode(employee), allowances:numberOrZero(employee.nj_allowances), additional:numberOrZero(employee.nj_additional_withholding), exempt:employee.nj_exempt === true } : { jurisdiction:'PA',rate:3.07 },
+      stateWithholding: njResident ? { jurisdiction:'NJ', rate:getNjRateCode(employee), allowances:numberOrZero(employee.nj_allowances), additional:numberOrZero(employee.nj_additional_withholding), exempt:employee.nj_exempt === true } : { jurisdiction:'PA',rate:rules.incomePercent },
       residentEitRate: residentRate, workEitRate: workRate, localEitRate: eitRate,
       rateSources: { residentEit:residentRate === null ? 'unconfirmed' : 'configured', workEit:configuredWorkRate ? 'configured' : 'muncy_worksite_default', lst:validNumber(settings.lst_annual) ? 'configured' : 'muncy_worksite_default' },
-      paIncomeTaxRate: njResident ? 0 : 3.07, paUcRate: 0.07,
+      paIncomeTaxRate: njResident ? 0 : rules.incomePercent, paUcRate: rules.ucPercent,
       lst: {
         annual, installment, nonexemptAnnual, exemption: settings.lst_exemption,
         exemptionYear: settings.lst_exemption_year,
@@ -503,7 +522,9 @@ export function calculatePaystubDetails({
   const employerForm = String(employeeWithTaxProfile?.employer_form || '').trim().toUpperCase()
   const isTaxExempt = employerForm === 'OTHER' || employerForm === '1099'
   const isPaPayroll = isPennsylvaniaEmployee(employee) && !isTaxExempt
-  const paSettings = isPaPayroll ? normalizePaTaxSettings(employeeWithTaxProfile.pa_tax_settings) : null
+  const paSettings = isPaPayroll ? paSettingsForPayment(employeeWithTaxProfile.pa_tax_settings, paymentDate) : null
+  const paYear = isPaPayroll ? Number(paPaymentDate(paymentDate).slice(0,4)) : null
+  const socialSecurityWageBase = PA_PAYROLL_YEARS[paYear]?.socialSecurityWageBase ?? TAX_LIMITS_2026.socialSecurityWageBase
 
   let grossPay = numberOrZero(payrollTotals.totalLabor)
 
@@ -526,7 +547,7 @@ export function calculatePaystubDetails({
 
   const socialSecurityTaxable = isTaxExempt
     ? 0
-    : taxableByWageBase(grossPay, ytdGrossBefore, TAX_LIMITS_2026.socialSecurityWageBase)
+    : taxableByWageBase(grossPay, ytdGrossBefore, socialSecurityWageBase)
   const njUiWorkforceTaxable = isTaxExempt
     ? 0
     : taxableByWageBase(grossPay, ytdGrossBefore, TAX_LIMITS_2026.njUiWorkforceWageBase)
@@ -536,8 +557,8 @@ export function calculatePaystubDetails({
   const additionalMedicareTaxable = isTaxExempt
     ? 0
     : moneyRound(
-        Math.max(0, ytdGrossAfter - TAX_LIMITS_2026.additionalMedicareThreshold) -
-          Math.max(0, ytdGrossBefore - TAX_LIMITS_2026.additionalMedicareThreshold)
+        Math.max(0, ytdGrossAfter - FICA.additionalMedicareThreshold) -
+          Math.max(0, ytdGrossBefore - FICA.additionalMedicareThreshold)
       )
 
   const federalIncomeTax = calculateFederalIncomeTax({
@@ -545,11 +566,13 @@ export function calculatePaystubDetails({
     employee: employeeWithTaxProfile,
     payPeriod,
     isTaxExempt,
+    use2027: paYear === 2027,
+    step2: paSettings?.federal_w4_step2_2027,
   })
-  const socialSecurity = moneyRound(socialSecurityTaxable * TAX_RATES_2026.socialSecurity)
-  const medicare = isTaxExempt ? 0 : moneyRound(grossPay * TAX_RATES_2026.medicare)
+  const socialSecurity = moneyRound(socialSecurityTaxable * FICA.socialSecurity)
+  const medicare = isTaxExempt ? 0 : moneyRound(grossPay * FICA.medicare)
   const additionalMedicare = moneyRound(
-    additionalMedicareTaxable * TAX_RATES_2026.additionalMedicare
+    additionalMedicareTaxable * FICA.additionalMedicare
   )
   const njStateIncomeTax = calculateNewJerseyIncomeTax({
     grossPay,

@@ -53,6 +53,15 @@ const client = {
       }
       data=row
     } else if(name==='stage_check_print_v2') {
+      if (scenario==='other-operator' && activity.calls.filter(call=>call.name===name).length===1) {
+        changed()
+        return {data:null,error:{code:'23514',message:'Another print session has already reserved this payroll period'}}
+      }
+      if (scenario==='stale-draft') {
+        row.status='canceled'
+        changed()
+        return {data:null,error:{code:'55000',message:'This reservation was canceled and cannot be printed'}}
+      }
       if(row.status==='canceled') throw Error('Canceled request')
       row.status='printing';row.payload ||= structuredClone(args.p_payload);data=row
       if(scenario==='stage-loss' && activity.calls.filter(call=>call.name===name).length===1) error={message:'Synthetic stage response was lost. No native print happened.'}
@@ -65,6 +74,11 @@ const client = {
         if(scenario==='claim-loss') error={message:'Synthetic original claim response was lost. No native print happened.'}
       }
     } else if(name==='confirm_check_printed') {
+      if (scenario==='stale-window') {
+        row.status='canceled'
+        changed()
+        return {data:null,error:{code:'55000',message:'Only a staged print can be confirmed'}}
+      }
       if(row.status==='canceled') throw Error('Canceled request')
       if(!row.original_print_claimed_at) return {data:null,error:{message:'An original claim is required before confirming printing.'}}
       if(scenario==='partial' && row.payload.employee_id==='company-a' && activity.calls.filter(call=>call.name===name && call.payload.p_request_id===row.request_id).length===1) {
@@ -129,7 +143,8 @@ if(scenario==='actual-card') {
 }
 
 const report = () => ({...structuredClone(activity),checks:structuredClone(tables.payroll_checks),payments:structuredClone(tables.employee_payments),reservations:structuredClone(tables.check_print_reservations),free:[...free]})
-const rawRows = scenario==='saved' ? [savedRow] : scenario==='mixed' ? [savedRow,newRow] : scenario==='company' ? [company] : scenario==='new-pa' ? [paRow] : ['mixed-company-pa','partial'].includes(scenario) ? [savedRow,paRow,company] : [newRow]
+const paScenario = ['new-pa','blocked-pa','other-operator','stale-draft','stale-window'].includes(scenario)
+const rawRows = scenario==='saved' ? [savedRow] : scenario==='mixed' ? [savedRow,newRow] : scenario==='company' ? [company] : paScenario ? [paRow] : ['mixed-company-pa','partial'].includes(scenario) ? [savedRow,paRow,company] : [newRow]
 
 export default function Fixture() {
   const [rows,setRows]=useState(null)
@@ -143,6 +158,7 @@ export default function Fixture() {
   },[epoch])
   function targetFor(target) {
     target.print=()=>{
+      if (scenario==='blocked-pa') return
       target.dispatchEvent(new Event('beforeprint'))
       activity.prints.push([...target.document.querySelectorAll('.print-payroll-sheet')].map(sheet=>({
         number:sheet.querySelector('.payroll-check-stock')?.dataset.checkNumber,

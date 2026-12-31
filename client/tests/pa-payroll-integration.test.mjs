@@ -169,7 +169,7 @@ test('saved Muncy rates without an address retain the same payable amount and a 
 test('an invalid payment date, unsupported year or negative wages stops a batch before any writes', async () => {
   for (const changes of [
     { paymentDate: '2026-02-30' },
-    { paymentDate: '2027-01-01' },
+    { paymentDate: '2028-01-01' },
     { employee: { ...input.employee, monthly_salary: -100 } },
   ]) {
     const invalid = calculatePaystubDetails({ ...input, ...changes })

@@ -106,3 +106,22 @@ test('a broken cleanup render removes the native gate and closes the child docum
   printClaimedCheckOriginals(win,claims,{renderOriginal(){},renderCopy(){throw Error('Unmounted')}})
   assert.equal(win.closed,true);assert.equal(win.attributes.size,0)
 })
+
+test('a silent or deferred PA print dialog spends the claim but cannot leave a printable original or mark it verified',async()=>{
+  const request=createCheckPrintRequest('payroll',{request_id:crypto.randomUUID(),kind:'payroll',
+    status:'printing',check_number:17002,payload:{tax_snapshot:{jurisdiction:'PA'}}})
+  const client=server([request]),claims=await claimOriginalCheckPrints(client,[request]),win=target()
+  const modes=[]
+  win.print=()=>{}
+  assert.throws(()=>printClaimedCheckOriginals(win,claims,{
+    renderOriginal:()=>modes.push('original'),renderCopy:()=>modes.push('copy'),
+  }),/did not report opening the print dialog/)
+  win.dispatch('beforeprint')
+  win.dispatch('afterprint')
+  assert.deepEqual(modes,['original','copy'])
+  assert.equal(win.attributes.size,0)
+  assert.equal(Boolean(request.printDialogObserved),false)
+  assert.equal(isOriginalCheckPrintPermit(claims[0].permit,17002),false)
+  await assert.rejects(claimOriginalCheckPrints(client,[request]),/already prepared/)
+  assert.equal(client.calls,1)
+})

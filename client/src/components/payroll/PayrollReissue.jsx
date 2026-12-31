@@ -137,7 +137,7 @@ function ReissueForm({client,sourceRequestId,sourceCheckId,sourceNumber,largeChe
         // In a batch, the row itself takes over confirmation. Otherwise keep
         // the result here until explicitly saved or canceled by the operator.
         if (onStaged) {
-          try { onStaged(request.reservation,printError) }
+          try { onStaged(request.reservation,printError,request.printDialogObserved) }
           catch (failure) { setError(failure.message); setPending(request) }
         } else {
           setPending(request)
@@ -163,7 +163,8 @@ function ReissueForm({client,sourceRequestId,sourceCheckId,sourceNumber,largeChe
   if (pending) return <div className="w-full">
     <p className="mb-1 text-sm text-amber-100">Replacement #{pending.reservation.check_number} for #{sourceNumber} · {view.payee} · {money.format(view.amount)}</p>
     <PrintResultPanel items={[{requestId:pending.requestId,checkNumber:pending.reservation.check_number,label:view.payee,
-      outcome:pending.outcome,canConfirm:Boolean(pending.reservation.original_print_claimed_at)}]}
+      outcome:pending.outcome,canConfirm:Boolean(pending.reservation.original_print_claimed_at),
+      reviewPaper:Boolean(pending.reservation.original_print_claimed_at && !pending.printDialogObserved && !pending.outcome)}]}
       busy={locked} error={error} onPrinted={()=>settle(true)} onCanceled={()=>settle(false)}/>
   </div>
   return <div className={view || error ? 'w-full' : ''}>

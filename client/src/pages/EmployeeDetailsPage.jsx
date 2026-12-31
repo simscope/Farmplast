@@ -58,7 +58,7 @@ import {
 } from '../utils/payrollYtd'
 import { calculatePaystubDetails, paPayrollCheckFields } from '../utils/payrollTaxSnapshot'
 import { hydrateSavedPayrollRows } from '../utils/savedPayrollChecks'
-import { createPayrollPrintWindow, renderPayrollPrintWindow } from '../utils/payrollPrintWindow'
+import { createPayrollPrintWindow, renderPayrollPrintWindow, showPayrollPrintError } from '../utils/payrollPrintWindow'
 import PennsylvaniaTaxSettings from '../components/PennsylvaniaTaxSettings'
 import '../components/payroll/PayrollCheck.css'
 import '../components/employeeResponsive.css'
@@ -1361,9 +1361,9 @@ function ActiveEmployeeDetailsPage() {
     let preview
     try {
       // Open synchronously while the user click can authorize a browser window.
-      preview=createPayrollPrintWindow()
-      setPaying(true); setError(''); setSuccess('')
       const week={startText:periodStart,endText:periodEnd}
+      preview=createPayrollPrintWindow(week)
+      setPaying(true); setError(''); setSuccess('')
       const paymentDate=getPayrollPaymentDate(new Date())
       let printRows=[{employee,fullName,checkTotals:totals,paymentDate}]
       const groupedCompanyEmployee=employee?.employer_form==='Other' && (employee.company_id || employee.company_name)
@@ -1395,8 +1395,9 @@ function ActiveEmployeeDetailsPage() {
         async onSaved() { await loadPaymentsOnly() },
       })
     } catch (err) {
-      preview?.close()
-      setError(err.message || 'Could not open the check preview.')
+      const message = err?.message || 'Could not open the check preview.'
+      setError(message)
+      showPayrollPrintError(preview, message)
     } finally { setPaying(false) }
   }
 

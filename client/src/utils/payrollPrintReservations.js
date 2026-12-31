@@ -46,7 +46,7 @@ function recordedPayrollRow(item, receipt) {
 
 // A replacement carries its own frozen print request. Only an unfinished
 // source hands off its journal entry to the new result buttons.
-export function adoptPayrollReissue(week, item, reservation, { journal, receipt } = {}) {
+export function adoptPayrollReissue(week, item, reservation, { journal, receipt, printDialogObserved } = {}) {
   const payload = reservation?.payload
   if (!payload || payload.pay_period_start !== week.startText || payload.pay_period_end !== week.endText ||
     Number(number(item)) === reservation.check_number) throw Error('The replacement check does not match this payroll period.')
@@ -61,11 +61,35 @@ export function adoptPayrollReissue(week, item, reservation, { journal, receipt 
     reservation.reissue_source_request_id !== item.printRequest.requestId || key !== requestKey(week,replacement)) {
     throw Error('The replacement does not match the unfinished check.')
   }
+  replacement.printRequest.printDialogObserved = printDialogObserved
   if (journal) {
     journal.values[key] = {requestId:replacement.printRequest.requestId,outcome:replacement.printRequest.outcome}
     journal.save()
   }
   return replacement
+}
+
+// A canceled or confirmed number may have been resolved in another window.
+// Keep the local copy and session journal aligned without allocating a number.
+export function reconcilePayrollRow(week,item,reservation,journal) {
+  const request = item.printRequest
+  if (request?.requestId !== reservation.request_id || reservation.check_number !== number(item)) {
+    throw Error('This print request changed. Review Printed checks before continuing.')
+  }
+  if (reservation.status === 'reserved') return item
+  const key = requestKey(week,item)
+  if (reservation.status === 'canceled' || reservation.status === 'confirmed') {
+    if (journal && journal.values[key]?.requestId === request.requestId) {
+      delete journal.values[key]
+      journal.save()
+    }
+    if (reservation.status === 'canceled') return null
+    return recordedPayrollRow(reservationPayloadToPayrollRow(reservation),reservation.receipt)
+  }
+  const recovered = reservationPayloadToPayrollRow(reservation)
+  recovered.printRequest.outcome ||= request.outcome
+  recovered.printRequest.printDialogObserved = request.printDialogObserved
+  return recovered
 }
 
 export function payrollPrintPayload(item, week, paymentDate = item.paymentDate, printedAmount) {

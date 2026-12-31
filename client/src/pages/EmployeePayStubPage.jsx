@@ -619,7 +619,8 @@ export default function EmployeePayStubPage() {
                           ) : <div>Pennsylvania income tax: {paystub.taxMeta.paIncomeTaxRate ?? '—'}%</div>}
                           <div>PA employee unemployment contribution: {paystub.taxMeta.paUcRate ?? '—'}%</div>
                           <div>Residence PSD: {paystub.taxMeta.residentPsd || 'Not entered'}</div>
-                          {paystub.taxMeta.localRatePreset === 'muncy_2026' && <div>Local tax settings: Muncy — 2026</div>}
+                          {['muncy_2026','muncy_2027'].includes(paystub.taxMeta.localRatePreset) && <div>Local tax settings: Muncy — {paystub.taxMeta.year}</div>}
+                          {paystub.taxMeta.federalW4Step2 && <div>W-4 Step 2(c) multiple jobs schedule applied</div>}
                           {paystub.taxMeta.residencePsdPending && (
                             <div className="rounded-md bg-amber-50 px-3 py-2 text-amber-800">Residence PSD not recorded; confirm before local tax filing.</div>
                           )}

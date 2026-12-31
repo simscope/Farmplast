@@ -17,8 +17,18 @@ import PayrollReissue from './PayrollReissue'
 import LastPayrollCheck from './LastPayrollCheck'
 import { useLastPayrollChecks } from './useLastPayrollChecks'
 import CheckTextSizeToggle from './CheckTextSizeToggle'
-import { adoptPayrollReissue, preparePayrollReservations, stagePayrollRows, resolvePayrollReservation, cancelUnprintedPayrollReservations } from '../../utils/payrollPrintReservations'
-import { createCheckPrintRequest, confirmCheckPrinted, cancelCheckPrint, claimOriginalCheckPrints, printClaimedCheckOriginals } from '../../utils/checkPrintReservations'
+import { adoptPayrollReissue, preparePayrollReservations, stagePayrollRows, resolvePayrollReservation, cancelUnprintedPayrollReservations, reconcilePayrollRow } from '../../utils/payrollPrintReservations'
+import { createCheckPrintRequest, confirmCheckPrinted, cancelCheckPrint, claimOriginalCheckPrints, printClaimedCheckOriginals, readPayrollReservation } from '../../utils/checkPrintReservations'
+
+function resultControls(request) {
+  const canConfirm = Boolean(request.reservation?.original_print_claimed_at)
+  return {
+    requestId:request.requestId,
+    outcome:request.outcome,
+    canConfirm,
+    reviewPaper:canConfirm && !request.outcome && !request.printDialogObserved,
+  }
+}
 
 // The popup inherits the running dashboard bundle. Never reload it automatically:
 // a number may already be reserved, or a print may be awaiting confirmation.
@@ -184,13 +194,16 @@ export default function PayrollPrintDocument({
       })
     } catch (err) {
       // Shared requests retain both the frozen payload and UUID after uncertain responses.
-      setRows(previous=>[...previous])
-      setError(err.message || 'Could not open printing. Resolve the result for the same check below.')
+      if (err.staleRequestId) await refreshStatus(err.staleRequestId,err)
+      else {
+        setRows(previous=>[...previous])
+        setError(err.message || 'Could not open printing. Resolve the result for the same check below.')
+      }
     } finally { busyRef.current=false; setPrinting(false) }
   }
 
-  function replaceCheck(item, reservation, receipt) {
-    const next = adoptPayrollReissue(week,item,reservation,{journal:journalRef.current,receipt})
+  function replaceCheck(item, reservation, receipt, printDialogObserved) {
+    const next = adoptPayrollReissue(week,item,reservation,{journal:journalRef.current,receipt,printDialogObserved})
     const matches = row => item.recordedCheck
       ? row.recordedCheck?.id === item.recordedCheck.id
       : row.printRequest?.requestId === item.printRequest.requestId
@@ -204,14 +217,47 @@ export default function PayrollPrintDocument({
     if (receipt) Promise.resolve().then(()=>onSaved?.()).catch(()=>{})
   }
 
+  async function refreshStatus(id, failure) {
+    if (getPayrollReserveReadOnly() || (busyRef.current && !failure)) return
+    const row = rows.find(item=>item.printRequest?.requestId === id)
+    const request = row?.printRequest || otherPending.find(item=>item.request.requestId === id)?.request
+    if (!request) return
+    busyRef.current=true; setPrinting(true)
+    try {
+      const latest = await readPayrollReservation(client, request)
+      const done = ['confirmed','canceled'].includes(latest.status)
+      if (row) {
+        const next = reconcilePayrollRow(week,row,latest,journalRef.current)
+        setRows(current=>current.flatMap(item=>item.printRequest?.requestId === id ? next ? [next] : [] : [item]))
+      } else {
+        const updated = createCheckPrintRequest('payroll',latest)
+        updated.outcome ||= request.outcome
+        setOtherPending(current=>current.flatMap(item=>item.request === request ?
+          done ? [] : [{reservation:latest,request:updated}] : [item]))
+      }
+      if (done) lastChecks?.retry()
+      if (latest.status === 'confirmed') Promise.resolve().then(()=>onSaved?.()).catch(()=>{})
+      const number = `Check #${latest.check_number}`
+      if (latest.status === 'canceled') setError(`${number} was already canceled. Its number cannot be reused. Check Printed checks and the print queue before preparing another check.`)
+      else if (latest.status === 'confirmed') setError(`${number} was already saved. Look it up in Printed checks.`)
+      else if (failure) setError(failure.message)
+      else if (latest.original_print_claimed_at) setError(`${number} has an unfinished attempt. Verify the printed paper before confirming the result.`)
+      else setError(`${number} has no authorized original. Check for other open print windows before canceling this number.`)
+    } catch (err) {
+      setError(err.message || 'Could not check the latest print status. Retry Refresh status.')
+    } finally { busyRef.current=false; setPrinting(false) }
+  }
+
   async function resolveResult(ids,printed) {
     if (getPayrollReserveReadOnly() || busyRef.current) return
     busyRef.current=true; setPrinting(true); setError('')
     let current=rows.map(item=>!printed && ids.includes(item.printRequest?.requestId) ? {...item,nativePrintBlocked:true} : item)
     if (!printed) flushSync(()=>setRows(current))
     let saved=false
+    let resolvingId
     try {
       for (const id of ids) {
+        resolvingId=id
         const item=current.find(row=>row.printRequest?.requestId===id)
         if (!item) continue
         const resolved=await resolvePayrollReservation(client,week,item,printed,journalRef.current)
@@ -219,7 +265,10 @@ export default function PayrollPrintDocument({
         setRows([...current])
         saved ||= printed
       }
-    } catch (err) { setRows([...current]); setError(err.message || 'Could not record the result. Retry the same choice.') }
+    } catch (err) {
+      if (err.code === '55000') await refreshStatus(resolvingId,err)
+      else { setRows([...current]); setError(err.message || 'Could not record the result. Retry the same choice.') }
+    }
     finally {
       busyRef.current=false; setPrinting(false)
       if (saved) Promise.resolve(onSaved?.()).catch(()=>{})
@@ -230,8 +279,10 @@ export default function PayrollPrintDocument({
     if (getPayrollReserveReadOnly() || busyRef.current) return
     busyRef.current=true; setPrinting(true); setError('')
     let remaining=[...otherPending]
+    let resolvingId
     try {
       for (const id of ids) {
+        resolvingId=id
         const item=remaining.find(entry=>entry.request.requestId===id)
         if (!item) continue
         if (printed) await confirmCheckPrinted(client,item.request)
@@ -239,7 +290,10 @@ export default function PayrollPrintDocument({
         remaining=remaining.filter(entry=>entry!==item); setOtherPending(remaining)
       }
       if (printed) Promise.resolve(onSaved?.()).catch(()=>{})
-    } catch (err) { setOtherPending([...remaining]); setError(err.message || 'Retry the same unfinished check.') }
+    } catch (err) {
+      if (err.code === '55000') await refreshStatus(resolvingId,err)
+      else { setOtherPending([...remaining]); setError(err.message || 'Retry the same unfinished check.') }
+    }
     finally {
       // Refresh once per batch, including partial successes.
       if (remaining.length !== otherPending.length) lastChecks?.retry()
@@ -317,24 +371,27 @@ export default function PayrollPrintDocument({
       <div className="no-print mx-auto max-w-[215.9mm]">
         <PrintResultPanel
           items={pendingRows.map(item=>({
-            rowKey:getPrintRowKey(item),source:item,requestId:item.printRequest.requestId,checkNumber:assignedNumber(item),
-            label:item.fullName || getFullName(item.employee),outcome:item.printRequest.outcome,
-            canConfirm:Boolean(item.printRequest.reservation?.original_print_claimed_at),
+            rowKey:getPrintRowKey(item),source:item,checkNumber:assignedNumber(item),
+            label:item.fullName || getFullName(item.employee),...resultControls(item.printRequest),
           }))}
-          busy={printing || reserveReadOnly || loading} error={pendingRows.length ? error : ''}
-          onPrinted={ids=>resolveResult(ids,true)} onCanceled={ids=>resolveResult(ids,false)}
+          busy={printing || reserveReadOnly || loading}
+          onPrinted={ids=>resolveResult(ids,true)} onCanceled={ids=>resolveResult(ids,false)} onRefresh={item=>refreshStatus(item.requestId)}
           renderReissue={({source,requestId,checkNumber,outcome})=>source.printRequest.reservation?.status === 'printing' && !outcome && (
             <PayrollReissue client={client} sourceRequestId={requestId} sourceNumber={checkNumber}
               largeCheckText={largeCheckText} disabled={printing || reserveReadOnly || loading}
-              onBusyChange={reissueBusyChanged} onStaged={(reservation,printError)=>{
-                replaceCheck(source,reservation)
+              onBusyChange={reissueBusyChanged} onStaged={(reservation,printError,observed)=>{
+                replaceCheck(source,reservation,null,observed)
                 if (printError) setError(printError)
               }} />
           )}
         />
         {otherPending.length > 0 && <details className="mt-3 rounded-lg border border-amber-500/50 bg-[#07111f] p-3 text-white">
           <summary className="cursor-pointer text-sm font-semibold text-amber-200">Other unfinished payroll checks ({otherPending.length})</summary>
-          <PrintResultPanel items={otherPending.filter(item=>item.reservation.status==='printing').map(item=>({requestId:item.request.requestId,checkNumber:item.reservation.check_number,label:`${item.reservation.payload?.display?.row?.fullName || 'Payroll check'} · ${item.reservation.payload?.pay_period_start || ''}`,outcome:item.request.outcome,canConfirm:Boolean(item.request.reservation?.original_print_claimed_at)}))} busy={printing || reserveReadOnly} error={error} onPrinted={ids=>resolveOther(ids,true)} onCanceled={ids=>resolveOther(ids,false)} />
+          <PrintResultPanel items={otherPending.filter(item=>item.reservation.status==='printing').map(item=>({
+            ...resultControls(item.request),checkNumber:item.reservation.check_number,
+            label:`${item.reservation.payload?.display?.row?.fullName || 'Payroll check'} · ${item.reservation.payload?.pay_period_start || ''}`,
+          }))} busy={printing || reserveReadOnly} onPrinted={ids=>resolveOther(ids,true)}
+            onCanceled={ids=>resolveOther(ids,false)} onRefresh={item=>refreshStatus(item.requestId)} />
           {otherPending.filter(item=>item.reservation.status==='reserved').map(item=><div key={item.request.requestId} className="mt-2 flex justify-between gap-3 text-sm"><span>Unused draft #{item.reservation.check_number}</span><button disabled={printing || reserveReadOnly} className="rounded border border-amber-500 px-2 py-1" onClick={()=>resolveOther([item.request.requestId],false)}>Cancel draft — keep number</button></div>)}
         </details>}
       </div>
