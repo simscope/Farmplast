@@ -2,9 +2,10 @@ import { cloneElement, useEffect, useRef, useState } from 'react'
 import '../employeeResponsive.css'
 import { createRoot } from 'react-dom/client'
 import { flushSync } from 'react-dom'
-import { Printer, X } from 'lucide-react'
+import { Plus, Printer, X } from 'lucide-react'
 import PayrollCheck from './PayrollCheck'
 import ManualCheckHistory from './ManualCheckHistory'
+import ManualPayeeInput from './ManualPayeeInput'
 import PrintResultPanel from './PrintResultPanel'
 import CheckTextSizeToggle from './CheckTextSizeToggle'
 import { prepareMicrFont } from '../../utils/prepareMicrFont'
@@ -55,7 +56,28 @@ function waitForPrintLayout(target) {
   })
 }
 
-export default function ManualCheckDialog({ onClose, pendingRequest, onRequestState }) {
+// Print dialogs may leave the copy tab in front of the result controls.
+// Returning to the form never records or discards the print result.
+function showReturnToForm(target, saved) {
+  if (target.closed) return
+  const doc = target.document
+  const style = doc.createElement('style')
+  style.textContent = '@media print { #return-to-manual { display:none!important } }'
+  doc.head.append(style)
+  const bar = doc.createElement('div')
+  bar.id = 'return-to-manual'
+  bar.style.cssText = 'position:sticky;top:0;z-index:10;display:flex;align-items:center;flex-wrap:wrap;gap:12px;background:#07111f;color:white;padding:14px 20px;font:14px Arial,sans-serif'
+  const button = doc.createElement('button')
+  button.type = 'button'
+  button.textContent = 'Return to Blank check'
+  button.style.cssText = 'border:0;border-radius:8px;background:#0891b2;color:white;padding:10px 16px;font-weight:bold;cursor:pointer'
+  button.onclick = () => { window.focus(); target.close() }
+  bar.append(button, saved ? 'Return to start a new check.' : 'Confirm the print result in Blank check before starting a new check.')
+  doc.body.prepend(bar)
+  window.focus()
+}
+
+export default function ManualCheckDialog({ employees = [], onClose, pendingRequest, onRequestState }) {
   const readOnly = usePayrollReserveReadOnly()
   const suppliedRequest = pendingRequest?.request || (pendingRequest?.kind === 'manual' ? pendingRequest : null)
   const suppliedSaved = pendingRequest?.saved || suppliedRequest?.receipt?.check || null
@@ -69,6 +91,8 @@ export default function ManualCheckDialog({ onClose, pendingRequest, onRequestSt
   const [frozen, setFrozen] = useState(Boolean(suppliedRequest?.payload))
   const [otherReservations, setOtherReservations] = useState([])
   const [historyVersion, setHistoryVersion] = useState(0)
+  const [draftVersion, setDraftVersion] = useState(0)
+  const [lastSavedNumber, setLastSavedNumber] = useState(null)
   const [errors, setErrors] = useState([])
   const [printing, setPrinting] = useState(false)
   const [largeCheckText, setLargeCheckText] = useState(false)
@@ -78,6 +102,7 @@ export default function ManualCheckDialog({ onClose, pendingRequest, onRequestSt
   const [voidUncertain, setVoidUncertain] = useState(Boolean(pendingRequest?.voidPending))
   const [voiding, setVoiding] = useState(false)
   const dialog = useRef(null), payeeInput = useRef(null), printButton = useRef(null), printTarget = useRef(null)
+  const newButton = useRef(null)
   const restorePrintFocus = useRef(true), busy = useRef(false), request = useRef(suppliedRequest)
   const initial = useRef({ request:suppliedRequest, saved:suppliedSaved }), initialization = useRef(null)
   const callbacks = useRef({ onClose, onRequestState })
@@ -90,8 +115,8 @@ export default function ManualCheckDialog({ onClose, pendingRequest, onRequestSt
     : number ? `New manual check #${number} — reserved, not saved` : 'Reserving a check number…'
   const statusDescription = readOnly ? 'Check numbers and pending print results stay unchanged while the reserve is read only.' : voided ? 'This check stays in history. Its number cannot be reused.'
     : voidUncertain ? 'Use Retry void to confirm the saved status before printing.'
-    : savedCheck ? `Copies keep check #${number} and its saved payment details. They are marked COPY — NOT NEGOTIABLE and contain no MICR.`
-    : awaitingResult ? 'Confirm the print result now or reopen Blank check later. Closing leaves the result pending.'
+    : savedCheck ? 'Choose New check for a blank form. Copies keep the saved number and are not negotiable.'
+    : awaitingResult ? 'To start another check after a successful print, choose Printed — save & new check. Closing leaves the result pending.'
     : 'Print one original and two non-negotiable copies, then confirm the result. This number is permanently retained, including after cancellation.'
   const update = (field, value) => { if (readOnly) return; setForm(previous => ({ ...previous, [field]:value })); setErrors([]) }
   const draftPreview = unsaved && !awaitingResult
@@ -103,10 +128,10 @@ export default function ManualCheckDialog({ onClose, pendingRequest, onRequestSt
     if (!working && (restorePrintFocus.current || !savedCheck)) {
       restorePrintFocus.current = false
       const target = readOnly ? dialog.current?.querySelector('button:enabled') : awaitingResult ? dialog.current?.querySelector('[aria-label="Confirm print result"] button:enabled')
-        : !payeeInput.current?.matches(':disabled') ? payeeInput.current : printButton.current
+        : savedCheck ? newButton.current : !payeeInput.current?.matches(':disabled') ? payeeInput.current : printButton.current
       target?.focus()
     }
-  }, [working, awaitingResult, savedCheck, readOnly])
+  }, [working, awaitingResult, savedCheck, readOnly, draftVersion])
   useEffect(() => {
     if (readOnly || getPayrollReserveReadOnly() || initial.current.saved) return
     let active = true
@@ -199,16 +224,40 @@ export default function ManualCheckDialog({ onClose, pendingRequest, onRequestSt
     } catch (error) { setErrors([error.message || 'Unable to cancel this reservation. Retry closing the same check.']); publish() }
     finally { busy.current = false; setSettling(false) }
   }
+  // Called under the existing busy lock. A failed reservation must retry its
+  // own UUID and must never turn a confirmed check back into a pending one.
+  async function startBlank(saved = null) {
+    if (getPayrollReserveReadOnly()) return
+    closePrintPreview()
+    const current = request.current
+    const unused = current?.reservation?.status === 'reserved' && !current.payload && !current.originalClaimAttempted && !current.outcome
+    const next = unused ? current : createCheckPrintRequest('manual')
+    request.current = next
+    initial.current = {request:next, saved:null}
+    initialization.current = null
+    restorePrintFocus.current = true
+    setLastSavedNumber(saved?.check_number || null)
+    setAwaitingResult(false); setLargeCheckText(false)
+    setSavedCheck(null); setReservation(next.reservation); setFrozen(false); setForm(emptyForm())
+    setVoidConfirm(false); setVoidReason(''); setVoidUncertain(false)
+    setDraftVersion(value => value + 1)
+    publish(null)
+    try {
+      const row = await reserveCheckNumber(supabase, next)
+      setReservation(row); publish(null)
+    } catch (error) {
+      setErrors([error.message || 'Unable to reserve the next number. Use Retry reservation.'])
+    }
+  }
   async function newCheck() {
-    if (readOnly || getPayrollReserveReadOnly() || busy.current || working || awaitingResult) return
+    if (readOnly || getPayrollReserveReadOnly() || busy.current || working || awaitingResult || voidConfirm || voidUncertain || !number) return
     busy.current = true; setReserving(true); setErrors([])
     try {
-      await releaseUnprinted()
-      if (getPayrollReserveReadOnly()) return
-      request.current = createCheckPrintRequest('manual')
-      setLargeCheckText(false)
-      setSavedCheck(null); setReservation(null); setFrozen(false); setForm(emptyForm()); setVoidConfirm(false); setVoidReason(''); setVoidUncertain(false)
-      publish(null); const row = await reserveCheckNumber(supabase, request.current); setReservation(row); publish(null)
+      const current = request.current
+      if (current?.reservation?.status === 'printing' || (current?.payload && current.reservation?.status !== 'confirmed')) {
+        throw Error('Resolve the previous print result before starting another check.')
+      }
+      await startBlank()
     } catch (error) { setErrors([error.message || 'Unable to reserve a check number.']) }
     finally { busy.current = false; setReserving(false) }
   }
@@ -256,14 +305,17 @@ export default function ManualCheckDialog({ onClose, pendingRequest, onRequestSt
     } catch (error) { setErrors([error.message || 'Unable to recover this check.']) }
     finally { busy.current = false; setSettling(false) }
   }
-  async function settlePrint(printed) {
+  async function settlePrint(printed, startNext = false) {
     if (readOnly || getPayrollReserveReadOnly() || busy.current || working || !request.current) return
     busy.current = true; setSettling(true); setErrors([])
     try {
       closePrintPreview()
       if (printed) {
         const receipt = await confirmCheckPrinted(supabase, request.current)
-        setReservation(request.current.reservation); rememberSavedCheck({ ...receipt.check, void_record:null }); setHistoryVersion(value => value + 1)
+        const saved = { ...receipt.check, void_record:null }
+        restorePrintFocus.current = true
+        setReservation(request.current.reservation); rememberSavedCheck(saved); setHistoryVersion(value => value + 1)
+        if (startNext) await startBlank(saved)
       } else {
         await cancelCheckPrint(supabase, request.current); journal(null); callbacks.current.onRequestState(null); callbacks.current.onClose()
       }
@@ -347,6 +399,7 @@ export default function ManualCheckDialog({ onClose, pendingRequest, onRequestSt
           isReadOnly:getPayrollReserveReadOnly,
         })
       }
+      showReturnToForm(target, Boolean(savedCheck))
     } catch (error) {
       setErrors([error.message || 'Unable to prepare the check for printing. Try again.'])
       if (!target.closed) { root?.unmount(); target.close() }
@@ -358,12 +411,19 @@ export default function ManualCheckDialog({ onClose, pendingRequest, onRequestSt
     <section ref={dialog} role="dialog" aria-modal="true" aria-labelledby="manual-check-title" className="payroll-dialog-frame flex max-h-[96vh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl border border-slate-700 bg-[#07111f] text-white shadow-2xl">
       <header className="flex shrink-0 items-start justify-between gap-3 border-b border-slate-800 px-4 py-3 sm:px-5">
         <div className="min-w-0"><h2 id="manual-check-title" className="text-lg font-bold">Blank check</h2><div aria-label="Manual check status" aria-live="polite" className="mt-1"><p className={`text-sm font-semibold ${voided ? 'text-red-200' : unsaved ? 'text-amber-200' : 'text-cyan-200'}`}>{checkStatus}</p><p className="mt-1 text-xs text-slate-300">{statusDescription}</p></div></div>
-        <button type="button" aria-label="Close blank check" onClick={closeDialog} disabled={working} className="rounded-lg p-2 text-slate-300 hover:bg-slate-800 disabled:opacity-50"><X size={20}/></button>
+        <div className="flex shrink-0 items-center gap-2">
+          <button ref={newButton} type="button" onClick={newCheck} disabled={readOnly || working || awaitingResult || voidConfirm || voidUncertain || !number}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-cyan-600 px-3 py-2 text-sm font-semibold text-white hover:bg-cyan-500 disabled:opacity-50">
+            <Plus size={16}/> New check
+          </button>
+          <button type="button" aria-label="Close blank check" onClick={closeDialog} disabled={working} className="rounded-lg p-2 text-slate-300 hover:bg-slate-800 disabled:opacity-50"><X size={20}/></button>
+        </div>
       </header>
       <div className="payroll-dialog-body overflow-y-auto">
-        {awaitingResult && requestView && <PrintResultPanel items={[{ requestId:requestView.requestId, checkNumber:number, label:form.payee, outcome:requestView.outcome, canConfirm:Boolean(reservation?.original_print_claimed_at) }]} busy={working || readOnly} error={errors.join(' ')} onPrinted={() => settlePrint(true)} onCanceled={() => settlePrint(false)} />}
+        {awaitingResult && requestView && <PrintResultPanel items={[{ requestId:requestView.requestId, checkNumber:number, label:form.payee, outcome:requestView.outcome, canConfirm:Boolean(reservation?.original_print_claimed_at) }]} busy={working || readOnly} error={errors.join(' ')} onPrinted={() => settlePrint(true)} onPrintedAndNew={() => settlePrint(true,true)} onCanceled={() => settlePrint(false)} />}
+        {lastSavedNumber && unsaved && !awaitingResult && <p role="status" className="bg-emerald-950 px-5 py-2 text-sm text-emerald-100">Check #{lastSavedNumber} saved.</p>}
         {otherReservations.length > 0 && <label className="block border-b border-slate-800 p-4 text-xs text-slate-300">Recover another unfinished manual check<select aria-label="Unfinished manual checks" className={inputClass} disabled={readOnly || working || awaitingResult} value="" onChange={event => recoverReservation(event.target.value)}><option value="">Choose an unfinished check…</option>{otherReservations.map(row => <option key={row.request_id} value={row.request_id}>#{row.check_number} · {row.payload?.payee || 'Unused draft'} · {row.status === 'printing' ? 'Print result needed' : 'Reserved'}</option>)}</select></label>}
-        <ManualCheckHistory savedCheck={savedCheck} onSelect={openSavedCheck} disabled={readOnly || working || awaitingResult || voidConfirm || voidUncertain} refreshKey={historyVersion} />
+        <ManualCheckHistory key={draftVersion} savedCheck={savedCheck} onSelect={openSavedCheck} disabled={readOnly || working || awaitingResult || voidConfirm || voidUncertain} refreshKey={historyVersion} />
         {voidConfirm && <div className="border-b border-amber-500/30 bg-amber-500/5 p-4 sm:p-5" aria-label="Confirm manual check void">
           <p className="text-sm font-semibold text-amber-200">Void check #{number}?</p><p className="mt-1 text-xs text-slate-300">The check and its number stay in history. It cannot be reactivated or printed as an active check. This marks the check VOID in Farmplast and does not contact the bank.</p>
           <label className="mt-3 block text-xs text-slate-300">Void reason (optional)<input className={inputClass} value={voidReason} maxLength={140} disabled={readOnly || voiding || voidUncertain} onChange={event => setVoidReason(event.target.value)} autoComplete="off" /></label>
@@ -372,7 +432,9 @@ export default function ManualCheckDialog({ onClose, pendingRequest, onRequestSt
         <form onSubmit={printCheck} noValidate className="border-b border-slate-800 p-4 sm:p-5">
           {voided && <div className="mb-3 rounded-lg border border-red-500/40 bg-red-500/10 p-3 text-sm text-red-200"><p className="font-bold">VOID — check #{number}</p><p className="mt-1 text-xs">Voided {new Date(voidRecord.voided_at).toLocaleString('en-US', { timeZone:'America/New_York' })} (New York). The original check number stays in history.</p>{voidRecord.reason && <p className="mt-1 text-xs">Reason: {voidRecord.reason}</p>}</div>}
           <fieldset disabled={readOnly || working || awaitingResult || frozen || Boolean(savedCheck)}><div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            <label className="text-xs text-slate-300 sm:col-span-2">Pay to<input ref={payeeInput} className={inputClass} value={form.payee} onChange={event => update('payee', event.target.value)} maxLength={100} autoComplete="off" /></label>
+            <ManualPayeeInput key={draftVersion} inputRef={payeeInput} inputClass={inputClass} employees={employees}
+              value={form.payee} onChange={value => update('payee',value)}
+              disabled={readOnly || working || awaitingResult || frozen || Boolean(savedCheck)} />
             <label className="text-xs text-slate-300">Check number<input className={inputClass} value={String(number)} placeholder="Reserving…" readOnly /></label>
             <label className="text-xs text-slate-300">Date<input className={inputClass} type="date" value={form.payDate} onChange={event => update('payDate', event.target.value)} /></label>
             <label className="text-xs text-slate-300">Amount ($)<input className={inputClass} value={form.amount} onChange={event => update('amount', event.target.value)} inputMode="decimal" placeholder="0.00" autoComplete="off" /></label>
@@ -383,7 +445,6 @@ export default function ManualCheckDialog({ onClose, pendingRequest, onRequestSt
           {!readOnly && !savedCheck && !awaitingResult && <p className="mt-1 text-xs text-slate-300">Choose US Letter, 100% scale (Actual size), and one copy.</p>}
           {!awaitingResult && errors.length > 0 && <ul role="alert" className="mt-3 list-inside list-disc rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-sm text-amber-200">{errors.map(message => <li key={message}>{message}</li>)}</ul>}
           <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
-            <button type="button" onClick={newCheck} disabled={readOnly || working || awaitingResult || voidConfirm || voidUncertain} className="mr-auto rounded-lg border border-cyan-600 px-4 py-2 text-sm text-cyan-200 disabled:opacity-50">New check</button>
             <CheckTextSizeToggle checked={largeCheckText} onChange={setLargeCheckText} disabled={working || awaitingResult || voidConfirm || voidUncertain} />
             {!number && !reserving && <button type="button" onClick={retryReservation} disabled={readOnly || working} className="rounded-lg border border-amber-500/60 px-4 py-2 text-sm text-amber-100 disabled:opacity-50">Retry reservation</button>}
             {savedCheck && !voided && !voidConfirm && <button type="button" onClick={() => { if (!readOnly) { setVoidConfirm(true); setErrors([]) } }} disabled={readOnly || working} className="rounded-lg border border-red-500/60 px-4 py-2 text-sm text-red-200 hover:bg-red-500/10 disabled:opacity-50">Void check</button>}

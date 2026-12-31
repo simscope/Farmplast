@@ -3,7 +3,7 @@ import { useState } from 'react'
 const saveClass = 'rounded-lg bg-cyan-600 px-3 py-2 text-sm font-semibold text-white hover:bg-cyan-500 disabled:opacity-50'
 const cancelClass = 'rounded-lg border border-amber-500/60 px-3 py-2 text-sm text-amber-100 hover:bg-amber-500/10 disabled:opacity-50'
 
-export default function PrintResultPanel({ items = [], busy = false, error = '', onPrinted, onCanceled, onRefresh, renderReissue }) {
+export default function PrintResultPanel({ items = [], busy = false, error = '', onPrinted, onPrintedAndNew, onCanceled, onRefresh, renderReissue }) {
   const [verified, setVerified] = useState({})
   const [cancelBatch, setCancelBatch] = useState(null)
   if (!items.length) return null
@@ -30,6 +30,9 @@ export default function PrintResultPanel({ items = [], busy = false, error = '',
         {onRefresh && item.canConfirm === false && <p className="w-full text-sm text-amber-100">No original print attempt was verified. Refresh the status before deciding what to do.</p>}
         <div className="flex flex-wrap gap-2">
           <button type="button" className={saveClass} disabled={busy || cannotSave(item)} onClick={() => onPrinted([item.requestId])}>Printed — save</button>
+          {onPrintedAndNew && items.length === 1 && (
+            <button type="button" className={saveClass} disabled={busy || cannotSave(item)} onClick={onPrintedAndNew}>Printed — save &amp; new check</button>
+          )}
           <button type="button" className={cancelClass} disabled={busy || item.outcome === 'printed'} onClick={() => onCanceled([item.requestId])}>Canceled — keep number</button>
           {onRefresh && <button type="button" className="px-2 text-sm text-cyan-100 underline" disabled={busy} onClick={()=>onRefresh(item)}>Refresh status</button>}
         </div>

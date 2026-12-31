@@ -856,7 +856,7 @@ export default function PayrollReport({ employees = [], onCheckSaved }) {
           Manual check #{manualCheckRequest.request.reservation.check_number} needs a print result. Reopen Blank check to confirm.
         </p>
       )}
-      {manualCheckOpen && <ManualCheckDialog pendingRequest={manualCheckRequest} onRequestState={setManualCheckRequest} onClose={()=>setManualCheckOpen(false)} />}
+      {manualCheckOpen && <ManualCheckDialog employees={employees} pendingRequest={manualCheckRequest} onRequestState={setManualCheckRequest} onClose={()=>setManualCheckOpen(false)} />}
       {printedChecksOpen && <div style={{display:archivedCheck ? 'none' : undefined}}>
         <PrintedChecksDialog active={!archivedCheck} refreshKey={archiveRevision} onClose={()=>setPrintedChecksOpen(false)} onOpenCheck={setArchivedCheck} onSaved={handleArchivedCheckSaved} />
       </div>}
