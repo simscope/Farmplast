@@ -148,15 +148,35 @@ async function navigationAcceptance(browser, engine, width) {
     await page.goto(origin + '/dashboard')
     await page.getByRole('heading', { name: 'Employees', exact: true }).waitFor()
     await widthCheck(page, `${engine} ${width} authenticated root opens Employees`)
-    await page.goto(origin + '/monitoring/pa')
+    const currentSection = origin + '/monitoring/pa?view=summary#farmplast-route'
+    await page.goto(currentSection)
     await page.getByRole('heading', { name: 'PA PLANT', exact: true }).waitFor()
     assert.equal(await page.getByRole('link', { name: /Back to Home/i }).count(), 0)
-    const brand = page.locator(iphone ? '.farmplast-mobile-brand' : '.farmplast-brand')
-    assert.equal(await brand.getAttribute('href'), '/dashboard')
-    await brand.click()
+    const brands = iphone ? ['.farmplast-mobile-brand'] : ['.farmplast-brand', '.farmplast-breadcrumb-brand']
+    const pageLoads = []
+    const trackRefresh = request => {
+      if (request.isNavigationRequest() && request.frame() === page.mainFrame()) pageLoads.push(request.url())
+    }
+    page.on('request', trackRefresh)
+    for (const selector of brands) {
+      const brand = page.locator(selector)
+      assert.equal(await brand.getAttribute('title'), 'Refresh page')
+      const before = await page.evaluate(() => history.length)
+      await Promise.all([
+        page.waitForEvent('load'),
+        selector === '.farmplast-breadcrumb-brand' ? brand.press('Enter') : brand.click(),
+      ])
+      await page.getByRole('heading', { name: 'PA PLANT', exact: true }).waitFor()
+      assert.equal(page.url(), currentSection)
+      assert.equal(await page.evaluate(() => history.length), before)
+      assert.deepEqual(pageLoads.splice(0).map(url => url.split('#')[0]), [currentSection.split('#')[0]])
+    }
+    page.off('request', trackRefresh)
+    await page.getByRole('navigation', {name:iphone ? 'Mobile navigation' : 'Main navigation', exact:true})
+      .getByRole('link', {name:'Employees', exact:true}).click()
     await page.waitForURL('**/dashboard')
     await page.getByRole('heading', { name: 'Employees', exact: true }).waitFor()
-    results.states.push(`${engine} ${width} brand opens Employees`)
+    results.states.push(`${engine} ${width} Farmplast reloads the current section and Employees opens the dashboard`)
     if (iphone) {
       await page.getByRole('button', { name: 'More', exact: true }).click()
       const menu = page.getByRole('dialog', { name: 'All Farmplast sections' })

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { Archive, ChevronRight, Database, Factory, LogOut, Menu, ShieldCheck, Users, X } from 'lucide-react'
+import { Archive, ChevronRight, Database, Factory, LogOut, Menu, RefreshCw, ShieldCheck, Users, X } from 'lucide-react'
 import { useAuth } from '../context/useAuth'
 import { flowMode, flowRoute, rememberFlowMode } from './monitoring/pa/materialFlowMode'
 import PwaInstall from './PwaInstall'
@@ -44,6 +44,13 @@ function routeLabel(pathname) {
   if (pathname.startsWith('/monitoring/nj')) return 'Monitoring NJ'
   if (pathname === '/monitoring') return 'Monitoring'
   return 'Farmplast'
+}
+
+function RefreshBrand({ className, children }) {
+  return <button type="button" className={`farmplast-refresh ${className}`}
+    aria-label="Farmplast — refresh page" title="Refresh page" onClick={() => window.location.reload()}>
+    {children}
+  </button>
 }
 
 function ScrollToRoute() {
@@ -109,7 +116,7 @@ export default function AppShell({ children }) {
     <ScrollToRoute />
     <a className="farmplast-skip-link" href="#farmplast-route">Skip to content</a>
     <aside className="farmplast-sidebar" aria-label="Farmplast navigation">
-      <Link className="farmplast-brand" to="/dashboard"><Factory aria-hidden="true" size={26} />Farmplast</Link>
+      <RefreshBrand className="farmplast-brand"><Factory aria-hidden="true" size={26} />Farmplast</RefreshBrand>
       <div className="farmplast-nav-group">Workspace</div>
       <nav aria-label="Main navigation">{available.map(link => navLink(link))}</nav>
       {administrative.length > 0 && <><div className="farmplast-nav-group">Administration</div>
@@ -121,8 +128,11 @@ export default function AppShell({ children }) {
     </aside>
     <div className="farmplast-workspace">
       <header className={'farmplast-topbar' + (materialFlow ? ' has-flow-mode' : '')}>
-        <Link className="farmplast-mobile-brand" to="/dashboard" aria-label="Farmplast dashboard"><Factory size={22} aria-hidden="true" /><span>Farmplast</span></Link>
-        <div className="farmplast-breadcrumb"><span>Farmplast</span><ChevronRight size={15} aria-hidden="true" /><strong>{label}</strong></div>
+        <RefreshBrand className="farmplast-mobile-brand"><RefreshCw size={19} aria-hidden="true" /><span>Farmplast</span></RefreshBrand>
+        <div className="farmplast-breadcrumb">
+          <RefreshBrand className="farmplast-breadcrumb-brand">Farmplast<RefreshCw size={14} aria-hidden="true" /></RefreshBrand>
+          <ChevronRight size={15} aria-hidden="true" /><strong>{label}</strong>
+        </div>
         {materialFlow && <nav className="farmplast-flow-mode" aria-label="Material Flow mode">
           <Link to="?mode=live" replace title="Read-only PLC monitoring"
             aria-current={mode === 'live' ? 'page' : undefined}

@@ -12,7 +12,10 @@
 .farmplast-reserve-banner { top: var(--farmplast-header-height); }
 .farmplast-route [id] { scroll-margin-top: calc(var(--farmplast-header-height) + 16px); }
 .farmplast-sidebar { position: fixed; z-index: 35; inset: 0 auto 0 0; width: var(--farmplast-sidebar-width); padding: calc(24px + env(safe-area-inset-top, 0px)) 12px 20px; border-right: 1px solid #1e293b; background: #071020; display: flex; flex-direction: column; overflow-y: auto; }
-.farmplast-brand { display: flex; align-items: center; gap: 9px; color: #67e8f9; font-size: 23px; font-weight: 750; letter-spacing: -.6px; padding: 0 10px 20px; text-decoration: none; }
+.farmplast-refresh { min-height: 44px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.farmplast-refresh:hover { color: #cffafe; }
+.farmplast-brand { display: flex; align-items: center; gap: 9px; color: #67e8f9; font-size: 23px; font-weight: 750; letter-spacing: -.6px; padding: 0 10px; margin-bottom: 10px; }
+.farmplast-breadcrumb-brand { display: inline-flex; align-items: center; gap: 6px; }
 .farmplast-nav-group { color: #8396af; font-size: 11px; text-transform: uppercase; letter-spacing: 1.6px; padding: 22px 12px 9px; }
 .farmplast-sidebar nav, .farmplast-menu-dialog nav { display: grid; gap: 5px; }
 .farmplast-nav-link { min-width: 0; min-height: 44px; display: flex; align-items: center; gap: 11px; color: #b4c2d7; background: transparent; border: 1px solid transparent; border-radius: 9px; padding: 10px 11px; font: inherit; font-size: 14px; line-height: 1.3; text-decoration: none; cursor: pointer; }
@@ -46,7 +49,7 @@
 .farmplast-menu-heading { display: flex; justify-content: space-between; align-items: center; gap: 15px; margin-bottom: 14px; }
 .farmplast-menu-heading h2 { margin: 0; font-size: 21px; font-weight: 700; }
 .farmplast-menu-heading button { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border: 1px solid #334155; border-radius: 9px; background: #142238; color: #f1f5f9; cursor: pointer; }
-.farmplast-nav-link:focus-visible, .farmplast-account-link:focus-visible, .farmplast-brand:focus-visible, .farmplast-mobile-brand:focus-visible, .farmplast-menu-heading button:focus-visible { outline: 2px solid #67e8f9; outline-offset: 3px; }
+.farmplast-nav-link:focus-visible, .farmplast-account-link:focus-visible, .farmplast-refresh:focus-visible, .farmplast-menu-heading button:focus-visible { outline: 2px solid #67e8f9; outline-offset: 3px; }
 @media screen {
   .farmplast-route > :first-child:not(.farmplast-reserve-banner) { min-height: calc(100dvh - var(--farmplast-header-height) - var(--farmplast-bottom-space)); }
   .farmplast-app:has(.farmplast-reserve-banner) .farmplast-route [id] { scroll-margin-top: calc(var(--farmplast-header-height) + 90px); }
@@ -69,6 +72,7 @@
 }
 @media screen and (max-width: 560px) {
   .has-flow-mode .farmplast-mobile-brand span, .has-flow-mode .fpi-button span { display: none; }
+  .has-flow-mode .farmplast-mobile-brand { min-width: 44px; justify-content: center; }
   .has-flow-mode .fpi-button { padding: 8px 10px; }
   .has-flow-mode .farmplast-flow-mode a { min-height: 38px; padding: 0 9px; font-size: 12px; }
 }
