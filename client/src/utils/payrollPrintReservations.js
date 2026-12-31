@@ -92,23 +92,47 @@ export function reconcilePayrollRow(week,item,reservation,journal) {
   return recovered
 }
 
+// Use the same net and YTD values in the live preview, frozen check and payment.
+// An operator's change to take-home pay is neither a tax nor a reimbursement.
+export function payrollAmountTotals(totals, amount) {
+  const netPay = cash(amount)
+  const deltaCents = Math.round(netPay * 100) - Math.round(Number(totals.netPay) * 100)
+  if (!deltaCents) return totals
+  const adjusted = {
+    ...totals, netPay,
+    ytdNetPay: cash(Number(totals.ytdNetPay ?? totals.netPay) + deltaCents / 100),
+  }
+  if (totals.taxSnapshot?.jurisdiction === 'PA') {
+    const snapshot = { ...totals.taxSnapshot, netPay }
+    const cents = Math.round((snapshot.netAdjustment ?? 0) * 100) + deltaCents
+    if (cents) snapshot.netAdjustment = cents / 100
+    else delete snapshot.netAdjustment
+    adjusted.taxSnapshot = snapshot
+  }
+  return adjusted
+}
+
 export function payrollPrintPayload(item, week, paymentDate = item.paymentDate, printedAmount) {
   const date = getPayrollPaymentDate(paymentDate)
   const totals = mapPayrollRowToCheckTotals(item)
   const components = sources(item)
   if (!date || !owner(item) || !components.length) throw Error('Choose a valid check date and employee.')
   const amount = printedAmount === undefined || printedAmount === '' ? Number(totals.netPay) : Number(printedAmount)
-  if (!Number.isFinite(amount) || amount < 0) throw Error('Enter a valid check amount.')
-  assertPaCheckAmount(totals,amount)
+  if (!Number.isFinite(amount) || amount < 0 || cash(amount) !== amount) throw Error('Enter a valid check amount with up to two decimal places.')
   components.forEach(source=>assertPaPayrollReady(mapPayrollRowToCheckTotals(source)))
   if (item.grouped_company && cash(amount) !== cash(totals.netPay)) throw Error('A company check must match the combined employee payments. Update its employee amounts before printing.')
-  const frozenTotals = { ...totals,netPay:cash(amount),ytdNetPay:cash(Number(totals.ytdNetPay || totals.netPay) + amount - Number(totals.netPay || 0)) }
+  if (amount !== cash(totals.netPay) && (item.recordedCheck || totals.taxMeta?.recorded || item.printRequest?.payload)) {
+    throw Error('The amount on an already prepared or saved check cannot change.')
+  }
+  if (totals.taxSnapshot?.jurisdiction === 'PA') assertPaCheckAmount(totals,totals.taxSnapshot.netPay)
+  const frozenTotals = payrollAmountTotals(totals,amount)
+  assertPaCheckAmount(frozenTotals,amount)
   const frozen = {
-    ...item,paymentDate:date,checkTotals:frozenTotals,totals:frozenTotals,
+    ...item,paymentDate:date,netPay:amount,checkTotals:frozenTotals,totals:frozenTotals,
     ...(item.grouped_company ? {grouped_items:components.map(source=>({...source,paymentDate:date}))} : {}),
   }
   const payments = components.map(source=>{
-    const value = mapPayrollRowToCheckTotals(source)
+    const value = item.grouped_company ? mapPayrollRowToCheckTotals(source) : frozenTotals
     return {
       employee_id:source.employee.id,total_labor:cash(value.totalLabor),employee_tax:cash(value.employeeTaxNum),
       ...Object.fromEntries(deductions.map(key=>[key,cash(value[`${key}Num`])])),
@@ -121,7 +145,7 @@ export function payrollPrintPayload(item, week, paymentDate = item.paymentDate, 
     regular_labor:cash(totals.mainLabor ?? totals.taxableLabor),overtime_labor:cash(totals.overtimeLabor),
     gross_pay:cash(totals.totalLabor),employee_tax:cash(totals.employeeTaxNum),
     ...Object.fromEntries(deductions.map(key=>[key,cash(totals[`${key}Num`])])),
-    net_pay:cash(amount),tax_snapshot:structuredClone(totals.taxSnapshot || null),payments,display:{row:displayRow(frozen)},
+    net_pay:cash(amount),tax_snapshot:structuredClone(frozenTotals.taxSnapshot || null),payments,display:{row:displayRow(frozen)},
   }
 }
 

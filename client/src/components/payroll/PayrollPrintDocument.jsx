@@ -17,7 +17,7 @@ import PayrollReissue from './PayrollReissue'
 import LastPayrollCheck from './LastPayrollCheck'
 import { useLastPayrollChecks } from './useLastPayrollChecks'
 import CheckTextSizeToggle from './CheckTextSizeToggle'
-import { adoptPayrollReissue, preparePayrollReservations, stagePayrollRows, resolvePayrollReservation, cancelUnprintedPayrollReservations, reconcilePayrollRow } from '../../utils/payrollPrintReservations'
+import { adoptPayrollReissue, preparePayrollReservations, stagePayrollRows, resolvePayrollReservation, cancelUnprintedPayrollReservations, reconcilePayrollRow, payrollAmountTotals } from '../../utils/payrollPrintReservations'
 import { createCheckPrintRequest, confirmCheckPrinted, cancelCheckPrint, claimOriginalCheckPrints, printClaimedCheckOriginals, readPayrollReservation } from '../../utils/checkPrintReservations'
 
 function resultControls(request) {
@@ -399,15 +399,17 @@ export default function PayrollPrintDocument({
       {displayedRows.map((item) => {
         const employee = item.employee
         const checkNumber = assignedNumber(item) || 'pending'
-        const totals = mapPayrollRowToCheckTotals(item)
+        const calculated = mapPayrollRowToCheckTotals(item)
         const rowKey = getPrintRowKey(item)
         const edit = edits[rowKey] || {}
         const fixedDate = recordedDate(item) ?? (item.printRequest?.payload ? item.printRequest.payload.pay_date : null)
-        const isPennsylvania = totals.taxMeta?.jurisdiction === 'PA' || (item.grouped_items || []).some(source => mapPayrollRowToCheckTotals(source).taxMeta?.jurisdiction === 'PA')
         const payDate = fixedDate ?? edit.payDate ?? item.paymentDate ?? defaultPayDate
-        const canPreviewEdit = !item.recordedCheck && !item.printRequest?.payload && !isPennsylvania
-        const checkAmount = canPreviewEdit && edit.amount !== undefined && edit.amount !== ''
-          ? Number(edit.amount) : totals.netPay
+        const canEditAmount = !item.recordedCheck && !item.printRequest?.payload && !item.grouped_company && !calculated.taxMeta?.recorded
+        const amountInput = canEditAmount ? edit.amount : undefined
+        const totals = amountInput !== undefined && amountInput !== '' && Number(amountInput) >= 0
+          ? payrollAmountTotals(calculated, Number(amountInput)) : calculated
+        const checkAmount = totals.netPay
+        const adjustment = totals.taxSnapshot?.netAdjustment
         const readinessErrors = rowErrors.get(rowKey) || []
         const taxWarnings = paTaxWarnings(item)
         const fullName = item.fullName || getFullName(employee)
@@ -429,10 +431,10 @@ export default function PayrollPrintDocument({
                 />
               </label>
               <label className="block text-xs font-semibold text-slate-300">
-                {isPennsylvania ? 'PA net pay' : 'Amount'}
+                Amount
                 <input
-                  type="number" step="0.01" min="0" disabled={locked || isPennsylvania || item.grouped_company || Boolean(item.recordedCheck)} readOnly={isPennsylvania || item.grouped_company || Boolean(item.recordedCheck)}
-                  value={isPennsylvania ? String(Number(totals.netPay || 0).toFixed(2)) : edit.amount ?? String(Number(totals.netPay || 0).toFixed(2))}
+                  type="number" step="0.01" min="0" disabled={locked || !canEditAmount} readOnly={!canEditAmount}
+                  value={amountInput ?? Number(checkAmount || 0).toFixed(2)}
                   onChange={(event) => {
                     const amount = event.target.value
                     setEdits((previous) => ({ ...previous, [rowKey]: { ...previous[rowKey], amount } }))
@@ -440,6 +442,15 @@ export default function PayrollPrintDocument({
                   className="mt-1 w-full rounded-lg border border-slate-700 bg-[#0b1220] px-3 py-2 text-sm text-white outline-none transition focus:border-cyan-500 disabled:opacity-60"
                 />
               </label>
+              {canEditAmount && adjustment != null && (
+                <div className="flex flex-wrap items-center gap-2 text-xs text-cyan-100 md:col-span-3">
+                  <span>Calculated net ${Number(calculated.netPay).toFixed(2)} · Net adjustment {adjustment > 0 ? '+' : '−'}${Math.abs(adjustment).toFixed(2)} · Taxes unchanged</span>
+                  <button type="button" disabled={locked} className="font-semibold underline"
+                    onClick={() => setEdits(previous => ({ ...previous, [rowKey]: { ...previous[rowKey], amount:undefined } }))}>
+                    Reset amount
+                  </button>
+                </div>
+              )}
               <LastPayrollCheck item={item} history={lastChecks} getFullName={getFullName}/>
               {item.recordedCheck && <p className="text-xs text-slate-300 md:col-span-3">Recorded payment — non-negotiable copy with the saved number, date and amount.</p>}
               {item.recordedCheck?.status === 'printed' && !item.recordedCheck.voided_at && (

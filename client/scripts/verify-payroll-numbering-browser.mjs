@@ -331,16 +331,43 @@ try {
 
   for(const scenario of ['new-pa','company']) {
     await open(scenario)
+    const amount = page.getByRole('spinbutton')
     if (scenario === 'company') {
+      assert.equal(await amount.isDisabled(),true)
       const normal = await checkText()
       await largerText.check()
       const large = await checkText()
       large.forEach(({size,field},i) => assert.ok(size > normal[i].size,field + ' should grow on company checks'))
+    } else {
+      assert.equal(await amount.isEditable(),true)
+      assert.equal(await amount.inputValue(),'795.56')
+      await amount.fill('802.33')
+      assert.equal((await checkText())[1].text,'$802.33')
+      await page.getByRole('button',{name:'Reset amount'}).click()
+      assert.equal(await amount.inputValue(),'795.56')
+      await amount.fill('785.27')
+      assert.match((await checkText())[2].text,/27\/100/)
+      const stubs=page.locator('.payroll-stub-copy')
+      assert.equal(await stubs.count(),2)
+      for(const stub of await stubs.all()){
+        assert.match(await stub.innerText(),/Net adjustment\s+−\$10\.29/)
+        assert.match(await stub.innerText(),/Net Pay\s+\$785\.27\s+\$785\.27/)
+      }
     }
     value=await clickPrint();assertSnapshot(value.prints[0],[99001])
+    assert.equal(await amount.isDisabled(),true)
     assert.equal(calls(value,'claim_check_original_print_batch').length,1)
     value=await chooseResult('Printed — save',1)
     assert.equal(value.checks.length,1);assert.equal(value.payments.length,scenario==='company'?2:1)
+    if(scenario==='new-pa'){
+      assert.equal(value.prints[0][0].amount.text,'$785.27')
+      assert.equal(value.checks[0].net_pay,785.27)
+      assert.equal(value.payments[0].net_pay,785.27)
+      assert.equal(value.checks[0].tax_snapshot.netAdjustment,-10.29)
+      assert.deepEqual(value.checks[0].tax_snapshot,value.payments[0].tax_snapshot)
+      assert.equal(await amount.isDisabled(),true)
+      stories.push('PA amount edits and reset update the words, both stubs and YTD, then the frozen check and payment are locked')
+    }
     value=await clickPrint('Print',2);assertSnapshot(value.prints[1],[99001],[])
     assert.equal(calls(value,'claim_check_original_print_batch').length,1)
   }

@@ -50,11 +50,17 @@ function frameRows(frame, rows, source) {
 }
 function snapshotFinanciallyMatches(snapshot, check) {
   if (snapshot?.version !== 1 || snapshot.jurisdiction !== 'PA' || !day(snapshot.paymentDate) || day(snapshot.paymentDate) !== snapshot.paymentDate) return false
+  // An older check has no adjustment. Never infer one from a mismatch.
+  const adjusted = Object.hasOwn(snapshot, 'netAdjustment')
+  const adjustment = adjusted ? snapshot.netAdjustment : 0
+  if (!Number.isFinite(adjustment) || (adjusted && adjustment === 0)) return false
+  const cents = Math.round(adjustment * 100)
+  if (!Number.isSafeInteger(cents) || cents / 100 !== adjustment) return false
   const amounts = {grossPay:'gross_pay', totalEmployeeTaxes:'employee_tax', netPay:'net_pay', mainHours:'regular_hours', overtimeHours:'overtime_hours', mainLabor:'regular_labor', overtimeLabor:'overtime_labor'}
   return Object.entries(amounts).every(([key, saved]) => equal(snapshot[key], check[saved] || 0)) &&
     deductions.every(key => equal(snapshot.deductions?.[key], check[key] || 0)) &&
     equal(snapshot.deductions?.total, deductions.reduce((sum, key) => sum + Number(check[key] || 0), 0)) &&
-    numeric(snapshot.reimbursements) && equal(Number(snapshot.grossPay) - Number(snapshot.totalEmployeeTaxes) - Number(snapshot.deductions.total) + Number(snapshot.reimbursements), snapshot.netPay) &&
+    numeric(snapshot.reimbursements) && equal(Number(snapshot.grossPay) - Number(snapshot.totalEmployeeTaxes) - Number(snapshot.deductions.total) + Number(snapshot.reimbursements) + adjustment, snapshot.netPay) &&
     Array.isArray(snapshot.employeeTaxes) && snapshot.employeeTaxes.every(tax => typeof tax.label === 'string' && numeric(tax.amount) && Number(tax.amount) >= 0) &&
     equal(snapshot.employeeTaxes.reduce((sum, tax) => sum + Number(tax.amount), 0), check.employee_tax || 0)
 }
@@ -181,6 +187,7 @@ export function restoreArchivedPayroll(context) {
   const ytd = restoreYtd(context, check, payDate)
   const sections = {time:time.metadata, taxes:taxMetadata, ytd:ytd.metadata}
   const resultTotals = {...totals, ...ytd.values, totalReg:rounded(totals.mainHours + totals.overtimeHours), taxableHours:totals.mainHours, taxableLabor:totals.mainLabor,
+    ...(snapshot ? {taxSnapshot:clone(snapshot)} : {}),
     employeeDeductions:rounded(deductions.reduce((sum, key) => sum + totals[`${key}Num`], 0)), employeeTaxes:taxes,
     rows:time.rows, filteredForView:time.rows, rowsByDate:Object.fromEntries(time.rows.map(row => [row.work_date, row])), archiveRestoration:sections,
     taxMeta:{jurisdiction:candidate?.jurisdiction === 'PA' ? 'PA' : 'NJ', recorded:true, isReady:true, paymentDate:payDate, historicalTimeRecordsUnavailable:time.metadata.source === 'unavailable', historicalBreakdownUnavailable:!equal(totals.mainLabor + totals.overtimeLabor, totals.totalLabor)},

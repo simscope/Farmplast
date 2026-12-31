@@ -353,6 +353,7 @@ function PayrollStubCopy({
 
   const payDateText = payDate ? formatDate(payDate) : new Date().toLocaleDateString('en-US')
   const checkNumberTop = canonicalCheckNumber(checkNumber) ?? '—'
+  const adjustment = displayTotals.taxSnapshot?.netAdjustment
 
   const deductionRows = [
     { label: 'Employee Tax', value: displayTotals?.employeeTaxNum, ytdValue: displayTotals?.ytdEmployeeTaxes },
@@ -362,7 +363,7 @@ function PayrollStubCopy({
     { label: 'Clean', value: displayTotals?.cleanNum, ytdValue: displayTotals?.ytdClean },
     { label: 'Transport', value: displayTotals?.transportNum, ytdValue: displayTotals?.ytdTransport },
   ].filter((row) => Number(row.value || 0) !== 0)
-  const dense = archiveLayout && (deductionRows.length > 3 || payeeName.length > 65)
+  const dense = (archiveLayout || adjustment != null) && (deductionRows.length > 3 || payeeName.length > 65)
   const ytdSection = totals?.archiveRestoration?.ytd
   const ytdUnavailable = archiveLayout && sectionSource(ytdSection) === 'unavailable'
 
@@ -492,6 +493,13 @@ function PayrollStubCopy({
               </tr>
             ))}
 
+            {adjustment != null && (
+              <tr>
+                <td style={td}>Net adjustment</td>
+                <td style={td}>{adjustment > 0 ? '+' : '−'}{stubMoneyCents(Math.abs(adjustment))}</td>
+                <td style={td}></td>
+              </tr>
+            )}
             <tr>
               <td style={tdBold}>Net Pay</td>
               <td style={tdBold}>{formatStubMoney(displayTotals?.netPay)}</td>

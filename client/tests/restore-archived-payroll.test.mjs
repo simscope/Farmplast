@@ -67,6 +67,47 @@ test('matching original PA snapshot restores exact work rows and tax lines witho
   assertBankPreserved(result,input.check)
 })
 
+function adjustedPaContext(netAdjustment, netPay) {
+  const input=context()
+  const snapshot={
+    version:1,jurisdiction:'PA',paymentDate:input.pay_date,grossPay:935,totalEmployeeTaxes:175,
+    netPay,netAdjustment,reimbursements:0.30,mainHours:40,overtimeHours:10,mainLabor:680,overtimeLabor:255,
+    deductions:{rent:0,electric:0,water:0,clean:0,transport:0,total:0},
+    employeeTaxes:[{key:'original',label:'Original tax',amount:175}],
+    workRows:input.work_logs.map(row=>({...row,reg_hours:10})),
+  }
+  for (const row of [input.check,input.checks[0],input.payments[0]]) {
+    row.tax_snapshot=structuredClone(snapshot)
+    row.net_pay=netPay
+  }
+  return input
+}
+
+test('PA archive preserves signed net adjustments separately from reimbursements, taxes and gross pay',()=>{
+  for (const [adjustment, net] of [[0.29,760.59],[-23.17,737.13]]) {
+    const input=adjustedPaContext(adjustment,net)
+    const result=restoreArchivedPayroll(input)
+    assertBankPreserved(result,input.check)
+    assert.equal(result.sections.taxes.source,'snapshot')
+    assert.equal(result.sections.time.source,'snapshot')
+    assert.equal(result.totals.taxSnapshot.netAdjustment,adjustment)
+    assert.equal(result.totals.taxSnapshot.reimbursements,0.30)
+    assert.deepEqual(result.totals.employeeTaxes,input.check.tax_snapshot.employeeTaxes)
+    assert.equal(result.totals.ytdNetPay,net)
+    assert.notEqual(result.totals.taxSnapshot,input.check.tax_snapshot)
+  }
+})
+
+test('PA archive rejects malformed, fractional-cent and unbalanced adjustments without changing the saved amount',()=>{
+  for (const adjustment of [0,0.291,0.28,0.30,'0.29',null,true,{},Number.NaN]) {
+    const input=adjustedPaContext(adjustment,adjustment===0 ? 760.30 : 760.59)
+    const result=restoreArchivedPayroll(input)
+    assertBankPreserved(result,input.check)
+    assert.equal(result.sections.taxes.source,'recorded-total')
+    assert.equal(result.totals.taxSnapshot,undefined)
+  }
+})
+
 test('corrupt PA tax amounts do not create a balancing tax line or change saved withholding',()=>{
   const input=context()
   input.check.tax_snapshot={version:1,jurisdiction:'PA',paymentDate:'2026-12-04',grossPay:935,totalEmployeeTaxes:175,netPay:760,reimbursements:0,mainHours:40,overtimeHours:10,mainLabor:680,overtimeLabor:255,deductions:{rent:0,electric:0,water:0,clean:0,transport:0,total:0},employeeTaxes:[{label:'Bad line',amount:174}],workRows:[]}

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { payrollPrintPayload, preparePayrollReservations, cancelUnprintedPayrollReservations } from '../src/utils/payrollPrintReservations.js'
+import { payrollPrintPayload, payrollAmountTotals, preparePayrollReservations, cancelUnprintedPayrollReservations } from '../src/utils/payrollPrintReservations.js'
 
 const week={startText:'2026-12-21',endText:'2026-12-27'}
 const row=(id='a')=>({employee:{id},fullName:`Worker ${id}`,paymentDate:'2027-01-02',checkTotals:{mainHours:40,overtimeHours:2,mainLabor:600,overtimeLabor:45,totalLabor:645,employeeTaxNum:100,rentNum:20,netPay:525,ytdNetPay:525,rows:[]}})
@@ -49,15 +49,35 @@ test('company payload retains the sum of component payments and rejects undistri
   assert.throws(()=>payrollPrintPayload(group,week,group.paymentDate,1051),/combined employee payments/)
 })
 
-test('PA amount remains exact and tax snapshots cannot change after payload construction',()=>{
+test('PA overrides freeze the same signed adjustment on both records, the preview and YTD without changing taxes',()=>{
   const source=row()
   source.checkTotals.taxMeta={jurisdiction:'PA',isReady:true}
-  source.checkTotals.taxSnapshot={version:1,jurisdiction:'PA',netPay:525}
-  assert.throws(()=>payrollPrintPayload(source,week,source.paymentDate,526),/match calculated net pay/)
+  source.checkTotals.taxSnapshot={version:1,jurisdiction:'PA',netPay:525,grossPay:645,totalEmployeeTaxes:100,reimbursements:0}
+  source.checkTotals.ytdNetPay=1525.35
+  const before=structuredClone(source)
+  for (const [amount,adjustment,ytd] of [['526.07',1.07,1526.42],['499.98',-25.02,1500.33]]) {
+    const edited=payrollPrintPayload(source,week,source.paymentDate,amount)
+    assert.equal(edited.net_pay,Number(amount))
+    assert.equal(edited.payments[0].net_pay,Number(amount))
+    assert.deepEqual(edited.tax_snapshot,{...before.checkTotals.taxSnapshot,netPay:Number(amount),netAdjustment:adjustment})
+    assert.deepEqual(edited.payments[0].tax_snapshot,edited.tax_snapshot)
+    const displayed=edited.display.row.checkTotals
+    assert.deepEqual(displayed.taxSnapshot,edited.tax_snapshot)
+    assert.equal(displayed.netPay,Number(amount))
+    assert.equal(displayed.ytdNetPay,ytd)
+    assert.deepEqual(payrollAmountTotals(displayed,525),before.checkTotals)
+  }
+  assert.deepEqual(source,before)
+  for(const bad of [NaN,-1,12.345,Infinity]) assert.throws(()=>payrollPrintPayload(source,week,source.paymentDate,bad),/valid check amount/)
+  for(const locked of [{recordedCheck:{}},{printRequest:{payload:{}}}]) {
+    assert.throws(()=>payrollPrintPayload({...source,...locked},week,source.paymentDate,527),/cannot change/)
+  }
   const payload=payrollPrintPayload(source,week)
+  assert.deepEqual(payload.tax_snapshot,before.checkTotals.taxSnapshot)
   source.checkTotals.taxSnapshot.netPay=999
   assert.equal(payload.tax_snapshot.netPay,525)
   assert.equal(payload.payments[0].tax_snapshot.netPay,525)
+  assert.throws(()=>payrollPrintPayload(source,week,source.paymentDate,526),/match calculated net pay/)
 })
 
 test('server pending recovery preserves a durable Printed choice even when the new window has no session journal',async t=>{

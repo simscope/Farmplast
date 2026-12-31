@@ -566,6 +566,9 @@ export default function EmployeePayStubPage() {
                   value={paystub.reimbursements}
                   ytdValue={paystub.ytdReimbursements}
                 />
+                {paystub.taxSnapshot?.netAdjustment != null && (
+                  <DetailRow label="Net adjustment" value={paystub.taxSnapshot.netAdjustment} />
+                )}
               </PaystubSection>
             </main>
 
@@ -590,6 +593,9 @@ export default function EmployeePayStubPage() {
                     value={paystub.deductions.total}
                     ytdValue={paystub.deductions.ytdTotal}
                   />
+                  {paystub.taxSnapshot?.netAdjustment != null && (
+                    <DetailRow label="Net adjustment" value={paystub.taxSnapshot.netAdjustment} />
+                  )}
                   <div className="paystub-total-row grid grid-cols-[1fr_105px_105px] gap-4 py-4 text-base">
                     <span className="font-semibold text-slate-950">{paSetupRequired ? 'Net Pay (preview)' : 'Net Pay'}</span>
                     <span className="text-right font-bold tabular-nums text-emerald-700">

@@ -3,11 +3,12 @@ import { readFile } from 'node:fs/promises'
 import { PGlite } from '@electric-sql/pglite'
 
 const migration = name => readFile(new URL(`../../../supabase/migrations/${name}.sql`, import.meta.url), 'utf8')
-const [sharedSql, voidSql, paSql, reservationsSql] = await Promise.all([
+const [sharedSql, voidSql, paSql, reservationsSql, paAdjustmentSql] = await Promise.all([
   migration('20261206023254_shared_manual_check_numbers'),
   migration('20261206025401_manual_check_voids'),
   migration('20261201013928_pa_payroll_tax_snapshots'),
   migration('20261206040554_check_print_reservations'),
+  migration('20261231180605_pa_payroll_net_adjustment'),
 ])
 const admin = '10000000-0000-4000-8000-000000000001'
 const otherAdmin = '10000000-0000-4000-8000-000000000002'
@@ -82,6 +83,7 @@ async function fixture() {
   const before = await snapshot(db)
   const definitions = await legacyDefinitions(db)
   await db.exec(reservationsSql)
+  await db.exec(paAdjustmentSql)
   assert.deepEqual(await snapshot(db), before, 'Applying the migration must not change any existing financial row, employee metadata or sequence')
   assert.deepEqual(await legacyDefinitions(db), definitions, 'Legacy RPC definitions must stay unchanged')
   await asAdmin(db)
